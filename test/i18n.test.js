@@ -12,6 +12,8 @@ import {
   tName, dn, msg, renderMessage, wireMessage, translateWire, DEFAULT_LANG,
 } from '../shared/i18n.js';
 import { templateMsgid, paramName, quote, codemodSource, scanSource } from '../tools/i18n.mjs';
+import { DIFFICULTY_NAMES, difficultyLabel } from '../shared/constants.js';
+import { speedVoteTip } from '../public/js/ui/matchStatus.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const EN = JSON.parse(readFileSync(path.join(ROOT, 'public/i18n/en.json'), 'utf8'));
@@ -30,6 +32,17 @@ test('t(): Chinese is the default and the msgid; a missing translation falls bac
   assert.equal(hasMessage('整备区已满'), true);
   assert.equal(hasMessage('没有翻译的句子'), false);
   assert.equal(hasMessage('没有翻译的句子', 'zh'), true, 'the source language has every msgid');
+});
+
+test('HUD and protocol labels preserve the Chinese display and switch languages without touching wire names', () => {
+  const vote = { on: true, want: true, mine: true, n: 3, needed: 3 };
+  assert.equal(speedVoteTip(vote), '战斗 2 倍速已开启（3/3 人同意），再点撤回同意');
+  assert.equal(difficultyLabel('12'), '规程等级12');
+  setMessages('en', EN);
+  setLang('en');
+  assert.equal(speedVoteTip(vote), '2× battle speed is active (3/3 votes). Click again to withdraw your vote.');
+  assert.equal(difficultyLabel('12'), 'Protocol Level 12');
+  assert.equal(DIFFICULTY_NAMES['12'], '规程等级12');
 });
 
 test('params: {name}, positional {0}, plural {n|one|other}, lists and missing values', () => {
@@ -161,6 +174,24 @@ test('the whole client, shared and the server messages: no Chinese literal left 
   }
   assert.ok(used >= 1350, `msgid uses: ${used} (1 404 at phase 2)`);
   assert.deepEqual(missing, []);
+});
+
+// GitHub #849 (docs: PR #850): a computed msgid — t(flag ? '甲' : '乙'), t(table[k] || '默认') — is invisible to extract and
+// check, so its strings could go untranslated silently. The ternary goes around the calls instead (DESIGN §35.49).
+test('tools/i18n.mjs: a ternary inside t() is not extracted; the 0.3.2 call sites put it around literal t() calls', async () => {
+  const inside = await scanSource("export const f = (x) => t(x ? '参数甲' : '参数乙');", 'x.js');
+  assert.deepEqual(inside.msgids.map((m) => m.msgid), [], 'the rule docs/I18N.md §1 states: neither string is seen');
+  const around = await scanSource("export const f = (x) => (x ? t('参数甲') : t('参数乙'));", 'x.js');
+  assert.deepEqual(around.msgids.map((m) => m.msgid), ['参数甲', '参数乙']);
+  // the msgids found on the line of a call site (located by a marker on that line)
+  const onLine = async (f, marker) => {
+    const src = readFileSync(path.join(ROOT, f), 'utf8');
+    const line = src.split('\n').findIndex((l) => l.includes(marker)) + 1;
+    assert.ok(line > 0, `${f}: ${marker}`);
+    return (await scanSource(src, f)).msgids.filter((m) => m.line === line).map((m) => m.msgid);
+  };
+  assert.deepEqual(await onLine('public/js/screens/loadout.js', 'title=${ioDiy ?'), ['导出自选编队', '导入自选编队']);
+  assert.deepEqual(await onLine('public/js/ui/pluginPanel.js', 't(CLASS_NAMES[p.class])'), ['脚本（沙箱）', '插件', '非官方']);
 });
 
 test('tools/i18n.mjs: msgids of template literals name their params; the codemod wraps text, attributes and nested strings', async () => {

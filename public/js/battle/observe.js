@@ -12,9 +12,11 @@
 import { PHASE } from '../../../shared/constants.js';
 import { data } from '../data.js';
 import { t } from '../../../shared/i18n.js';
+import { sortedPlayers } from '../ui/gameLogic/shared.js';
 
 const isObj = (v) => !!v && typeof v === 'object';
 const COMBAT = new Set([PHASE.COMBAT, PHASE.UNITE, PHASE.FINAL_ASSAULT, PHASE.HIDDEN_CORE]);
+const SCOUT = new Set([PHASE.ROUND_START, PHASE.SP_DRAFT, PHASE.PREP]);
 
 /** The server runs client-side combat (m.public.combatMode). */
 export const isClientCombat = (pub) => !!pub && pub.combatMode === 'client';
@@ -30,6 +32,32 @@ export function fieldOf(pub, playerId) {
 /** Display name of a player id ('队友' when unknown). */
 export function nameOf(pub, playerId) {
   return players(pub).find((p) => p.playerId === playerId)?.name || t('队友');
+}
+
+/** The own board or battle that a player can return to while observing. */
+export function returnField(pub, myId, { alive = true, spectator = false, watching = null } = {}) {
+  if (!alive || spectator || !watching) return null;
+  const own = COMBAT.has(pub?.phase) ? fieldOf(pub, myId)?.fieldId
+    : SCOUT.has(pub?.phase) ? `n:${myId}` : null;
+  return own && own !== watching ? own : null;
+}
+
+/** Previous and next watchable players in seat order, including players who share a field. */
+export function spectatorNeighbors(pub, myId, fieldId, playerId = null) {
+  const combat = COMBAT.has(pub?.phase);
+  if (!combat && !SCOUT.has(pub?.phase)) return null;
+  const targets = sortedPlayers(pub).flatMap((p) => {
+    if (p.playerId === myId || p.alive === false || p.status === 'left' || p.status === 'dead') return [];
+    const fid = combat ? fieldOf(pub, p.playerId)?.fieldId : `n:${p.playerId}`;
+    return fid ? [{ fieldId: fid, playerId: p.playerId }] : [];
+  });
+  if (targets.length < 2) return null;
+  const current = targets.findIndex((p) => p.fieldId === fieldId && p.playerId === playerId);
+  const index = current >= 0 ? current : targets.findIndex((p) => p.fieldId === fieldId);
+  return {
+    prev: targets[index > 0 ? index - 1 : targets.length - 1],
+    next: targets[(index + 1) % targets.length],
+  };
 }
 
 /**
@@ -121,24 +149,25 @@ export function teammateProgress(pub, myId) {
 }
 
 /** Side of each player of a local field meta (`sides` from the runner, else seat order). */
-export function sidesOf(field) {
+export function sidesOf(field, pub = null) {
   if (isObj(field?.sides)) return field.sides;
-  const ps = Array.isArray(field?.players) ? field.players : [];
-  return Object.fromEntries(ps.map((pid, i) => [pid, i === 1 ? 'R' : 'L']));
+  const ps = field?.players ?? fields(pub).find((f) => f.fieldId === field?.fieldId)?.players ?? [];
+  return Object.fromEntries((Array.isArray(ps) ? ps : []).map((pid, i) => [pid, i === 1 ? 'R' : 'L']));
 }
+
+export const isBossField = (field) => field?.kind === 'boss' || field?.kind === 'hidden';
 
 /**
  * The ‹ › camera layers of a 联防 / boss field: LEFT half, 全景, RIGHT half with captions "你自己" / "👁 name" /
- * "全景" / "无人在家". Empty for normal fields and single-player boss fields.
+ * "全景" / "无人在家". Empty for normal fields and prep scouts.
  */
 export function cameraLayers(field, pub, myId) {
-  if (!isObj(field) || (field.kind !== 'unite' && field.kind !== 'boss' && field.kind !== 'hidden')) return [];
-  const sides = sidesOf(field);
+  if (field?.prep || (field?.kind !== 'unite' && !isBossField(field))) return [];
+  const sides = sidesOf(field, pub);
   const at = (side) => Object.keys(sides).find((pid) => sides[pid] === side) || null;
   const label = (pid) => (!pid ? t('无人在家') : pid === myId ? t('你自己') : nameOf(pub, pid));
   const left = at('L');
   const right = at('R');
-  if ((field.kind === 'boss' || field.kind === 'hidden') && (!left || !right)) return [];
   return [
     { key: 'L', label: label(left), self: left === myId, watch: !!left && left !== myId },
     { key: 'ALL', label: t('全景'), self: false, watch: false },
@@ -154,13 +183,12 @@ export function layerCamera(field, layer, mySide = 'L') {
 }
 
 /**
- * The one occupied half ('L' | 'R') of a 联防 field with a lone helper, else null. That field
- * (act1autochess_escaped_single) routes every enemy through the helper's half and the other half holds no player, so
- * the camera starts on the helper's half and the ‹ › pill keeps 全景 (GitHub #635, PR #637).
+ * The camera starts on the occupied half of a one-player 联防 or boss field.
  */
-export function loneHalf(field) {
-  if (field?.kind !== 'unite') return null;
-  const occupied = ['L', 'R'].filter((side) => Object.values(sidesOf(field)).includes(side));
+export function loneHalf(field, pub = null) {
+  if (field?.kind !== 'unite' && !isBossField(field)) return null;
+  const sides = Object.values(sidesOf(field, pub));
+  const occupied = ['L', 'R'].filter((side) => sides.includes(side));
   return occupied.length === 1 ? occupied[0] : null;
 }
 

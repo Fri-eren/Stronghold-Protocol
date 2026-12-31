@@ -273,7 +273,7 @@ test('3_04 琳琅诗怀雅 S1 仗义疏财 (owner\'s decision): an injured ally 
   done(h);
 });
 
-test('3_04 琳琅诗怀雅 S3 千金一掷: 二连击, kills and payments give coins up to the cap without closing', () => {
+test('3_04 琳琅诗怀雅 S3 千金一掷: 二连击, kills pay a coin, and 0.3.1 的金币只涨不花', () => {
   for (const id of BOTH('chess_char_3_04_a')) {
     const b = SB(id, 'skchr_swire2_3'), t0 = TB(id, 0);
     const h = makeBattle({ defs: { enemies: { enemy_heavy: dummy('enemy_heavy', { mass: 9 }), enemy_weak: dummy('enemy_weak', { hp: 1 }) } }, timeLimit: 90, hooks: ['damaged', 'attack', 'deploy'], captureNoisy: true, flags: { dpInit: 60, dpMax: 99 },
@@ -292,17 +292,15 @@ test('3_04 琳琅诗怀雅 S3 千金一掷: 二连击, kills and payments give c
     const c0 = u.mem.coins;
     h.spawn('enemy_weak', { pos: [9, 5] });
     assert.ok(h.runUntil(() => u.mem.coins === c0 + 1, 3), 'a kill pays a coin');
-    u.mem.coins = b.sp - 1;
-    h.spawn('enemy_weak', { pos: [9, 5] });
-    assert.ok(h.runUntil(() => u.mem.coins === b.sp, 3), 'a kill reaches the cap');
-    const kills0 = u.stats.kills;
-    h.spawn('enemy_weak', { pos: [9, 5] });
-    assert.ok(h.runUntil(() => u.stats.kills > kills0, 3), 'another kill at the cap');
-    h.run(6);
-    assert.equal(u.skill.active, true, 'full purse never closes S3 (maintainer 2026-10-17)');
-    assert.equal(tagged(h, 'swire2Cash', u).length, 0, 'no burst');
-    assert.equal(u.mem.coins, b.sp, 'kills and payments cannot exceed the cap');
-    assert.equal(u.skill.activations, 1);
+    assert.ok(u.skill.active, 'still on');
+    // 0.3.1（上游 2026-10-17 撤回 2026-10-04 的「满币自动关闭」）：金币只涨不花，关闭 / 撤退都不结算，
+    // 也不再给金币弹道（swire2Cash）。她 S3 现在的完整行为见 test/sim/feedback3-swire-s3.test.js。
+    u.mem.coins = b.sp; // full purse (10)
+    h.step(2);
+    assert.equal(u.skill.active, true, 'a full purse does not close it');
+    assert.equal(u.mem.coins, b.sp, 'and the purse keeps every coin');
+    assert.equal(tagged(h, 'swire2Cash', u).length, 0, 'no coin is ever paid out');
+    assert.equal(u.skill.activations, 1, 'one activation, no self-recast');
     assert.ok(!h.hooksOf('deploy').some((c) => c.unit.defId === 'token_10031_swire2_gdtrap'), 'no bombs');
     done(h);
   }

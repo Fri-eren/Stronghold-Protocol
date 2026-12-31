@@ -1,0 +1,170 @@
+/* Same art and geometry as the solo opening; only multiplayer state differs. */
+.alliance-opening .stephead__right { display:flex; }
+@media (max-width:760px) {
+  .alliance-opening .stephead__right { right:12px; top:12px; }
+  .alliance-opening .countdown { --cd-h:38px; --seg-h:38px; }
+}
+@media (min-width:601px) and (max-width:760px) {
+  .alliance-opening .stephead__center { right:110px; }
+}
+.alliance-bonds { display:flex; flex-wrap:wrap; gap:24px 10px; padding:32px 14px 38px; min-height:180px; }
+.alliance-opening .solo-opening__enemy { grid-template-rows:auto minmax(0,1fr) auto auto; gap:14px; }
+.alliance-info-footer { display:flex; align-items:end; gap:12px; padding-top:12px; }
+.alliance-info-footer > .btn { flex:1; min-width:0; }
+.alliance-ready { display:flex; flex-direction:column; align-items:center; flex:none; color:#aaa; gap:4px; }
+.alliance-ready > span { display:flex; justify-content:center; max-width:140px; flex-wrap:wrap; }
+.alliance-ready .icon { width:28px; height:36px; color:#555; }
+.alliance-ready .icon.is-on { color:#00deb0; }
+.alliance-ready > b { font-size:16px; font-weight:400; white-space:nowrap; background:#8884; padding:2px 8px; }
+.alliance-opening .alliance-info-footer .btn--primary .btn__label { font-size:clamp(17px,1.6vw,27px); letter-spacing:1px; }
+.alliance-loadout { position:absolute; bottom:18px; left:22px; z-index:5; }
+.alliance-players { height:100%; min-height:0; }
+.alliance-players__list { position:relative; z-index:1; width:100%; max-height:72%; overflow:auto; display:flex; flex-direction:column; gap:18px; padding:12px; }
+.alliance-player.solo-player__plate { width:100%; flex:none; min-height:96px; border-color:transparent; box-shadow:none; }
+.alliance-player.solo-player__plate::after { display:none; }
+.alliance-player.is-self { border-color:#00dcb0; box-shadow:0 0 0 4px #00a17e44,inset 0 0 0 3px #00a17e55; }
+.alliance-player.is-self::after { display:block; }
+.alliance-player .avatar { flex:none; width:64px; height:64px; }
+.alliance-player .solo-player__identity b { flex:none; font-size:clamp(14px,1.2vw,21px); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.alliance-player .solo-player__waiting { min-width:60px; font-size:15px; }
+.alliance-player:not(.is-current) .solo-player__waiting { background:#ffffff16; border:0; }
+.alliance-player .account-tag { color:#999; }
+.alliance-opening .draft__main { margin:0; width:100%; }
+.alliance-opening .draft-order { display:flex; flex-direction:column; padding:0; border:0; background:none; overflow:hidden; }
+.alliance-opening .draft-order::before,.alliance-opening .draft-order::after,.alliance-opening .draft-order > .brief-h { display:none; }
+.alliance-opening .draft-order > .alliance-players { flex:1; }
+.alliance-opening .draft-order__info { display:none; }
+.alliance-opening .draft-order__tip { font-size:12px; padding:8px; max-height:64px; overflow:auto; color:#899b92; }
+.alliance-opening .draft-grid { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:14px; padding:30px; border:1px solid #9998; background:#7772; align-content:start; overflow-y:auto; position:relative; }
+.alliance-strategy-heading { grid-column:1/-1; font-size:25px; border-left:3px solid #9cb0a6; border-right:3px solid #9cb0a6; padding:0 14px; width:fit-content; margin:0 0 18px; }
+.alliance-opening .dband { aspect-ratio:1; min-height:0; display:grid; place-items:center; padding:7px; }
+.alliance-opening .dband > .bandicon { width:100%; height:auto; aspect-ratio:1; max-width:none; }
+.alliance-opening .dband__name,.alliance-opening .dband__lp { display:none; }
+.alliance-opening .dband__taken,.alliance-opening .dband__off { font-size:11px; z-index:2; }
+.alliance-opening:not(.has-band-detail) .draft-detail { display:none; }
+.alliance-opening .draft-detail { border:0; min-width:0; gap:10px; padding:50px 20px 18px; }
+.alliance-opening .draft-detail__art { height:auto; min-height:0; padding:0; margin:0; }
+.alliance-opening .draft-detail__art > .bandicon { width:80%; height:auto; aspect-ratio:1; max-width:220px; margin:auto; }
+.alliance-opening .draft-detail__hp { justify-content:center; border:0; padding:0; font-size:18px; }
+.alliance-opening .draft-detail__name { font-size:27px; margin:12px 0; }
+.alliance-opening .draft-detail__desc { font-size:19px; line-height:1.5; }
+.alliance-opening .draft-detail__btns { display:flex; flex-direction:column; }
+.alliance-opening .draft-detail__btns > .btn { width:100%; }
+.alliance-opening .draft-detail__btns > .btn--secondary { position:fixed; right:210px; top:64px; width:155px; min-height:36px; padding:5px; border-radius:24px; background:#6669; z-index:10; }
+.alliance-turn { color:#00e6b3; font-size:28px; font-weight:800; white-space:nowrap; }
+.alliance-turn-block { display:flex; flex-direction:column; align-items:center; gap:4px; }
+.alliance-turn-block > .btn { border-radius:24px; min-height:36px; padding:4px 22px; background:#7778; font-size:20px; }
+.alliance-opening .alliance-diy-footer { width:450px; display:flex; align-items:end; gap:20px; }
+.alliance-diy-footer > .btn { flex:1; min-width:0; }
+.alliance-squad { display:flex; gap:20px; }
+.alliance-squad .uthumb { width:120px; height:150px; }
+.alliance-opening .brief-reroll-menu { font-size:13px; }
+
+.alliance-opening.solo-opening--step1::before { background-size: 45% auto, cover; }
+.alliance-opening.solo-opening--step1 .solo-map > .solo-scene { height: auto; aspect-ratio: 16 / 9; }
+.alliance-opening.solo-opening--step1 .solo-map .solo-scene__fallback .brief-map,
+.alliance-opening.solo-opening--step1 .solo-map .solo-scene__fallback .brief-map__view { height: 100%; }
+.alliance-opening.solo-opening--step1 .alliance-info-footer .brief-go {
+  background-size: auto 100%;
+  background-position: right center;
+  animation-name: alliance-brief-go-in;
+}
+@keyframes alliance-brief-go-in { from { opacity: 0; } to { opacity: 1; } }
+
+@media (min-width: 1101px) and (min-height: 651px) {
+  .alliance-opening.solo-opening--step1 .solo-opening__info {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 26.5%);
+    column-gap: 1.25vw;
+    padding-inline: 5.65vw 6.65vw;
+    padding-block-end: max(32px, var(--sa-b, 0px));
+  }
+  .alliance-opening.solo-opening--step1 .solo-opening__scroll { padding-inline-end: 16px; }
+  .alliance-opening.solo-opening--step1 .solo-opening__enemy { gap: 18px; padding-top: 8px; }
+  .alliance-opening.solo-opening--step1 .alliance-info-footer { margin-inline-end: -4.65vw; }
+  .alliance-opening.solo-opening--step1 .alliance-info-footer > .alliance-ready { min-width: min(34%, 145px); }
+  .alliance-opening.solo-opening--step1 .solo-section { gap: clamp(10px, 1.2vw, 20px); }
+  .alliance-opening.solo-opening--step1 .solo-section > small { font-size: clamp(13px, 1.25vw, 22px); }
+  .alliance-opening.solo-opening--step1 .solo-opening__scroll :is(.alliance-bonds, .solo-addon-list) {
+    grid-template-columns: repeat(10, minmax(0, 1fr));
+    gap: clamp(24px, 3vw, 58px) clamp(6px, .65vw, 14px);
+    padding: clamp(20px, 1.9vw, 34px) 12px clamp(22px, 2.1vw, 38px);
+  }
+  .alliance-opening.solo-opening--step1 .solo-opening__scroll :is(.alliance-bonds, .solo-addon-list) .solo-bond { gap: 8px; }
+  .alliance-opening.solo-opening--step1 .solo-opening__scroll :is(.alliance-bonds, .solo-addon-list) .solo-bond__disc { width: 94%; }
+  .alliance-opening.solo-opening--step1 .solo-leader { grid-template-columns: min(33%, 120px) minmax(0, 1fr); }
+  .alliance-opening.solo-opening--step1 .solo-leader__portrait { width: 100%; height: auto; aspect-ratio: 1; }
+  .alliance-opening.solo-opening--step1 .solo-enemy-type > span { flex: 1; text-align: center; }
+}
+.alliance-ready-splash { position:fixed; inset:0; z-index:65; display:flex; flex-direction:column; align-items:center; justify-content:center; color:#00e4b2; background:#000; background-image:radial-gradient(#00896c88 1px,transparent 1px); background-size:75px 75px; animation:alliance-ready-in 250ms ease-out; }
+.alliance-ready-splash__cards { display:flex; justify-content:center; gap:4vw; max-width:90vw; overflow:hidden; }
+.alliance-ready-splash__card { width:min(260px,23vw); height:58vh; position:relative; background:linear-gradient(#00b38c33,#202623); border:2px solid #627b70; box-shadow:0 0 32px #00e2ad44; }
+.alliance-ready-splash__card > img { width:100%; height:100%; object-fit:cover; }
+.alliance-ready-splash__card > .alliance-player { position:absolute; bottom:0; left:-10%; width:120%; }
+.alliance-ready-splash h2 { font-size:clamp(30px,4vw,68px); margin:18px 0 0; }
+.alliance-ready-splash > span { font:22px Bender,sans-serif; }
+@keyframes alliance-ready-in { from { opacity:0; } }
+.pboot-allies { top:35px; left:20px; display:flex; flex-direction:column; gap:14px; }
+.pboot-allies > div { display:flex; gap:10px; align-items:center; }
+.pboot-allies .pavatar { width:60px; height:60px; }
+.pboot-allies b,.pboot-enemies b { font-size:24px; color:#b9c0bb; }
+.pboot-allies small { display:block; color:#00cfac; font:14px Bender,sans-serif; }
+.pboot-enemies { right:20px; top:35px; display:flex; flex-direction:column; gap:12px; }
+.pboot-enemies > div { display:flex; align-items:center; justify-content:end; gap:12px; }
+.pboot-enemies img { width:54px; height:54px; object-fit:contain; }
+.pboot-portraits { bottom:100px; left:10px; display:flex; height:260px; width:440px; }
+.pboot-portraits img { width:50%; height:100%; object-fit:contain; object-position:bottom; filter:drop-shadow(0 0 12px #00a27b44); }
+.pboot-leader { bottom:100px; right:0; width:360px; height:360px; }
+.pboot-leader img { width:100%; height:100%; object-fit:contain; object-position:bottom; }
+@media(prefers-reduced-motion:reduce) { .alliance-ready-splash { animation:none; } }
+@media(max-width:1100px) {
+  .alliance-opening .draft-grid { gap:8px; padding:70px 14px 20px; }
+  .alliance-opening .draft-grid::before { top:20px; left:14px; font-size:20px; }
+  .alliance-player .avatar { width:42px; height:42px; }
+  .alliance-player .solo-player__waiting { min-width:40px; }
+  .alliance-player.solo-player__plate { gap:6px; min-height:80px; }
+  .alliance-players__list { padding:8px; }
+  .alliance-turn { font-size:20px; }
+  .alliance-bonds { gap:20px 5px; }
+  .alliance-bonds .solo-bond { width:70px; }
+  .alliance-bonds .solo-bond__disc { width:62px; height:62px; }
+}
+@media(max-width:760px) {
+  .alliance-opening .draft-order { min-height:180px; }
+  .alliance-opening .alliance-players { display:flex; min-height:170px; }
+  .alliance-players__list { flex-direction:row; max-height:none; }
+  .alliance-player.solo-player__plate { width:240px; }
+  .alliance-opening .draft-detail__btns > .btn--secondary { position:static; width:100%; }
+  .alliance-info-footer { position:sticky; bottom:0; background:#14211f; }
+  .alliance-opening .alliance-diy-footer { width:60%; gap:8px; }
+  .alliance-ready > b { font-size:12px; }
+  .alliance-opening .solo-opening__enemy { display:flex; overflow:visible; }
+  .alliance-opening .draft-grid { min-height:400px; overflow:visible; }
+}
+
+/* Alliance waiting room: four hanging cards, a keyed invite bar and the shared scan-line background. */
+.alliance-room { isolation:isolate; background:#080b0a; }
+.alliance-room .rs__bg { background-image:var(--solo-art-mountain),var(--solo-art-backdrop); background-position:left top,center; background-size:45% auto,cover; background-repeat:no-repeat; filter:grayscale(1) brightness(.28); opacity:1; }
+.alliance-room::after { content:''; position:absolute; inset:0; z-index:6; pointer-events:none; background:repeating-linear-gradient(90deg,#bbbbbb12 0 1px,transparent 1px 3px); }
+.alliance-room .rs-top { padding:24px 28px 0; }
+.alliance-room .rs-exit { width:50px; height:50px; color:white; background:linear-gradient(#aaa,#666); border:2px solid #ccc; box-shadow:inset 0 0 0 4px #888; }
+.alliance-room .rs-key { background:#7775; border:0; border-radius:10px; }
+.alliance-room .rs-key__copy { color:#222; background:#bbb; border-radius:8px; }
+.alliance-room .rs-seats { gap:3.6vw; padding:7vh 6vw 10vh; }
+/* Cards are sized for at most 8 seats: a 10/16/20-seat alliance keeps the 8-seat card (and the row slides) instead
+   of squeezing every card to 1/20 of the width, which read as a pile of strips. */
+.alliance-room .rseat { --w:min(16.5vw,calc((100vw - 17vw)/min(var(--n,4),8))); }
+.alliance-room .rseat__strip { height:32px; background:#555; color:#aaa; }
+.alliance-room .rseat.is-me .rseat__strip { background:#00e2b2; color:#005b4b; }
+.alliance-room .rseat__art { border-color:#777; }
+.alliance-room .rseat.is-me .rseat__art { border-color:#00e3b3; box-shadow:0 0 35px #00cda83d; }
+.alliance-room .rseat.is-me .rseat__art::after { background:linear-gradient(0deg,#00dfb4,transparent 40%); opacity:.85; }
+.alliance-room .rseat__plate { margin:0 -16px 20px; min-height:80px; border:3px solid #aaa8; background-color:#242828; }
+.alliance-room .rseat.is-me .rseat__plate { border-color:#00d9ac; box-shadow:0 0 0 5px #00a17a55; }
+.alliance-room .rseat__state { font-size:25px; }
+.alliance-room .rseat__host { background:#00c7a0; color:#002e22; font-size:22px; }
+.alliance-room .rseat__plus { width:90px; height:90px; }
+.alliance-room .rseat__invite b { font-size:23px; }
+.alliance-room .rs-foot { padding:0 28px 24px; }
+.alliance-room .proto-start { min-width:300px; min-height:74px; border:2px solid #ddd; border-radius:0; background:#0dd7b0 var(--solo-art-confirm) center/100% 100% no-repeat; }
+.alliance-room .proto-start:disabled { filter:grayscale(1); }
+@media(max-width:760px) { .alliance-room .rs-seats { padding:20px 16px; gap:24px; } .alliance-room .rseat { --w:40vw; } .alliance-room .rs-top { padding:12px; } .alliance-room .rs-foot { padding:12px; } .alliance-room .proto-start { min-width:170px; } }

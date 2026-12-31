@@ -162,7 +162,7 @@ export class BattleQueries {
   /**
    * Allies (not devices) within tiles `keys`, sorted by HP ratio (lowest first) that need healing. A `noHeal` (禁疗) ally
    * is left out unless the healer's profile heals it through its 禁疗 (`healThrough(healer, ally)`: 凯尔希's Mon3tr —
-   * damage.js heal).
+   * attack/heal.js heal).
    */
   injuredAlliesInKeys(keys, healer, includeElement = false) {
     const out = [];
@@ -173,6 +173,7 @@ export class BattleQueries {
       if (!a.alive || !a.deployed || a.hidden || a.kind === 'device') continue;
       if (!set.has(a.tileR * COLS + a.tileC)) continue;
       if (a !== healer && ((a.s.flags.noHeal && !(through && through(healer, a))) || (a.profile && a.profile.noHeal))) continue;
+      if (a !== healer && a.s.flags.nonChar) continue; // 非角色 (望's 棋子): never a heal target
       const injured = a.hp < a.s.maxHp - 1e-6;
       const elem = includeElement && (a.elem.burn + a.elem.neural + a.elem.necrosis + a.elem.apoptosis + a.elem.erosion) > 0;
       if (injured || elem) out.push(a);

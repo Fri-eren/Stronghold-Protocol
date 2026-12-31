@@ -34,19 +34,22 @@
 // The stats block (chessStatsBlock), the 特性 text (traitText) and the talent list (chessTalents) are exported: the 干员调配
 // screen's 局内数值 section draws the same ones for the chosen skill / module, without a live entry (GitHub issue #64).
 
-import { useEffect } from '../../vendor/hooks.module.js';
+import { BondTimers } from './bondTimers.js';
+import { useEffect, useState } from '../../vendor/hooks.module.js';
 import { html, Icon, TierChip, MicroLabel, Button, confirmDialog, useTicker } from './components.js';
-import { Img, RichText, UnitThumb, BondGlyph, GIcon, diyToken } from './gameComponents.js';
+import { Img, OperatorImage, PromotionIcon, RichText, UnitThumb, BondGlyph, GIcon, diyToken } from './gameComponents.js';
 import { attackInterval, rangeGridBox, fmtNum, tileKey, chessLoadout, nextThreshold, bondTier, briefingBondTip, pieceBondIds, grantedBonds, morphPairings, ownStandIn, standInOf, standInLoadout, standInLabel, standInTip, standInForText, ownDiyRecord, ownDiyPick, diyRecordFor, pickGetter, unitPick, unitCultivation } from './gameLogic.js';
-import { chessPortraitUrl, skillIconUrl, skillRecordIconUrl, profIconUrl, subProfIconUrl, itemIconUrl, enemyIconUrl, tokenAvatarUrl, factionIconUrl, uiUrl, moduleTypeIconUrl } from './assetUrls.js';
+import { skillIconUrl, skillRecordIconUrl, profIconUrl, subProfIconUrl, itemIconUrl, enemyIconUrl, tokenAvatarUrl, factionIconUrl, uiUrl, moduleTypeIconUrl } from './assetUrls.js';
 import { abilityRows } from './abilityLines.js';
 import { data } from '../data.js';
 import { attackRangeGrid } from '../../../shared/loadoutRecord.js';
+import { garrisonUpgradeAmount } from '../../../shared/garrisonProgress.js';
+import { equipSlotCap } from '../../../shared/equipSlots.js';
 import { SKILL_SUMMON_START_DEPLOY } from '../../../shared/constants.js';
 import { moduleBadge, fullTraitText } from './loadoutModel.js';
 import { t, tc, N_ } from '../../../shared/i18n.js';
-import { morphSlotPolicy } from '../../../shared/plugins/rules.js';
 import { audio } from '../audio.js';
+import { store } from '../store.js';
 import { tokenVariantFor } from './gameLogic/loadout.js';
 
 const cx = (...p) => p.flat().filter(Boolean).join(' ');
@@ -186,10 +189,10 @@ const isOffIn = (off, bondId) => !!(off && typeof off.has === 'function' && off.
  * and the items that pair with it; a bond the mode never activates (`off`, gameLogic modeOffBonds) struck through with
  * 本局禁用. `carried` (the wearer's items — the card shows the item on an operator): the pairing it wears is highlighted
  * (生效中; 已搭配 when that bond is off), and a wearer without one reads 暂未生效.
- * @param {{ off?: Set<string>|null, carried?: Array<string|{id:string}>|null, mode?: 'official'|'plus' }} props
+ * @param {{ off?: Set<string>|null, carried?: Array<string|{id:string}>|null }} props
  */
-export function MorphPairings({ off = null, carried = null, mode = 'official' }) {
-  const rows = morphPairings(data.list('items'), data.list('bonds'), { off, carried, mode });
+export function MorphPairings({ off = null, carried = null }) {
+  const rows = morphPairings(data.list('items'), data.list('bonds'), { off, carried });
   if (!rows.length) return null;
   const wearer = Array.isArray(carried);
   return html`<div class=${cx('dmorph', wearer && 'is-wearer')}>
@@ -209,15 +212,15 @@ export function MorphPairings({ off = null, carried = null, mode = 'official' })
 /**
  * A bond item's own line (items.json `giveBondId`): "与变形同构体一同装备时，携带者视为【X】成员" — 本局禁用 when the mode never
  * activates X; on a wearer that also carries a 变形同构体 (`carried`) it is in effect (生效中).
- * @param {{ item: any, off?: Set<string>|null, carried?: Array<string|{id:string}>|null, mode?: 'official'|'plus' }} props
+ * @param {{ item: any, off?: Set<string>|null, carried?: Array<string|{id:string}>|null }} props
  */
-export function MorphGrantLine({ item, off = null, carried = null, mode = 'official' }) {
+export function MorphGrantLine({ item, off = null, carried = null }) {
   const bond = item && !item.canGiveBond && typeof item.giveBondId === 'string' ? data.lookup('bonds', item.giveBondId) : null;
   if (!bond) return null;
   const morph = data.list('items').find((r) => r && r.canGiveBond);
   if (!morph) return null;
   const isOff = isOffIn(off, item.giveBondId);
-  const worn = grantedBonds(carried, (id) => data.lookup('items', id), mode).includes(item.giveBondId);
+  const worn = grantedBonds(carried, (id) => data.lookup('items', id)).includes(item.giveBondId);
   return html`<p class=${cx('dhint', 'dhint--morph', worn && 'is-worn', isOff && 'is-off')} data-bond=${item.giveBondId}>
     <${Icon} name="info" /><span>${t('与{morph}一同装备时，携带者视为【{bond}】成员', { morph: morph.name, bond: bond.name })}${isOff ? html`<span class="dmorph__tag is-off">${t('本局禁用')}</span>` : null}${worn
       ? html`<span class="dmorph__tag is-on">${isOff ? t('已搭配') : t('生效中')}</span>` : null}</span>
@@ -225,24 +228,23 @@ export function MorphGrantLine({ item, off = null, carried = null, mode = 'offic
 }
 
 /** An equipped item of the card: icon, name, effect — and for 变形同构体 / a bond item its pairing (`carried`: the wearer's items). */
-function ItemRow({ itemId, carried = null, off = null, mode = 'official', onUnequip = null, uid = null }) {
+function ItemRow({ itemId, carried = null, off = null }) {
   const it = data.lookup('items', itemId);
-  const free = mode === 'plus' && !!it?.canGiveBond;
   return html`<div class="ditem">
     <${UnitThumb} kind="item" id=${itemId} size="sm" />
-    <div class="ditem__text"><b>${it?.name || itemId}</b>${free ? html`<span class="dtag" data-testid="morph-free">${t('不占装备格')}</span>` : null}<${RichText} text=${it?.descRaw || it?.desc || ''} class="ditem__desc" />
-      ${it?.canGiveBond ? html`<${MorphPairings} off=${off} carried=${carried || []} mode=${mode} />` : it?.giveBondId ? html`<${MorphGrantLine} item=${it} off=${off} carried=${carried} mode=${mode} />` : null}
-      ${onUnequip && Number.isInteger(uid) ? html`<${Button} variant="secondary" size="sm" data-testid="unequip" onClick=${() => onUnequip(uid)}>${t('卸下')}<//>` : null}</div>
+    <div class="ditem__text"><b>${it?.name || itemId}</b><${RichText} text=${it?.descRaw || it?.desc || ''} class="ditem__desc" />
+      ${it?.canGiveBond ? html`<${MorphPairings} off=${off} carried=${carried || []} />` : it?.giveBondId ? html`<${MorphGrantLine} item=${it} off=${off} carried=${carried} />` : null}</div>
   </div>`;
 }
 
 /**
  * The unit's bonds right under the header: icon, name, the player's member count / next threshold, reached tier.
  * `granted`: the bonds among them the unit holds through 变形同构体 (dashed chip, 同构 tag).
- * @param {{ bondIds: string[], bonds?: any[], onBond?: (bondId: string) => void, off?: Set<string>|null, granted?: string[] }} props —
+ * `summary`: show the icon and name on the battlefield inspection panel.
+ * @param {{ bondIds: string[], bonds?: any[], onBond?: (bondId: string) => void, off?: Set<string>|null, granted?: string[], summary?: boolean }} props —
  *   off: the bonds the mode never activates (gameLogic modeOffBonds): 本局禁用 instead of the count
  */
-export function BondChips({ bondIds, bonds = [], onBond = null, off = null, granted = [] }) {
+export function BondChips({ bondIds, bonds = [], onBond = null, off = null, granted = [], summary = false }) {
   const ids = Array.isArray(bondIds) ? bondIds.filter((b) => typeof b === 'string') : [];
   if (!ids.length) return null;
   const iso = new Set(Array.isArray(granted) ? granted : []);
@@ -262,20 +264,15 @@ export function BondChips({ bondIds, bonds = [], onBond = null, off = null, gran
       const isoTag = iso.has(id) ? t('（变形同构体）') : '';
       // the count holds 调和's +1 (the server's bond entry says so, DESIGN §21.26)
       const harmonyTag = !isOff && Number.isInteger(e?.harmony) && e.harmony > 0 ? t('（含调和 +{harmony}）', { harmony: e.harmony }) : '';
-      const label = isOff ? briefingBondTip(rec?.name || id, 'off')
+      const label = summary ? rec?.name || id : isOff ? briefingBondTip(rec?.name || id, 'off')
         : `${rec?.name || id}${isoTag}${cap != null ? t('：在场 {count}/{cap}', { count, cap }) : t('：在场 {count}', { count })}${harmonyTag}${active ? t('，已激活 {tier} 阶', { tier }) : t('，未激活')}`;
-      const body = isOff
-        ? html`
+      const body = html`
         <${BondGlyph} bondId=${id} class="dbond__icon" />
         <span class="dbond__name">${rec?.name || id}</span>
-        ${iso.has(id) ? html`<span class="dbond__iso">${t('同构')}</span>` : null}
-        <span class="dbond__off">${t('本局禁用')}</span>`
-        : html`
-        <${BondGlyph} bondId=${id} class="dbond__icon" />
-        <span class="dbond__name">${rec?.name || id}</span>
-        ${iso.has(id) ? html`<span class="dbond__iso">${t('同构')}</span>` : null}
-        <span class=${cx('dbond__count', 'num', next == null && count > 0 && 'is-max')}>${count}${cap != null ? html`<small>/${cap}</small>` : null}</span>
-        ${th.length ? html`<span class="dbond__tiers" aria-hidden="true">${th.map((_, i) => html`<i key=${i} class=${i < tier ? 'on' : ''}></i>`)}</span>` : null}`;
+        ${!summary && iso.has(id) ? html`<span class="dbond__iso">${t('同构')}</span>` : null}
+        ${summary ? null : isOff ? html`<span class="dbond__off">${t('本局禁用')}</span>` : html`
+          <span class=${cx('dbond__count', 'num', next == null && count > 0 && 'is-max')}>${count}${cap != null ? html`<small>/${cap}</small>` : null}</span>
+          ${th.length ? html`<span class="dbond__tiers" aria-hidden="true">${th.map((_, i) => html`<i key=${i} class=${i < tier ? 'on' : ''}></i>`)}</span>` : null}`}`;
       const cls = cx('dbond', active && 'is-active', isOff && 'is-off', rec?.isCore && 'is-core', iso.has(id) && 'is-granted');
       return onBond
         ? html`<button key=${id} type="button" role="listitem" class=${cls} title=${label} aria-label=${label}
@@ -318,8 +315,28 @@ export function garrisonTypeIconKey(garrison) {
   return EVENT_ICON[garrison?.eventType] || 's_icon_bond';
 }
 
+/** @typedef {{ roundGainedChess?: number, roundSpent?: number, roundRefreshes?: number, garrisonUpgradeTriggers?: Record<string, number> }} GarrisonProgress */
+
 /** The operator's own effect (特质, garrisons.json): trigger chip + description, compact. */
-export function GarrisonBlock({ garrison, m }) {
+export function GarrisonBlock({ garrison, m, progress = null }) {
+  let text = garrison.descRaw || garrison.desc;
+  const placeholder = '{showtag_value_1}';
+  if (text?.includes(placeholder)) {
+    const { effectKey, bb, garrisonId } = garrison;
+    const count = effectKey === 'SERVER_ADD_BOND_ROUND_COIN_COST' ? progress?.roundSpent
+      : effectKey === 'SERVER_ADD_REFRESH_CNT_MULTIPLIER_BOND_LAYER' ? progress?.roundRefreshes
+        : garrison.bbStr?.add_method === 'round_gain_char' ? progress?.roundGainedChess : null;
+    const triggers = progress?.garrisonUpgradeTriggers;
+    const amount = garrisonUpgradeAmount(effectKey, bb, triggers?.[garrisonId] ?? 0);
+    if (amount != null) {
+      const cap = triggers ? amount : garrisonUpgradeAmount(effectKey, bb, Infinity);
+      text = text.replaceAll(placeholder, cap > amount ? `${amount}–${cap}` : String(amount));
+    } else if (Number.isInteger(count) && count >= 0) {
+      text = text.replaceAll(placeholder, String(count));
+    } else {
+      text = text.replace(/(?:<@ba\.vup>)?[（(][^()（）]*\{showtag_value_1\}[^()（）]*[)）](?:<\/>)?/g, '');
+    }
+  }
   return html`<section class="dgarrison" aria-label=${t('特质')} data-garrison=${garrison.garrisonId || ''}>
     <div class="dgarrison__head">
       <span class="dgarrison__k">${t('特质')}</span>
@@ -328,7 +345,7 @@ export function GarrisonBlock({ garrison, m }) {
         ${garrison.eventTypeDesc || ''}
       </span>
     </div>
-    <${RichText} as="p" text=${garrison.descRaw || garrison.desc} class="dgarrison__text" />
+    <${RichText} as="p" text=${text} class="dgarrison__text" />
   </section>`;
 }
 
@@ -343,9 +360,9 @@ export function chessTalents(rec) {
  * `chess` the chess record (the range's fallback), `live` the live / start-of-battle entry (liveStat) or null — the
  * record's own numbers, untagged. A plain function (its root node keeps the key), shared by the detail card and the
  * 干员调配 screen (screens/loadout.js 局内数值, GitHub issue #64): one block, so the two never disagree.
- * @param {{ rec: any, chess: any, live?: any }} p
+ * @param {{ rec: any, chess: any, live?: any, compact?: boolean }} p
  */
-export function chessStatsBlock({ rec, chess, live = null }) {
+export function chessStatsBlock({ rec, chess, live = null, compact = false }) {
   const s = rec?.stats || {};
   const interval = attackInterval(s.bat, s.aspd);
   // live (battle) / start-of-battle (prep) values against the base, else the record's (liveStat)
@@ -358,14 +375,14 @@ export function chessStatsBlock({ rec, chess, live = null }) {
     <div key="stats" class=${cx('dstats-wrap', live && 'is-live')} data-live=${live ? live.src || 'prep' : undefined}>
       <div class="dstats">
         <${LiveTag} live=${live} />
-        <${Stat} k=${t('生命上限')} ...${st.maxHp} />
+        ${compact ? null : html`<${Stat} k=${t('生命上限')} ...${st.maxHp} />`}
         <${Stat} k=${t('攻击')} ...${st.atk} />
         <${Stat} k=${t('防御')} ...${st.def} />
-        <${Stat} k=${t('法术抗性')} ...${st.res} />
-        <${Stat} k=${t('攻击间隔')} ...${st.interval} />
-        <${Stat} k=${t('阻挡数')} ...${st.blockCnt} />
-        <${Stat} k=${t('部署费用')} v=${s.cost ?? '—'} />
-        <${Stat} k=${t('再部署')} v=${s.respawnTime != null ? `${s.respawnTime}s` : '—'} />
+        <${Stat} k=${compact ? t('法抗') : t('法术抗性')} ...${st.res} />
+        ${compact ? null : html`<${Stat} k=${t('攻击间隔')} ...${st.interval} />`}
+        <${Stat} k=${compact ? t('阻挡') : t('阻挡数')} ...${st.blockCnt} />
+        <${Stat} k=${compact ? t('费用') : t('部署费用')} v=${s.cost ?? '—'} />
+        ${compact ? null : html`<${Stat} k=${t('再部署')} v=${s.respawnTime != null ? `${s.respawnTime}s` : '—'} />`}
       </div>
       <div class="drange"><span class="dstat__k">${t('攻击范围')}</span><${RangeGrid} grid=${cardRangeGrid(live, rec, chess)} /></div>
     </div>`;
@@ -387,7 +404,37 @@ function skillTextNote(sk) {
   return note ? html`<p class="dhint dhint--rule" data-skill-note=${sk.skillId}><${Icon} name="info" />${t(note)}</p>` : null;
 }
 
-export function ChessDetail({ chess, piece, unit, snapHp, editable, onSell, bonds, offBonds = null, loadout, onBond, live = null, hint = null, unitItems = null, standIn = null, diy = null, cultOpts = null, morphMode = 'official', onUnequip = null }) {
+// Display levels for the four existing cultivation presets (0/1/2 at level 1, E2 at level 60).
+const CULTIVATE_STATUS = [{ phase: 0, level: 1 }, { phase: 1, level: 1 }, { phase: 2, level: 1 }, { phase: 2, level: 60 }];
+
+function OperatorInspection({ title, overview, hp, stats, bonds, blocks, hint, timerRows, equipped }) {
+  const [tab, setTab] = useState('garrison');
+  const tabs = [
+    ['garrison', t('特质'), blocks.garrison],
+    ['skill', t('技能'), blocks.skill],
+    ['trait', t('特性'), [blocks.trait, blocks.module, !equipped && blocks.equip].filter(Boolean)],
+    ['talents', t('天赋'), blocks.talents],
+  ];
+  const content = tabs.find(([id]) => id === tab)?.[2];
+  return html`
+    <section class="dinspect__identity">${title}${overview}
+      <div class="dinspect__overview">${stats}${bonds}</div>
+    </section>
+    ${hp ? html`<div class="dinspect__hp">
+      <div class="dinspect__hp-track"><i style=${{ width: `${Math.max(0, Math.min(100, hp.hp / Math.max(1, hp.max) * 100))}%` }}></i></div>
+      <div class="dinspect__hp-value"><span>${t('生命值')}</span><b class="num">${fmtNum(hp.hp)}/${fmtNum(hp.max)}</b></div>
+    </div>` : null}
+    <div class="dinspect__tabs" role="group" aria-label=${t('详情')}>
+      ${tabs.map(([id, label]) => html`<button key=${id} type="button" aria-pressed=${tab === id} onClick=${() => setTab(id)}>${label}</button>`)}
+    </div>
+    <div class="dinspect__body">
+      ${content && (!Array.isArray(content) || content.length) ? content : html`<span class="dempty">—</span>`}
+      ${tab === 'garrison' && timerRows ? html`<${BondTimers} rows=${timerRows} />` : null}
+      ${equipped ? blocks.equip : null}${hint}${blocks.actions}
+    </div>`;
+}
+
+export function ChessDetail({ chess, piece, unit, snapHp, editable, onSell, bonds, offBonds = null, loadout, onBond, live = null, hint = null, unitItems = null, standIn = null, diy = null, cultOpts = null, morphMode = 'official', onUnequip = null, ownerId, skin = null, operatorLayout = false, timerRows = null, garrisonProgress = null }) {
   const m = data.get('assets');
   const hp = hpOf(live, snapHp);
   // 0.2.0 自选编队: `chess` is then the composed 自选 record (the operator, the slot's tier / price); its skill and module are
@@ -399,6 +446,10 @@ export function ChessDetail({ chess, piece, unit, snapHp, editable, onSell, bond
   // still apply (the owner's recall of the official mode, 2026-10-06)
   const si = standIn && standIn.standInFor ? standIn : null;
   const body = si || chess;
+  // Share the loadout/shop image component: local portrait choices stay live while the detail is open.
+  // A teammate's detail resolves their appearance; a stand-in keeps its own art instead of the replaced operator's.
+  const pictureOwner = si || ownerId === null ? null
+    : ownerId && ownerId !== store.get().me?.playerId ? ownerId : undefined;
   // 0.2.2: at the operator's 潜能 / 练度 — the player's settings (`cultOpts.ops`) or a teammate's unit's own
   // (`cultOpts.cultivation`); a stand-in has neither
   const lo = si ? standInLoadout(si, getChess, data.get('backups')) : chessLoadout(chess, loadout, getChess, { ...(cultOpts || {}), effects: data.get('effects') });
@@ -410,32 +461,33 @@ export function ChessDetail({ chess, piece, unit, snapHp, editable, onSell, bond
   // a chosen skill the manifest has no icon for (only the default skills' icons are fetched): its slot letter
   const skIcon = sk && lo && !lo.defaultSkill ? skillRecordIconUrl(m, sk, { empty: false }) : skillIconUrl(m, body);
   const skSlot = sk && Number.isInteger(sk.index) ? `S${sk.index + 1}` : null;
-  const nativeTrait = (c.garrisonIds ?? []).map(id => data.lookup('garrisons', id)).find(g => g && !g.operatorTrait);
-  const customTraits = Object.values(data.get('garrisons') ?? {}).filter(g => g.operatorTrait?.charId === body.charId && g.operatorTrait.elite === golden);
-  const garrisons = [...(nativeTrait ? [nativeTrait] : []), ...customTraits];
+  const garrison = Array.isArray(c.garrisonIds) && c.garrisonIds[0] ? data.lookup('garrisons', c.garrisonIds[0]) : null;
   const items = Array.isArray(piece?.items) ? piece.items : [];
+  const equipCap = equipSlotCap(c, data.get('config')?.economy?.equipPerChess);
   // the bonds the unit counts for: its own + a 变形同构体 pairing's (its piece's items; without one: `unitItems` — a
   // teammate's unit's UnitInfo items, a bond popup 同构 row's wearer's)
   const carried = piece ? items : (Array.isArray(unitItems) ? unitItems : []);
   const getItem = (id) => data.lookup('items', id);
-  const bondIds = pieceBondIds(c, carried, getItem, morphMode);
-  const slotPolicy = morphSlotPolicy(morphMode === 'plus' ? 'plus' : 'official', (it) => !!getItem(typeof it === 'string' ? it : it?.id)?.canGiveBond);
+  const bondIds = operatorLayout ? (c.bonds || []) : pieceBondIds(c, carried, getItem);
   const grantedIds = bondIds.filter((b) => !(Array.isArray(c.bonds) && c.bonds.includes(b)));
-  const sell = c.sellPrice ?? 1;
+  const bondChips = html`<${BondChips} bondIds=${bondIds} bonds=${bonds} off=${offBonds} onBond=${onBond} granted=${grantedIds} summary=${operatorLayout} />`;
+  const chips = html`<div class="dhead__chips">
+    <${TierChip} tier=${c.tier} golden=${golden} size="lg" />
+    ${golden ? html`<span class="dtag-elite">${t('精锐')}</span>` : null}
+    ${piece?.kind === 'token' ? html`<span class="dtag-token">${t('召唤物')}</span>` : null}
+    ${si ? html`<span class="dtag-standin" data-standin=${si.charId} title=${standInTip(si, c.name)}>${standInLabel(si)}</span>` : null}
+    ${diy ? html`<span class="dtag-diy" data-diy=${c.charId || ''} title=${t('自选编队：所选技能与模组，没有特质，盟约按所属阵营分配')}>${t('自选')}</span>` : null}
+  </div>`;
+  const sell = piece?.sellPrice ?? c.sellPrice ?? 1;
   const blocks = {};
-  blocks.head = html`
+  blocks.head = operatorLayout ? null : html`
     <div key="head" class="dhead">
       <div class=${cx('dhead__art', golden && 'is-golden', `dhead__art--t${c.tier}`)}>
-        <${Img} src=${chessPortraitUrl(m, body)} fallback=${html`<${UnitThumb} kind="chess" id=${c.chessId} size="lg" rec=${si} />`} />
+        <${OperatorImage} m=${m} chess=${body} ownerId=${pictureOwner} skin=${si ? null : skin} portrait avatarFallback
+          fallback=${html`<${UnitThumb} kind="chess" id=${c.chessId} size="lg" rec=${si} ownerId=${pictureOwner} />`} />
       </div>
       <div class="dhead__info">
-        <div class="dhead__chips">
-          <${TierChip} tier=${c.tier} golden=${golden} size="lg" />
-          ${golden ? html`<span class="dtag-elite">${t('精锐')}</span>` : null}
-          ${piece?.kind === 'token' ? html`<span class="dtag-token">${t('召唤物')}</span>` : null}
-          ${si ? html`<span class="dtag-standin" data-standin=${si.charId} title=${standInTip(si, c.name)}>${standInLabel(si)}</span>` : null}
-          ${diy ? html`<span class="dtag-diy" data-diy=${c.charId || ''} title=${t('自选编队：所选技能与模组，没有特质，盟约按所属阵营分配')}>${t('自选')}</span>` : null}
-        </div>
+        ${chips}
         <h3 class="dhead__name">${si ? si.name : c.name}</h3>
         ${si ? html`<span class="dhead__for" data-for=${c.chessId}>${standInForText(c.name)}</span>` : html`<span class="dhead__en">${c.appellation || ''}</span>`}
         <div class="dhead__class">
@@ -447,15 +499,14 @@ export function ChessDetail({ chess, piece, unit, snapHp, editable, onSell, bond
           <span class="dhead__pos">${body.position === 'MELEE' ? t('近战位') : t('远程位')}</span>
         </div>
         ${hp ? html`<div class="dhp"><i style=${`width:${Math.max(0, Math.min(100, (hp.hp / Math.max(1, hp.max)) * 100))}%`}></i><span class="num">${fmtNum(hp.hp)} / ${fmtNum(hp.max)}</span></div>` : null}
-        <${BondChips} bondIds=${bondIds} bonds=${bonds} off=${offBonds} onBond=${onBond} granted=${grantedIds} />
+        ${bondChips}
       </div>
     </div>`;
-  blocks.garrison = garrisons.length > 1
-    ? garrisons.map(garrison => html`<${GarrisonBlock} key=${garrison.garrisonId} garrison=${garrison} m=${m} />`)
-    : garrisons[0] ? html`<${GarrisonBlock} key="garrison" garrison=${garrisons[0]} m=${m} />` : null;
+  blocks.garrison = garrison ? html`<${GarrisonBlock} key="garrison" garrison=${garrison} m=${m}
+    progress=${garrisonProgress} />` : null;
   blocks.trait = body.trait?.desc ? html`<p key="trait" class="dtrait"><${Icon} name="info" /><${RichText} text=${traitText(body, golden, lo)} /></p>` : null;
   // (`fr` is the body the unit fights with — a stand-in's record for a 补位 chess; `chess` is only the range's fallback)
-  blocks.stats = chessStatsBlock({ rec: fr, chess: c, live });
+  blocks.stats = chessStatsBlock({ rec: fr, chess: c, live, compact: operatorLayout });
   blocks.skill = sk ? html`<${Section} key="skill" title=${t('技能')} micro="SKILL" class="dsec--skill">
       <div class="dskill" data-skill=${sk.skillId || ''}>
         <${Img} src=${skIcon} class="dskill__icon" fallback=${html`<span class="dskill__icon dskill__icon--empty">${skSlot ? html`<b class="num">${skSlot}</b>` : null}</span>`} />
@@ -477,12 +528,12 @@ export function ChessDetail({ chess, piece, unit, snapHp, editable, onSell, bond
       </div>
     <//>` : null;
   // (a 变形同构体 / bond item row shows its pairing against what this operator carries: ItemRow `carried`)
-  blocks.equip = piece?.kind === 'chess' ? html`<${Section} key="equip" title=${t('装备')} micro=${`EQUIP ${slotPolicy.slotsUsed(items)}/${slotPolicy.slotCap(2)}`} class="dsec--equip">
-      ${items.length ? items.map((it) => html`<${ItemRow} key=${it.uid} itemId=${it.id} carried=${items} off=${offBonds} mode=${morphMode} uid=${it.uid} onUnequip=${onUnequip} />`) : html`<p class="t-dim dempty">${t('拖拽装备至该干员以配发（最多 2 件）')}</p>`}
+  blocks.equip = piece?.kind === 'chess' ? html`<${Section} key="equip" title=${t('装备')} micro=${`EQUIP ${items.length}/${equipCap}`} class="dsec--equip">
+      ${items.length ? items.map((it) => html`<${ItemRow} key=${it.uid} itemId=${it.id} carried=${items} off=${offBonds} />`) : html`<p class="t-dim dempty">${t('拖拽装备至该干员以配发（最多 {n} 件）', { n: equipCap })}</p>`}
     <//>`
     // no own piece (a teammate's unit, a bond popup's 变形同构体 row): what it carries, read-only
-    : !piece && carried.length ? html`<${Section} key="equip" title=${t('装备')} micro=${`EQUIP ${slotPolicy.slotsUsed(carried)}/${slotPolicy.slotCap(2)}`} class="dsec--equip">
-      ${carried.map((id, i) => html`<${ItemRow} key=${`${i}:${id}`} itemId=${id} carried=${carried} off=${offBonds} mode=${morphMode} />`)}
+    : !piece && carried.length ? html`<${Section} key="equip" title=${t('装备')} micro=${`EQUIP ${carried.length}/${equipCap}`} class="dsec--equip">
+      ${carried.map((id, i) => html`<${ItemRow} key=${`${i}:${id}`} itemId=${id} carried=${carried} off=${offBonds} />`)}
     <//>` : null;
   const talents = chessTalents(fr);
   blocks.talents = talents.length ? html`<${Section} key="talents" title=${t('天赋')} micro="TALENT" class="dsec--talent">
@@ -491,9 +542,32 @@ export function ChessDetail({ chess, piece, unit, snapHp, editable, onSell, bond
   blocks.actions = piece && editable && piece.kind !== 'item' ? html`<div key="actions" class="dactions">
       <${Button} variant="amber" icon="close" class="dpanel__sell" onClick=${() => onSell(piece, si || c)}>${t('出售')}<span class="dsell num">+${sell}</span><//>
     </div>` : null;
-  const out = CHESS_SECTIONS.map((k) => blocks[k]).filter(Boolean);
   // a merge-completing shop / reward card: where the elite goes (shopBar mergeHint), right under the header
-  if (hint) out.splice(1, 0, html`<p key="merge" class="dhint dhint--merge"><${Icon} name="info" />${t('可晋升：{hint}', { hint })}</p>`);
+  const merge = hint ? html`<p key="merge" class="dhint dhint--merge"><${Icon} name="info" />${t('可晋升：{hint}', { hint })}</p>` : null;
+  if (operatorLayout) {
+    const status = (golden ? CULTIVATE_STATUS[lo?.cultivation?.cultivate] : null) || fr.status || c.status;
+    const max = live?.maxHp ?? fr.stats?.maxHp;
+    const barHp = hp || (Number.isFinite(max) ? { hp: max, max } : null);
+    const branch = body.subProfessionName || t(PROF_NAME[body.profession]) || '';
+    const branchIcon = subProfIconUrl(m, body) || profIconUrl(m, body.profession);
+    if (blocks.trait) blocks.trait = html`<section class="dtrait dinspect__trait">
+      <${Img} src=${branchIcon} class="dinspect__trait-icon" />
+      <div><b>${branch}</b><${RichText} as="p" text=${traitText(body, golden, lo)} /></div>
+    </section>`;
+    const title = html`<div class="dinspect__title" data-tier=${c.tier}>
+      <${Img} src=${branchIcon} class="dinspect__profession" alt=${branch} />
+      <h3 class="dhead__name">${body.name}</h3>
+      ${si ? html`<span class="dhead__for" data-for=${c.chessId}>${standInForText(c.name)}</span>` : null}
+    </div>`;
+    const overview = html`<div class="dinspect__rank">${chips}
+      <${PromotionIcon} m=${m} phase=${status?.phase} class="dinspect__phase" />
+      ${Number.isFinite(status?.level) ? html`<span class="dinspect__level num"><small>LV</small><b>${status.level}</b></span>` : null}
+    </div>`;
+    return html`<${OperatorInspection} key=${piece?.uid ?? c.chessId} title=${title} overview=${overview}
+      hp=${barHp} stats=${blocks.stats} bonds=${bondChips} blocks=${blocks} hint=${merge} timerRows=${timerRows} equipped=${carried.length > 0} />`;
+  }
+  const out = CHESS_SECTIONS.map((k) => blocks[k]).filter(Boolean);
+  if (merge) out.splice(1, 0, merge);
   return out;
 }
 
@@ -504,26 +578,36 @@ export function ChessDetail({ chess, piece, unit, snapHp, editable, onSell, bond
  * 变形同构体 lists its pairings (its 天赋栏: MorphPairings, `offBonds` marks 本局禁用); a bond item says which bond it gives
  * a 变形同构体 wearer (MorphGrantLine). (An equipped item is shown on its wearer's card: ChessDetail's 装备 rows.)
  */
-export function ItemDetail({ item, piece, editable, onDestroy, offBonds = null, morphMode = 'official', unequipAllowed = false }) {
+export function ItemDetail({ item, piece, editable, onDestroy, offBonds = null, inspection = false }) {
   const m = data.get('assets');
+  const src = itemIconUrl(m, item);
+  const kind = item.itemType === 'MAGIC' ? t('奇术') : t('装备');
   return html`
-    <div class="dhead dhead--item">
-      <div class=${cx('dhead__icon', item.isGolden && 'is-golden')}><${Img} src=${itemIconUrl(m, item)} fallback=${html`<${GIcon} name="bolt" />`} /></div>
+    <div class=${cx('dhead', 'dhead--item', inspection && 'dinspect__item-head')}>
+      <div class=${cx('dhead__icon', item.isGolden && 'is-golden')}><${Img} src=${src} fallback=${html`<${GIcon} name="bolt" />`} /></div>
       <div class="dhead__info">
+        ${inspection ? html`<h3 class="dhead__name">${item.name}</h3>` : null}
         <div class="dhead__chips"><${TierChip} tier=${item.tier} golden=${item.isGolden} size="lg" />${item.isGolden ? html`<span class="dtag-elite">${t('进阶')}</span>` : null}
-          <span class="dtag-kind">${item.itemType === 'MAGIC' ? t('奇术') : t('装备')}</span></div>
-        <h3 class="dhead__name">${item.name}</h3>
+          <span class="dtag-kind">${kind}</span></div>
+        ${inspection ? (item.rangeGrid?.length ? html`<div class="drange"><${RangeGrid} grid=${item.rangeGrid} /><span class="dstat__k">${t('攻击范围')}</span></div>` : null)
+          : html`<h3 class="dhead__name">${item.name}</h3>`}
         ${item.flavor ? html`<span class="dhead__flavor">${item.flavor}</span>` : null}
       </div>
     </div>
-    <${Section} title=${t('效果')} micro="EFFECT"><${RichText} as="p" text=${item.descRaw || item.desc} class="dtext" /><//>
-    ${item.canGiveBond ? html`<${Section} title=${t('天赋')} micro="TALENT" class="dsec--morph"><${MorphPairings} off=${offBonds} mode=${morphMode} /><//>` : null}
-    ${item.canGiveBond && morphMode === 'plus' ? html`<p class="dhint" data-testid="morph-free"><${Icon} name="info" />${t('不占装备格')}</p>` : null}
-    ${!item.canGiveBond && item.giveBondId ? html`<${MorphGrantLine} item=${item} off=${offBonds} mode=${morphMode} />` : null}
+    ${inspection ? html`<h4 class="dinspect__item-label">${t('效果')}</h4>` : null}
+    <${Section} title=${t('效果')} micro="EFFECT" class=${inspection ? 'dsec--item-effect' : null}>
+      ${inspection ? html`<div class="dskill"><${Img} src=${src} class="dskill__icon" />
+        <div class="dskill__meta"><b class="dskill__name">${item.effectName || item.name}</b>
+          <div class="dskill__tags"><span class="dsp dsp--trig">${item.itemType === 'MAGIC' ? kind : t('被动')}</span></div>
+        </div></div>` : null}
+      <${RichText} as="p" text=${item.descRaw || item.desc} class="dtext" />
+    <//>
+    ${item.canGiveBond ? html`<${Section} title=${t('天赋')} micro="TALENT" class="dsec--morph"><${MorphPairings} off=${offBonds} /><//>` : null}
+    ${!item.canGiveBond && item.giveBondId ? html`<${MorphGrantLine} item=${item} off=${offBonds} />` : null}
     ${item.note ? html`<p class="dhint dhint--rule"><${Icon} name="info" />${item.note}</p>` : null}
     ${item.itemType === 'MAGIC'
       ? html`<p class="dhint"><${Icon} name="info" />${t('将其拖拽至战场上的格子使用')}</p>`
-      : html`<p class="dhint"><${Icon} name="info" />${unequipAllowed ? t('拖拽至干员身上进行配发（每名干员最多 2 件）') : t('拖拽至干员身上进行配发（每名干员最多 2 件，配发后无法取下）')}${item.mergeable ? t('；2 件相同装备自动合成进阶装备') : ''}</p>`}
+      : html`<p class="dhint"><${Icon} name="info" />${t('拖拽至干员身上进行配发（每名干员最多 2 件，配发后无法取下）')}${item.mergeable ? t('；2 件相同装备自动合成进阶装备') : ''}</p>`}
     ${item.shopExcluded ? html`<p class="dhint dhint--source"><${Icon} name="info" />${t('调度中心不出售 · 获取途径：{source}', { source: item.shopExcludedBy || t('效果获得') })}</p>` : null}
     ${piece && editable ? html`<div class="dactions"><${Button} variant="danger" onClick=${() => onDestroy(piece, item)}>${t('销毁道具')}<//></div>` : null}`;
 }
@@ -763,6 +847,8 @@ export function resolveDetail(target, pieces, { priv = null, backups = data.get(
     const rec = c ? ownDiyRecord(c, priv, dd) : null;
     return rec ? { chess: rec, diy: ownDiyPick(priv, c) } : null;
   };
+  const appearance = { ownerId: target.kind === 'unit' ? target.unit?.ownerId ?? null
+    : target.owner ?? (target.foreign ? null : priv?.playerId), skin: target.unit?.skin || null };
   if (target.kind === 'piece') {
     const e = pieces?.get(target.uid);
     if (!e) return null;
@@ -771,8 +857,8 @@ export function resolveDetail(target, pieces, { priv = null, backups = data.get(
     if (p.kind === 'token') { const t = data.lookup('tokens', p.id) || diyToken(p.id); return t ? { type: 'token', token: t, piece: p, ownerId: tokenOwnerId(p, pieces) } : null; }
     const c = data.lookup('chess', p.id);
     const d = ownDiy(c);
-    if (d) return { type: 'chess', chess: d.chess, piece: p, standIn: null, diy: d.diy };
-    return c ? { type: 'chess', chess: c, piece: p, standIn: ownSi(c) } : null;
+    if (d) return { type: 'chess', ...appearance, chess: d.chess, piece: p, standIn: null, diy: d.diy };
+    return c ? { type: 'chess', ...appearance, chess: c, piece: p, standIn: ownSi(c) } : null;
   }
   if (target.kind === 'chess') {
     // a bond popup's 变形同构体 row hands the wearer's item ids on (bondStrip onMember): the card shows the pair and the chip
@@ -790,9 +876,9 @@ export function resolveDetail(target, pieces, { priv = null, backups = data.get(
     // 0.2.2: a teammate's member card reads its unit's 潜能 / 练度 when the row hands it on (`target.cultivation`), else
     // the defaults (never the viewer's own settings)
     const cv = foreign ? (target.cultivation !== undefined ? { cultivation: target.cultivation } : { ops: null }) : null;
-    if (d) return { type: 'chess', chess: d.chess, hint: target.hint || null, standIn: null, diy: d.diy, ...(items.length ? { unitItems: items } : {}), ...(cv ? { cultOpts: cv } : {}), ...tap };
+    if (d) return { type: 'chess', ...appearance, chess: d.chess, hint: target.hint || null, standIn: null, diy: d.diy, ...(items.length ? { unitItems: items } : {}), ...(cv ? { cultOpts: cv } : {}), ...tap };
     const si = !c ? null : foreign ? (typeof target.standInFor === 'string' && target.standInFor ? standInOf(c, backups) : null) : ownSi(c);
-    return c ? { type: 'chess', chess: c, hint: target.hint || null, standIn: si, ...(items.length ? { unitItems: items } : {}), ...(cv ? { cultOpts: cv } : {}), ...tap } : null;
+    return c ? { type: 'chess', ...appearance, chess: c, hint: target.hint || null, standIn: si, ...(items.length ? { unitItems: items } : {}), ...(cv ? { cultOpts: cv } : {}), ...tap } : null;
   }
   if (target.kind === 'item') { const it = data.lookup('items', target.id); return it ? { type: 'item', item: it } : null; }
   if (target.kind === 'enemy') { const en = data.lookup('enemies', target.id); return en ? { type: 'enemy', enemy: en, count: target.count } : null; }
@@ -816,8 +902,8 @@ export function resolveDetail(target, pieces, { priv = null, backups = data.get(
     // 0.2.2: another player's unit says its 潜能 / 练度 itself (UnitInfo potential / cultivate); an own piece's unit follows
     // m.private.ops (the panel's `cultOpts`)
     const cv = own?.piece ? null : { cultOpts: { cultivation: unitCultivation(u) } };
-    if (dr) return { type: 'chess', chess: dr, piece: own?.piece || null, unitId: u.id, unitItems: Array.isArray(u.items) ? u.items : null, standIn: null, diy: pick, ...cv };
-    if (c) return { type: 'chess', chess: c, piece: own?.piece || null, unitId: u.id, unitItems: Array.isArray(u.items) ? u.items : null, standIn: si, ...cv };
+    if (dr) return { type: 'chess', ...appearance, chess: dr, piece: own?.piece || null, unitId: u.id, unitItems: Array.isArray(u.items) ? u.items : null, standIn: null, diy: pick, ...cv };
+    if (c) return { type: 'chess', ...appearance, chess: c, piece: own?.piece || null, unitId: u.id, unitItems: Array.isArray(u.items) ? u.items : null, standIn: si, ...cv };
     const t = data.lookup('tokens', u.defId) || diyToken(u.defId);
     if (t) return { type: 'token', token: t, unitId: u.id, ownerId: tokenOwnerId(own?.piece, pieces) };
     const en = data.lookup('enemies', u.defId);
@@ -841,7 +927,8 @@ export function selectVoiceKey(detail) {
 /**
  * The panel.
  * @param {{ detail:any, editable:boolean, snapHp?:{hp:number,max:number}|null, onClose:Function, onSell:(piece:any)=>void, onDestroy:(piece:any)=>void,
- *   bonds?: any[], offBonds?: Set<string>|null, loadout?: any, onBond?: (bondId:string)=>void, side?: 'left'|'right', shopOpen?: boolean }} props
+ *   bonds?: any[], offBonds?: Set<string>|null, loadout?: any, onBond?: (bondId:string)=>void, side?: 'left'|'right', shopOpen?: boolean,
+ *   garrisonProgress?: GarrisonProgress|null }} props
  *   bonds: the owner's m.private.bonds (counts / tiers of the bond chips); offBonds: the bonds this mode never activates
  *   (gameLogic modeOffBonds — their chips and the 变形同构体 pairing lines read 本局禁用); loadout: m.private.loadout (DESIGN §16) for
  *   the player's own operators and shop cards; a teammate's unit gets its owner's choice (gameLogic unitLoadout); null
@@ -849,20 +936,21 @@ export function selectVoiceKey(detail) {
  *   resolved as another player's carries its own, `detail.cultOpts`)
  *   live: the unit's live stats (unitStatsEntry + src 'battle' | 'prep') — an object, or a getter the panel re-reads 4×
  *   a second (the battle's own sim, battle/runner.js unitStats); null ⇒ the record's numbers
+ *   bondTimers: optional getter of the selected unit’s snapshot readouts (#746), sampled with live stats.
  *   voice: whether the panel may speak — 选中干员 (audio.voice 'select') when it opens on an operator the player tapped:
  *   a piece on the field or in the hand, a shop / reward card, a bond member. The game screen passes true in every phase
  *   (the owner's request of 2026-10-08 「添加一下干员点击上去的语气一样的语音」 lifted 2026-10-03's 「整备阶段不需要干员语音」
  *   for this line only; [ASSUMED] the official prep tap says 选中干员 like the battle's FOCUS_CHAR)
  */
-export function DetailPanel({ detail, editable, snapHp, onClose, onSell, onDestroy, bonds = [], offBonds = null, loadout = null, ops = null, onBond = null, side = 'left', shopOpen = false, live = null, voice = false, morphMode = 'official', onUnequip = null, unequipAllowed = false }) {
+export function DetailPanel({ detail, editable, snapHp, onClose, onSell, onDestroy, bonds = [], offBonds = null, loadout = null, ops = null, onBond = null, side = 'left', shopOpen = false, live = null, bondTimers = null, voice = false, morphMode = 'official', onUnequip = null, unequipAllowed = false, inspection = false, garrisonProgress = null }) {
   const getter = typeof live === 'function' ? live : null;
-  useTicker(detail && getter ? 250 : 0);
+  useTicker(detail && (getter || bondTimers) ? 250 : 0);
   // 选中干员 voice (audio.voice 'select'): once per opened operator — the panel stays mounted while the target changes,
   // so the key carries what identifies it (its chess record, its piece / battle unit id, the card tap: selectVoiceKey)
   const selectKey = voice && detail?.type === 'chess' ? selectVoiceKey(detail) : null;
   // 0.2.0 补位: a chess fielded as its stand-in is spoken for by the stand-in (the operator on the field, whose model, name
   // and battle lines the card and audio.js show), never by the operator it replaces; a 自选 record is already the pick's
-  const selectChar = voice && detail?.type === 'chess' ? detail.standIn?.assets?.voice || detail.standIn?.charId || detail.chess?.assets?.voice || detail.chess?.charId || null : null;
+  const selectChar = voice && detail?.type === 'chess' ? detail.standIn?.charId || detail.chess?.charId || null : null;
   useEffect(() => {
     if (selectKey && selectChar) audio.voice(selectChar, 'select');
   }, [selectKey, selectChar]);
@@ -872,7 +960,7 @@ export function DetailPanel({ detail, editable, snapHp, onClose, onSell, onDestr
   const sellIt = async (piece, chess) => {
     const golden = piece.golden || chess?.isGolden;
     if (golden) {
-      const ok = await confirmDialog({ title: t('出售精锐干员'), text: t('确定要出售精锐干员「{name}」吗？出售后获得 {price} 资金。', { name: chess?.name || '', price: chess?.sellPrice ?? 1 }), okText: t('出售'), danger: true });
+      const ok = await confirmDialog({ title: t('出售精锐干员'), text: t('确定要出售精锐干员「{name}」吗？出售后获得 {price} 资金。', { name: chess?.name || '', price: piece.sellPrice ?? chess?.sellPrice ?? 1 }), okText: t('出售'), danger: true });
       if (!ok) return;
     }
     onSell(piece);
@@ -881,14 +969,20 @@ export function DetailPanel({ detail, editable, snapHp, onClose, onSell, onDestr
     const ok = await confirmDialog({ title: t('销毁道具'), text: t('道具无法出售。确定要销毁「{name}」吗？', { name: item?.name || '' }), okText: t('销毁'), danger: true });
     if (ok) onDestroy(piece);
   };
-  return html`<aside class=${cx('dpanel', 'brackets', `dpanel--${detail.type}`, side === 'right' && 'dpanel--right', side === 'right' && shopOpen && 'is-shop')} role="dialog" aria-label=${t('详情')}
+  const operatorLayout = inspection && detail.type === 'chess';
+  return html`<aside class=${cx('dpanel', 'brackets', `dpanel--${detail.type}`, inspection && 'dpanel--inspection', operatorLayout && 'dpanel--operator', side === 'right' && 'dpanel--right', side === 'right' && shopOpen && 'is-shop')} role="dialog" aria-label=${t('详情')}
       data-side=${side === 'right' ? 'right' : 'left'}>
-    <button type="button" class="dpanel__close" aria-label=${t('关闭')} onClick=${onClose}><${Icon} name="close" /></button>
+    <button type="button" class="dpanel__close" aria-label=${t('关闭')} onClick=${onClose}>
+      <${Icon} name="close" />
+    </button>
     <div class="dpanel__scroll">
-      ${detail.type === 'chess' ? html`<${ChessDetail} chess=${detail.chess} piece=${detail.piece} snapHp=${snapHp} editable=${editable} onSell=${sellIt}
+      ${bondTimers && !operatorLayout ? html`<${BondTimers} rows=${bondTimers()} />` : null}
+      ${detail.type === 'chess' ? html`<${ChessDetail} chess=${detail.chess} ownerId=${detail.ownerId} skin=${detail.skin} piece=${detail.piece} snapHp=${snapHp} editable=${editable} onSell=${sellIt}
         bonds=${bonds} offBonds=${offBonds} loadout=${loadout} onBond=${onBond} live=${liveNow} hint=${detail.hint || null} unitItems=${detail.unitItems || null}
-        standIn=${detail.standIn || null} diy=${detail.diy || null} cultOpts=${detail.cultOpts || { ops }} morphMode=${morphMode} onUnequip=${onUnequip} />` : null}
-      ${detail.type === 'item' ? html`<${ItemDetail} item=${detail.item} piece=${detail.piece} editable=${editable} onDestroy=${destroyIt} offBonds=${offBonds} morphMode=${morphMode} unequipAllowed=${unequipAllowed} />` : null}
+        standIn=${detail.standIn || null} diy=${detail.diy || null} cultOpts=${detail.cultOpts || { ops }}
+        operatorLayout=${operatorLayout} timerRows=${operatorLayout ? bondTimers?.() : null}
+        garrisonProgress=${garrisonProgress} />` : null}
+      ${detail.type === 'item' ? html`<${ItemDetail} item=${detail.item} piece=${detail.piece} editable=${editable} onDestroy=${destroyIt} offBonds=${offBonds} inspection=${inspection} />` : null}
       ${detail.type === 'enemy' ? html`<${EnemyDetail} enemy=${detail.enemy} snapHp=${snapHp} count=${detail.count} live=${liveNow} />` : null}
       ${detail.type === 'token' ? html`<${TokenDetail} token=${detail.token} piece=${detail.piece} ownerId=${detail.ownerId ?? null} snapHp=${snapHp} live=${liveNow} />` : null}
       ${detail.type === 'terrain' ? html`<${TerrainDetail} terrain=${detail.terrain} />` : null}

@@ -5,6 +5,21 @@
 import { layerGainRoom } from '../../../shared/constants.js';
 
 export class BattleEconomy {
+  /** 规程 temporary stacks affect this field only. Settlement may convert a subset to permanent stacks. */
+  addTemporaryLayers(playerId, bondId, n) {
+    if (!this.flags.layerGainsEnabled || !Number.isFinite(n) || n <= 0) return 0;
+    const ps = this.getPlayer(playerId);
+    const state = ps?.bonds?.[bondId];
+    if (!state?.active) return 0;
+    const amount = layerGainRoom(state.layers || 0, Math.floor(n));
+    if (!(amount > 0)) return 0;
+    ps.temporaryLayers ??= {};
+    ps.temporaryLayers[bondId] = (ps.temporaryLayers[bondId] || 0) + amount;
+    state.layers = (state.layers || 0) + amount;
+    if (this._hooks.layerGain) this.emit('layerGain', { playerId, bondId, n: amount, reason: 'temporary', source: null, tile: null });
+    return amount;
+  }
+
   addDp(playerId, n) {
     const ps = this.getPlayer(playerId);
     if (!ps || !Number.isFinite(n)) return 0;
@@ -14,8 +29,9 @@ export class BattleEconomy {
 
   /**
    * Record an IN_BATTLE layer gain (no-op when gains are disabled). Returns the layers added: at most the room left
-   * under BOND_LAYER_CAP (999, shared/constants.js) on the live copy — the client's AddBondCount `min(L + n, 999)`; the
-   * `layerGain` hook (魔王's +1 …) runs first, then the clamp; a bond already at the cap gains 0 (no hook, no event).
+   * under BOND_LAYER_CAP (999, shared/constants.js) for permanent layers. Permanent gains displace temporary layers
+   * when their combined live total would exceed the cap [ASSUMED]. The `layerGain` hook (魔王's +1 …) runs before the
+   * gain is applied. A bond already at the permanent cap gains 0 (no hook, no event).
    * Without a live copy of the bond (a partial PlayerBattleInput) the battle's own gains count; the match's settle
    * clamps the persistent count the same way.
    */
@@ -24,15 +40,21 @@ export class BattleEconomy {
     const pp = this._pp(playerId);
     if (!pp) return 0;
     const ps = this.getPlayer(playerId);
-    const live = ps && ps.bonds[bondId] ? (ps.bonds[bondId].layers ?? 0) : (pp.layerGains[bondId] ?? 0);
-    if (!(layerGainRoom(live, Infinity) > 0)) return 0;
+    const state = ps?.bonds[bondId];
+    const permanent = () => (state?.layers ?? pp.layerGains[bondId] ?? 0) - (ps?.temporaryLayers?.[bondId] ?? 0);
+    if (!(layerGainRoom(permanent(), Infinity) > 0)) return 0;
     const source = opts.source ?? null;
     const ctx = { playerId, bondId, n, reason, source, tile: Array.isArray(opts.tile) ? opts.tile : this._sourceTile(source) };
     if (this._hooks.layerGain) { this.emit('layerGain', ctx); if (!(ctx.n > 0) || !Number.isFinite(ctx.n)) return 0; }
-    const add = layerGainRoom(live, ctx.n);
+    const add = layerGainRoom(permanent(), ctx.n);
     if (!(add > 0)) return 0;
     pp.layerGains[bondId] = (pp.layerGains[bondId] ?? 0) + add;
-    if (ps && ps.bonds[bondId]) ps.bonds[bondId].layers = (ps.bonds[bondId].layers ?? 0) + add;
+    if (state) {
+      const live = state.layers ?? 0;
+      const increase = layerGainRoom(live, add);
+      if (increase < add) ps.temporaryLayers[bondId] -= add - increase;
+      state.layers = live + increase;
+    }
     this._ev(['layer', playerId, bondId, add]);
     return add;
   }

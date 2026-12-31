@@ -34,9 +34,10 @@
 //   variant `sources`, server/match/player/diy.js placeableTokens). Every placed piece deploys with the board at the battle
 //   start for free (the mode's rule). His 持有 (stock) is cnt (T1, 3) + CRA-X's trait cnt (1) after each of his deployments
 //   (charge_token[born] + trigger_charge_token), capped there (持有上限). A device that leaves the field comes back on its own
-//   tile — after its redeploy time (data respawnTime, CRA-Y less), paying its cost (data, CRA-X less) and spending one of the
-//   stock — while he stands; when he leaves, his devices go with him (die_to_kill_token) and come back the same way after his
-//   return (stock refilled). The devices never attack, block nobody, are 禁疗; 白铁™多功能平台 is untargetable and invulnerable
+//   tile **as soon as the conditions hold** — the mode's 立即 (its data redeploy time 10 / 10 / 20 s is not waited for: a
+//   45–115 s battle would keep a knocked-out 铁钳号 off the field for half of it), paying its cost (data, CRA-X less) and
+//   spending one of the stock — while he stands; when he leaves, his devices go with him (die_to_kill_token) and come back
+//   the same way after his return (stock refilled). The devices never attack, block nobody, are 禁疗; 白铁™多功能平台 is untargetable and invulnerable
 //   ("不会受到攻击"; PRTS 持有无敌).
 // - T1 战地工程师 "可以携带3个<支援装置>(最多可部署2个)": the stock above; the 2 deployable are the hand pieces. CRA-Y stage 2+
 //   "自身装置天赋生效的干员攻击速度+6（此效果不受技能影响）": every operator a device's talent reaches ASPD +attack_speed (the
@@ -47,7 +48,8 @@
 //   module talent sp_recovery_per_sec; one effect however many devices — the client's ironmn_e_002[sp_recover], one buff key) and
 //   prob 0.9 (full potential: 1).
 // - Module CRA-X “铁钳号·爬行者” "<支援装置>的持有上限+1且部署费用减少": the stock +1 (trait cnt) and the device costs of the data
-//   (2 / 2 / 6). CRA-Y “海布里印记” "<支援装置>的再部署时间减少": the data's respawn times (5 / 5 / 10 s).
+//   (2 / 2 / 6). CRA-Y “海布里印记” "<支援装置>的再部署时间减少": the data's respawn times (5 / 5 / 10 s) — [ASSUMED] inert in
+//   this mode, whose summon rule redeploys 立即 (deviceReturn); the module's ASPD line still applies.
 // - 白铁™多功能平台 (S1): "使攻击范围内一名友方干员的攻击力+12%" — every operator on its range (1-1: its tile and the one it
 //   faces) ATK +atk (Σpct); while 白铁's S1 runs ×talent_scale (2.5 / 3: "装置效果提升至…倍").
 // - 白铁™多功能平台 (S2): "使攻击范围内一名友方干员每3.5秒额外获得1点技力，每秒流失0.4%生命" — every operator on its range gets 1
@@ -154,9 +156,13 @@ export function opsOn(battle, dev, keys, { ignoreSelect = false } = {}) {
 
 /**
  * A device piece's return (PRTS 卫戍协议/帮助 "若战场区初始部署有召唤物…退场，将在满足条件后立即原地再部署1个"): once it left the
- * field it comes back on its own tile after its redeploy time (data respawnTime), paying its cost (`costOf(dev)`, default its
- * data cost) and spending one of the owner's stock, while the owner stands. `onLeave(dev)` runs as it leaves (节约经费 —
- * not when it leaves with its owner: `dev.mem.withOwner`), `onBack(dev)` when it is back. Shared with 娜斯提 (op-nasti.js).
+ * field it comes back on its own tile as soon as the conditions hold — the owner standing, one of his stock and its cost
+ * (`costOf(dev)`, default its data cost) available — spending that stock and DP. 立即 is the mode's own word: the base
+ * game's redeploy time of the token (data respawnTime, 10 / 10 / 20 s, CRA-Y less) is NOT waited for here — a 45–115 s
+ * battle would otherwise keep a knocked-out 铁钳号 off the field for half of it (community report of 2026-10-28:
+ * "铁钳号退场后没回来"). CRA-Y's 「再部署时间减少」 therefore does not bite in this mode; its ASPD line does.
+ * `onLeave(dev)` runs as it leaves (节约经费 — not when it leaves with its owner: `dev.mem.withOwner`), `onBack(dev)`
+ * when it is back. Shared with 娜斯提 (op-nasti.js).
  */
 export function deviceReturn(battle, dev, owner, { onLeave = null, costOf = null, onBack = null } = {}) {
   battle.on('death', (ctx) => {
@@ -164,7 +170,7 @@ export function deviceReturn(battle, dev, owner, { onLeave = null, costOf = null
     if (!dev.mem.withOwner && onLeave) onLeave(dev);
     dev.mem.withOwner = false;
     dev.removed = false;   // the piece stays its tile's (content/tokens.js enableRespawn): back there later
-    const at = battle.time + Math.max(0, num(dev.base.respawnTime));
+    const at = battle.time;   // 立即: no redeploy-time wait in this mode (the comment above)
     const seq = (dev.mem.returnSeq ?? 0) + 1;
     dev.mem.returnSeq = seq;
     const tryBack = () => {

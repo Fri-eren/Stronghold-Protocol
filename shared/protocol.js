@@ -1,14 +1,17 @@
 // Normative message catalogue (DESIGN §8). Used by server (validation) and client (building requests).
 // Every client→server message is `{ t, rid?, ...fields }`. Unknown `t` or invalid fields ⇒ ERR.BAD_MSG.
 
-import { DIFFICULTIES, NAME_MAX_LEN, ROOM_CODE_LEN, MAX_SEATS, EMOTES, GEO } from './constants.js';
+import { ALL_DIFFICULTIES as DIFFICULTIES, NAME_MAX_LEN, ROOM_CODE_LEN, MAX_SEATS, ROOM_CAPACITIES, MAX_DRAFT_CARDS, EMOTES, GEO } from './constants.js';
 import { isDroppableChess } from './standIn.js';
 import { diySlotIds, validateDiyPicks } from './diy.js';
+import { SOLO_PICK_LIMIT, SOLO_ROSTER_LIMIT } from './soloSetup.js';
 import { cultivatedStats, isPotential, isCultivate, POTENTIAL_DEFAULT, CULTIVATE_DEFAULT, hasPotentialData } from './potential.js';
 import { isContentHash } from './plugins/identity.js';
-import { isPluginId } from './plugins/manifest.js';
 import { isTestCommand } from './testMode.js';
-import { PLUGIN_OFFER_SLOTS } from './plugins/limits.js';
+import { isPluginId } from './plugins/manifest.js';
+import { isCardAvatarId, isCardPortraitId } from './playerCard.js';
+import { SKIN_LIMITS, isSkinId, isCharId, isSkinChoices } from './skins.js';
+import { isUITheme } from './cosmetics.js';
 
 // ---- tiny validators -------------------------------------------------------
 const isInt = (v, lo = -Infinity, hi = Infinity) => Number.isInteger(v) && v >= lo && v <= hi;
@@ -30,18 +33,23 @@ const isMap = (v, max, key, val) => {
 };
 const isList = (v, max, item) => Array.isArray(v) && v.length <= max && v.every(item);
 const isScalar = (v) => isStr(v, 64) || isNum(v) || isBool(v);
+// A viewed group never grants authority: Match derives the player's own group, then checks these optional guards.
+const draftScope = { draftId: isId, groupId: (v) => isInt(v, 1, 5) };
+const draftScopeOptional = ['draftId', 'groupId'];
+/** An official version id (shared/versions.js: the activity id, `@<sub-version>` for a sub-version) — structural only; the lobby answers VERSION_UNKNOWN for one this server does not enable (DESIGN §35.23). */
+export const isVersionId = (v) => typeof v === 'string' && v.length <= 40 && /^[a-z0-9]{1,32}(?:@[A-Za-z0-9_]{1,16})?$/.test(v);
 
 // ---- client-side combat (DESIGN §14): b.progress / b.result payloads -------------------------------------------
 
 /** Size limits of a b.result payload (the whole frame also obeys the 64 KB inbound limit). */
-export const RESULT_LIMITS = Object.freeze({ players: 4, leaked: 400, unitsEnd: 64, unitStats: 160, layerGains: 40, mods: 16, unspawned: 400 });
+export const RESULT_LIMITS = Object.freeze({ players: 4, sources: MAX_SEATS, leaked: 400, unitsEnd: 64, unitStats: 160, layerGains: 40, mods: 16, unspawned: 400 });
 const BIG = 1e13;
 const isStat = (v) => v === undefined || isNum(v, 0, BIG);
 const isModVal = (v) => v === null || isNum(v, -BIG, BIG) || isStr(v, 64) || isBool(v);
 const isLeak = (l) => isPlain(l) && isId(l.enemyKey)
   && (l.mods === undefined || l.mods === null || isMap(l.mods, RESULT_LIMITS.mods, (k) => isStr(k, 32), isModVal))
   && optional((v) => isNum(v, 0, 1000))(l.lpr) && nullable(isId)(l.sourcePlayerId) && nullable((v) => isStr(v, 16))(l.tag)
-  && optional(isBool)(l.counted) && optional(isBool)(l.boss) && optional(isBool)(l.spawned) && optional(isBool)(l.uniteRuntime);
+  && optional(isBool)(l.counted) && optional(isBool)(l.boss) && optional(isBool)(l.spawned);
 const isUnitEnd = (u) => isPlain(u) && nullable(isUid)(u.uid) && isNum(u.hpPct, 0, 1) && isNum(u.sp, 0, 1e5) && isBool(u.alive)
   && optional(isBool)(u.skillActive) && nullable(isId)(u.defId);
 const isUnitStat = (u) => isPlain(u) && nullable(isUid)(u.uid) && nullable(isId)(u.defId) && optional((v) => isStr(v, 16))(u.kind)
@@ -73,6 +81,30 @@ export function isBattleResult(v) {
     && (v.unspawned === undefined || isList(v.unspawned, RESULT_LIMITS.unspawned, isUnspawned))
     && optional((x) => isInt(x, 0, 1e9))(v.errors) && optional((x) => isNum(x, 0, BIG))(v.bossHpLeft);
 }
+
+// ---- 干员皮肤 (docs/SKINS.md): room.skins { choices } --------------------------------------------------------------
+
+/**
+ * `room.skins { choices }`: `choices` = `{ [charId]: skinId }` — which appearance each operator wears, one entry per
+ * OPERATOR, so it covers the normal chess, its elite and a 自选 slot fielding the same operator (the catalogue of
+ * shared/skin-catalogue.js is grouped per operator too: 276 outfits over 174 operators).
+ *
+ * Unlike `room.loadout` these are PUBLIC: they ride in `Match.publicView().players[]` and in every unit of a watched
+ * board, which is how a teammate sees your skin.
+ *
+ * 来源: Stardust-minus/Stronghold-Protocol @ fab1b97 shared/protocol.js. Their map is validated by the catalogue
+ * itself (`isSkinChoices`): a key that is not an operator charId, a value that is not an outfit of THAT operator, or
+ * one entry too many refuses the whole message. That is stricter than the shape check kept below and it is why the
+ * lobby can trust what it stores — no second list to keep in date, and a made-up id never reaches a renderer.
+ */
+// The model lives in shared/skins.js (the catalogue, the id limits, the whitelist); re-exported here because the wire
+// table below and several callers reach it through this module.
+export { SKIN_LIMITS, isSkinId, isCharId };
+/**
+ * Structural check of a `room.skins` map: a plain object of ≤ `SKIN_LIMITS.entries` entries, keyed by an operator
+ * charId, each value a skinId. Used by the tests and by anything that has to look at a map without the catalogue.
+ */
+export const isSkinSelection = (v) => isMap(v, SKIN_LIMITS.entries, isCharId, isSkinId);
 
 // ---- operator loadout (DESIGN §16): room.loadout { entries } -------------------------------------------------
 
@@ -262,88 +294,6 @@ export function checkLoadoutOps(ops, isOperator, changesWithPotential = null) {
   return { ok: true, ops: out };
 }
 
-// ---- 干员皮肤 (docs/SKINS.md): room.skins { skins } ------------------------------------------------------------
-
-/**
- * `room.skins { skins }`: `skins` = `{ [charId]: skinId }` — which appearance each operator wears, one entry per
- * OPERATOR, so it covers the normal chess, its elite and a 自选 slot fielding the same operator (the skin catalogue of
- * the composed asset manifest is grouped per operator too: `chars[charId].skins`, docs/PLUGINS.md §9).
- *
- * A skin comes from an enabled cosmetic plugin's overlay (one the server's owner installed, switched on by each player
- * in 设置 → 外观插件 — `scope: ["personal"]`, so a room is never part of it). Unlike `room.loadout` these are PUBLIC:
- * they ride in `Match.publicView().players[]`, which is how a teammate sees your skin.
- *
- * The wire refuses the shape of the whole map (a non-plain object, a key that is not an operator charId, a value that
- * is not a skinId, or more than `SKIN_LIMITS.entries` pairs). Whether the operator is one this room's content has is
- * `checkSkinSelection`: that entry is dropped and the rest kept. A skinId the manifest does not hold still draws the
- * operator's default model (`spineEntry`).
- */
-export const SKIN_LIMITS = Object.freeze({
-  // [ASSUMED] absolute ceiling of one message. The practical cap is the operator count of the room's content
-  // (checkSkinSelection drops the rest); 256 is above the vanilla roster (210) and the same order as the loadout's
-  // operator map. A larger map is refused whole, the way an over-long loadout is.
-  entries: 256, idLen: 64, charIdLen: 64,
-});
-/** A skinId. NOT `isId`: that allows only `[A-Za-z0-9_\-.:]`, while a skin key carries `@` and `#` (`char_002_amiya@winter#1`). The same character class as shared/plugins/visual.js `isSkinKey`. */
-export const isSkinId = (v) => typeof v === 'string' && v.length > 0 && v.length <= SKIN_LIMITS.idLen && /^[A-Za-z0-9_][A-Za-z0-9_@#+.\-]*$/.test(v);
-/**
- * An operator charId. Official ids are `char_<digits>_<token>` (character_table / data/chess.json: `char_498_inside`,
- * `char_1012_skadi2`, `char_4145_ulpia`, `char_616_pithst`). A plugin operator is `char_x_<id>`
- * (shared/plugins/recordsSchema.js). A chess id (`chess_char_1_01_a`) is not one: `isId` would accept it.
- */
-export const CHAR_ID = /^char_(?:x_[A-Za-z0-9_-]+|[0-9]+_[A-Za-z0-9_]+)$/;
-export const isCharId = (v) => typeof v === 'string' && v.length <= SKIN_LIMITS.charIdLen && CHAR_ID.test(v);
-/**
- * Structural check of `room.skins.skins`: a plain object of ≤ 256 entries, keyed by an operator charId, each value a
- * skinId. Anything else — an array, a null-prototype object, a chess id, a bad skin id, one more entry — is refused
- * as a whole (BAD_MSG). The room's own operator list is not known here.
- */
-export const isSkinSelection = (v) => isMap(v, SKIN_LIMITS.entries, isCharId, isSkinId);
-
-const SKIN_OPS = new WeakMap();
-/**
- * The operators a room's content has, as charIds: every chess record (hidden and golden share the base charId), the
- * stand-in bodies (`backups.units`), and the 自选 picks (`diy.ownedPool`, `diy.operators`). Not chess ids.
- * @param {{ chess?: Record<string, any>, backups?: any }|null|undefined} data
- * @returns {Set<string>}
- */
-export function operatorCharIds(data) {
-  if (!data || typeof data !== 'object') return new Set();
-  let ids = SKIN_OPS.get(data);
-  if (ids) return ids;
-  ids = new Set();
-  const chess = data.chess && typeof data.chess === 'object' ? data.chess : null;
-  if (chess) for (const c of Object.values(chess)) if (c && isCharId(c.charId)) ids.add(c.charId);
-  const backups = data.backups && typeof data.backups === 'object' ? data.backups : null;
-  const units = backups?.units && typeof backups.units === 'object' ? backups.units : null;
-  if (units) for (const id of Object.keys(units)) if (isCharId(id)) ids.add(id);
-  const diy = backups?.diy && typeof backups.diy === 'object' ? backups.diy : null;
-  if (Array.isArray(diy?.ownedPool)) for (const id of diy.ownedPool) if (isCharId(id)) ids.add(id);
-  const ops = diy?.operators && typeof diy.operators === 'object' ? diy.operators : null;
-  if (ops) for (const id of Object.keys(ops)) if (isCharId(id)) ids.add(id);
-  SKIN_OPS.set(data, ids);
-  return ids;
-}
-
-/**
- * A skin selection the room may store. The shape is `isSkinSelection` (a failure refuses the whole map). A charId the
- * room's content does not have is dropped; the rest is kept, so the stored map is at most the operator count, and at
- * most `SKIN_LIMITS.entries` [ASSUMED].
- * @param {any} skins
- * @param {(charId: string) => boolean} [hasOperator]
- * @returns {{ ok: true, skins: Record<string, string>, dropped: number } | { error: 'BAD_MSG', detail: string }}
- */
-export function checkSkinSelection(skins, hasOperator) {
-  if (!isSkinSelection(skins)) return { error: 'BAD_MSG', detail: 'bad skin selection' };
-  const out = {};
-  let dropped = 0;
-  for (const id of Object.keys(skins)) {
-    if (typeof hasOperator === 'function' && !hasOperator(id)) { dropped++; continue; }
-    out[id] = skins[id];
-  }
-  return { ok: true, skins: out, dropped };
-}
-
 // ---- operator ownership (干员持有, 0.2.0 补位): room.ownership { notOwned } -------------------------------------------
 
 /**
@@ -392,6 +342,10 @@ const isDiyPickWire = (p) => p === null || (isPlain(p) && isId(p.charId)
   && nullable((v) => isInt(v, 0, 9))(p.skillIndex) && nullable(isId)(p.uniEquipId));
 /** Structural check of `room.diy.picks`: a map of ≤ 8 slot ids → a pick `{ charId, skillIndex?, uniEquipId? }` or null. */
 export const isDiyPicks = (v) => isMap(v, DIY_LIMITS.slots, isId, isDiyPickWire);
+const isTierLists = (v, limit, item) => isPlain(v) && Object.keys(v).every(k => ['5', '6'].includes(k))
+  && [5, 6].every(tier => Array.isArray(v[tier]) && v[tier].length <= limit && v[tier].every(item));
+const isCandidateRoster = v => isTierLists(v, SOLO_ROSTER_LIMIT, p => p !== null && isDiyPickWire(p));
+const isCandidateSelection = v => isTierLists(v, SOLO_PICK_LIMIT, i => isInt(i, 0, SOLO_ROSTER_LIMIT - 1));
 
 /**
  * Semantic check + normalisation of a 自选 roster against the game data (`{ chess, backups }` or a sim DataSource) and
@@ -486,40 +440,89 @@ const isDir = (v) => DIRS.includes(v);
 const target = (v) => {
   if (!v || typeof v !== 'object') return false;
   if (v.area === 'board') return isInt(v.row, 0, GEO.ROWS - 1) && isInt(v.col, 0, GEO.COLS - 1);
-  if (v.area === 'hand') return isInt(v.idx, 0, GEO.HAND_SIZE - 1);
+  if (v.area === 'hand') return isInt(v.idx, 0, GEO.HAND_SIZE + GEO.TEMP_SIZE - 1)
+    && (v.benchSlot === undefined || isInt(v.benchSlot, 0, GEO.HAND_SIZE - 1));
   return false;
 };
 
 /** @type {Record<string, Record<string, (v:any)=>boolean> & { $optional?: string[] }>} */
 export const C2S = {
   // session & lobby
+  // matchmakingVersion / playerCapacityVersion: the 0.3.1 capability contracts (shared/constants.js MATCHMAKING_VERSION,
+  // shared/playerCapacity.js PLAYER_CAPACITY_VERSION); a hello that names another one is refused (server/net.js)
+  // stateDelta / delta: the negotiated state-delta transport handshake (shared/stateDelta.js). `stateDelta` is this
+  // fork's name, `delta` is upstream 0.3.3's; both are accepted and mean the same capability (server/net.js).
   hello: { name: (v) => isStr(v, NAME_MAX_LEN) && v.trim().length > 0, token: (v) => v == null || isStr(v, 64), version: (v) => v == null || isInt(v, 0, 1e6),
-    noReplace: isBool, claimAt: (v) => isNum(v, 0, Number.MAX_SAFE_INTEGER), $optional: ['token', 'version', 'noReplace', 'claimAt'] },
+    stateDelta: (v) => isInt(v, 0, 1e6), delta: (v) => v == null || isInt(v, 0, 1e6),
+    noReplace: isBool, claimAt: (v) => isNum(v, 0, Number.MAX_SAFE_INTEGER),
+    matchmakingVersion: isId, playerCapacityVersion: isId, uiTheme: isUITheme,
+    $optional: ['token', 'version', 'stateDelta', 'delta', 'noReplace', 'claimAt', 'matchmakingVersion', 'playerCapacityVersion', 'uiTheme'] },
   ping: { c: (v) => typeof v === 'number' && Number.isFinite(v) },
-  // test: only the literal true (DESIGN §34.8). Omit it for a normal room — `false` is a bad field, so a
+  'state.resync': {},
+  // test: only the literal true (DESIGN §54.8). Omit it for a normal room — `false` is a bad field, so a
   // string cannot sneak in as "not a test". The server still refuses it unless SP_TEST_MODE is on.
-  'room.create': { mode: (v) => v === 'solo' || v === 'coop', difficulty: (v) => DIFFICULTIES.includes(v), test: (v) => v === true, $optional: ['test'] },
+  // difficulty: may be left out — the room starts at the server's default (server/lobby.js DEFAULT_DIFFICULTY) and the
+  // host changes it in the room (room.setDifficulty), as in the event's 联合模拟; a value given must be a difficulty.
+  // soloUnlimited: the timed-solo opt-out 「不限时」 (DESIGN §35.23.10). Optional, and only the literal boolean —
+  // the server applies `true` solely to a solo room of a version whose solo is timed, and ignores it otherwise, so a
+  // default create stays the message it was.
+  'room.create': { mode: (v) => v === 'solo' || v === 'coop', difficulty: (v) => DIFFICULTIES.includes(v), capacity: (v) => ROOM_CAPACITIES.includes(v), test: (v) => v === true, version: isVersionId, soloUnlimited: isBool, $optional: ['capacity', 'test', 'difficulty', 'version', 'soloUnlimited'] },
   'room.join': { $optional: ['testAck'], testAck: (v) => v === true, code: (v) => isStr(v, ROOM_CODE_LEN + 2) && /^[A-Za-z0-9]+$/.test(v) },
   'room.leave': {},
   'room.ready': { ready: isBool },
   'room.setDifficulty': { difficulty: (v) => DIFFICULTIES.includes(v) },
+  // co-op capacity (4/8/10/16/20 seats, DEFAULT_SEATS by default): host, before the match; lowering it below an
+  // occupied seat is refused until the host frees that seat (server/lobby.js setCapacity).
+  'room.setCapacity': { capacity: (v) => ROOM_CAPACITIES.includes(v) },
   // the co-op room option 「AI 队友最后选择」 (GitHub #338; host, before the match): the strategy and 机变 drafts order every
   // human seat before every AI seat (server/match/match/phases.js humansFirst); room.state.aiPicksLast
   'room.setAiPicksLast': { on: isBool },
+  // 「鸭爵重复生效」: only 5+ seat co-op rooms; each duck-band holder adds its own swap
+  'room.setDuckStack': { on: isBool },
+  // 「不限时」 (DESIGN §35.23.10; host, before the match, a solo room of a version whose solo is timed): the match's
+  // preparation and 机变 stay untimed (Match opts.soloUnlimited). Off by default; room.state omits the key unless it is on.
+  'room.setSoloUnlimited': { on: isBool },
+
+  // Remake-only spectator handover: host opt-in before play, default off (§35.100).
+  'room.setAiTakeover': { on: isBool },
+  'room.aiRequest': { botId: isId },
+  'room.aiVote': { voteId: (v) => typeof v === 'string' && v.length <= 16, approve: isBool },
   'room.addBot': {},
   'room.removeBot': { seat: (v) => isInt(v, 0, MAX_SEATS - 1) },
   // the host removes another human before the match (server/lobby.js kick; community report #17); playerId = the one the
   // host confirmed — a seat that changed hands meanwhile is refused
   'room.kick': { seat: (v) => isInt(v, 0, MAX_SEATS - 1), playerId: isId },
   'room.start': {},
+  'room.matchmaking': {},
+  // developer console (server/lobby.js enableConsole; the grants leave through g.console): a private room opts in
+  // before the match — a solo room's own seat may toggle it, every other room needs its host, and a room waiting on
+  // the queue may not (the console grants what the official rules do not).
+  'room.console.enable': {},
+  'room.console.disable': {},
+  // queue.join: difficulty decides the pool. `party` asks for the whole alliance (host only); the ticket then covers
+  // every seated human of the room (server/matchmaking.js members). server/matchmaking.js answers queue.state.
+  'queue.join': { difficulty: (v) => DIFFICULTIES.includes(v), party: isBool, $optional: ['party'] },
+  // queue.cancel: the ticket may be named (it survives a reconnect) or resolved from the session.
+  'queue.cancel': { ticketId: isId, $optional: ['ticketId'] },
+  // queue.accept: every seated human of an offered room has to accept the same offerId before the room starts.
+  'queue.accept': { ticketId: isId, offerId: isId, revivalVote: isBool, $optional: ['revivalVote'] },
   'room.rerollSetup': { setupRevision: (v) => isInt(v, 0, 2 ** 31) },
   'room.cancelReroll': { voteId: (v) => isInt(v, 1, 2 ** 31) },
+  // official versions (DESIGN §35.23, M1; before the match): the host proposes the room's version; the seated humans vote
+  // like 重刷 (unanimous, a decline cancels, a lone human switches at once); room.state.version / versionVote
+  'room.proposeVersion': { version: isVersionId },
+  'room.versionVote': { voteId: (v) => isInt(v, 1, 2 ** 31), agree: isBool },
+  'room.cancelVersionVote': { voteId: (v) => isInt(v, 1, 2 ** 31) },
   // operator loadout (DESIGN §16): stored per session/seat; accepted until the match leaves INFO_CHECK — `ops` (0.2.2):
   // the per-operator 潜能 / 练度 (absent = none set: every operator at 潜能 6, 精英2 Lv.60)
-  'room.loadout': { entries: isLoadoutEntries, ops: isLoadoutOps, $optional: ['ops'] },
+  'room.loadout': { entries: isLoadoutEntries, ops: isLoadoutOps, version: isVersionId, $optional: ['ops', 'version'] },
+  // 名片干员 (PR #643 split 6; shared/playerCard.js): the operator a seat card shows — an operator charId ('' for
+  // none) and, in this fork, an optional avatar. Cosmetic ids only — never a URL, identity or stat.
+  'room.card': { charId: (v) => v === '' || isCardPortraitId(v), avatar: isCardAvatarId, $optional: ['charId', 'avatar'] },
   // 干员皮肤 (docs/SKINS.md): the appearances the player wears, keyed by operator charId; PUBLIC, so it is accepted in
-  // any room phase (the loadout locks at INFO_CHECK because it changes what a unit does; a skin changes only the model)
-  'room.skins': { skins: isSkinSelection },
+  // any room phase (the loadout locks at INFO_CHECK because it changes what a unit does; a skin changes only the model).
+  // `choices` is this fork's field, `skins` is upstream 0.3.3's; the server stores whichever arrives.
+  'room.skins': { choices: isSkinChoices, skins: isSkinSelection, $optional: ['choices', 'skins'] },
   // operator ownership (干员持有, 0.2.0 补位): stored per session / seat; a match takes the list its seat had when it
   // started (an out-of-match setting — during a match it is stored for the next one: ROOM_STARTED)
   'room.ownership': { notOwned: isNotOwnedList },
@@ -538,6 +541,10 @@ export const C2S = {
   // is for the classes that have settings (a cosmetic plugin has none, so it is ignored). room.state.content names the set
   'room.setPlugins': { plugins: (v) => isList(v, 32, (p) => isPlain(p) && isPluginId(p.id)
     && (p.settings === undefined || isMap(p.settings, 32, (k) => isStr(k, 32), isScalar))) },
+  // the strategy an AI seat takes in the strategy draft (host, co-op, before the match; server/lobby.js setBotBand):
+  // `seat` holds an AI, `bandId` is one the mode offers (null / absent = the seat picks by itself), one AI seat per
+  // strategy. The AI takes it in the draft, held for it until then (draft.reserved), and nobody else can pick it
+  'room.setBotBand': { seat: (v) => isInt(v, 0, MAX_SEATS - 1), bandId: nullable(isId), $optional: ['bandId'] },
   // the room's mode (DESIGN §32.6, P1c; host, before the match — like a difficulty change it un-readies the others): an
   // official mode of the room's type (the one of a difficulty: it sets the difficulty) or a mode a plugin of the room's
   // content set provides (room.state.content.modes; room.state.content.modeId while it is chosen)
@@ -551,12 +558,25 @@ export const C2S = {
   // match
   'g.infoReady': { setupRevision: (v) => isInt(v, 0, 2 ** 31), $optional: ['setupRevision'] },
   'g.rerollVote': { voteId: (v) => isInt(v, 1, 2 ** 31), agree: isBool },
-  'g.band': { bandId: isId },
-  'g.bandSkip': {},
+  // 投票移出 (kickVote.js): a vote of the connected humans to remove a teammate whose seat the AI plays because it
+  // stayed offline (掉线由 AI 接管). g.kickVote { targetId } proposes, g.kickBallot { voteId, agree } answers; a strict
+  // majority of the other connected humans passes it and the seat leaves the match like a 中途退出.
+  'g.kickVote': { targetId: isId },
+  'g.kickBallot': { voteId: (v) => isInt(v, 1, 2 ** 31), agree: isBool },
+  // 联防 skip vote: cancel every later Unite wave after the running one (0.3.1 capacity branch)
+  'g.uniteSkipVote': { voteId: isId, $optional: ['voteId'] },
+  'g.band': { bandId: isId, ...draftScope, $optional: draftScopeOptional },
+  'g.allianceDiyReady': { roster: isCandidateRoster, indices: isCandidateSelection, $optional: ['roster', 'indices'] },
+  'g.soloBonds': { group: v => isInt(v, 0, 1), setupRevision: v => isInt(v, 0, 1000) },
+  'g.soloRoster': { roster: isCandidateRoster },
+  'g.soloDiy': { indices: isCandidateSelection },
+  'g.bandSkip': { ...draftScope, $optional: draftScopeOptional },
   // the strategy highlighted in the draft screen (user playtest #4 item 4): a turn that runs out takes it while it is
   // free (Match.timeoutBand); absent / null clears it
-  'g.bandFocus': { bandId: nullable(isId), $optional: ['bandId'] },
+  'g.bandFocus': { bandId: nullable(isId), ...draftScope, $optional: ['bandId', ...draftScopeOptional] },
   'g.buy': { slot: (v) => isInt(v, 0, 15) },
+  'g.command': { bandId: isId, revision: (v) => isInt(v, 0, 1000000), round: (v) => isInt(v, 1, 1000), uid: isUid,
+    slot: (v) => isInt(v, 0, 15), row: (v) => isInt(v, 0, GEO.ROWS - 1), col: (v) => isInt(v, 0, GEO.COLS - 1), $optional: ['uid', 'slot', 'row', 'col'] },
   'g.refresh': {},
   'g.freeze': {},
   'g.levelUp': {},
@@ -568,16 +588,14 @@ export const C2S = {
   'g.equip': { itemUid: isUid, targetUid: isUid, replaceUid: nullable(isUid), $optional: ['replaceUid'] },
   'g.art': { itemUid: isUid, row: (v) => isInt(v, 0, GEO.ROWS - 1), col: (v) => isInt(v, 0, GEO.COLS - 1), dir: isDir, $optional: ['dir'] },
   'g.destroy': { uid: isUid },
-  // unequip (DESIGN §34.15): one equipped item back to the hand, else the visible temp window. Official rooms refuse it.
-  'g.unequip': { itemUid: isUid },
   'g.reward': { idx: (v) => isInt(v, 0, 5) },
-  'g.choice': { idx: (v) => isInt(v, 0, 5), choiceId: isId, $optional: ['choiceId'] },
-  // a plugin interaction window (PLUGIN API v2, docs/PLUGINS.md §10b): offerId is the window's declared id, idx the
-  // slot picked; g.offerRefresh redraws one slot (the window's own `refresh.perSlot` bounds how often). The host
-  // applies the window's declared effect primitive — a plugin never receives these messages itself.
-  'g.offer': { offerId: isId, pluginId: isId, seq: (v) => isInt(v, 0, 1000000), cardId: optional(isId), idx: (v) => isInt(v, 0, PLUGIN_OFFER_SLOTS - 1) },
-  'g.offerRefresh': { offerId: isId, pluginId: isId, seq: (v) => isInt(v, 0, 1000000), cardId: optional(isId), idx: (v) => isInt(v, 0, PLUGIN_OFFER_SLOTS - 1) },
+  'g.choice': { idx: (v) => isInt(v, 0, MAX_DRAFT_CARDS - 1), choiceId: isId, ...draftScope, $optional: ['choiceId', ...draftScopeOptional] },
   'g.ready': { ready: isBool },
+  'g.chat': { text: (v) => typeof v === 'string' && v.trim().length > 0 && [...v].length <= 30 && !/[\p{Cc}\p{Cs}]/u.test(v) },
+  // server-wide lobby chat (大厅交流): the same text rules as the room / match chat, but no room is needed
+  'lobby.chat': { text: (v) => typeof v === 'string' && v.trim().length > 0 && [...v].length <= 30 && !/[\p{Cc}\p{Cs}]/u.test(v) },
+  // 大厅交流的表情: one of the official emotes, broadcast as a chat line (no room)
+  'lobby.emote': { id: (v) => EMOTES.includes(v) },
   'g.emote': { id: (v) => EMOTES.includes(v) },
   // playerId: the player tapped in the team panel (a 联防 / boss pair field shows two) — what an eliminated viewer or a
   // spectator seat follows from then on (Match.watchPref; community report of 2026-10-06, item 56)
@@ -589,10 +607,19 @@ export const C2S = {
   // the stats the own board's units start their next battle with (user playtest #4 item 7; prep phases): answered by
   // the push m.unitStats { seq, round, units: [unitStatsEntry] }; `seq` is echoed so the client keeps the newest answer
   'g.unitStats': { seq: (v) => isInt(v, 0, 2 ** 31), $optional: ['seq'] },
-  'g.leave': {},
-  // host test commands (DESIGN §34.8 phase 2). The server applies them only in a test match. `args` is checked
-  // again by shared/testMode.js parseTestArgs (ids, bounds). Unknown keys inside args fail there, not here.
+  // Developer console (room.console.enable): one grant intent; only a server-authorized private/solo room match accepts it.
+  // `chess` / `item` / `bond` name a record (id) and, for a bond, the layers (amount); the 「对局」page's `funds` and
+  // `round` carry only an amount (0 is a legal gold value) and `end` nothing at all (server/match/match/console.js).
+  'g.console': {
+    kind: (v) => v === 'item' || v === 'chess' || v === 'bond' || v === 'funds' || v === 'round' || v === 'end',
+    id: optional(isId),
+    amount: optional((v) => isNum(v, 0, 1e9)),
+    $optional: ['id', 'amount'],
+  },
+  // g.test { cmd, args? }: the host's test-mode / developer-console command (server/match/match/testCommands.js).
+  // Which commands exist is shared/testMode.js's list; the match decides who may run one.
   'g.test': { cmd: isTestCommand, args: (v) => v === undefined || (isPlain(v) && Object.keys(v).length <= 8), $optional: ['args'] },
+  'g.leave': {},
 
   // client-side combat (DESIGN §14): the authoritative client of a field reports its battle; a 联防 field adds
   // `left` = { [leakerId]: its enemies still standing (unspawned, alive, or through again) } (server/sim/spec.js
@@ -606,7 +633,7 @@ export const C2S = {
     resolved: (v) => isInt(v, 0, 1e5),
     leaks: (v) => isNum(v, 0, 1e6), bossDmg: (v) => isNum(v, 0, BIG),
     by: (v) => isMap(v, RESULT_LIMITS.players, isId, (x) => isNum(x, 0, BIG)), done: isBool,
-    left: (v) => isMap(v, RESULT_LIMITS.players, isId, (x) => isInt(x, 0, 1e5)),
+    left: (v) => isMap(v, RESULT_LIMITS.sources, isId, (x) => isInt(x, 0, 1e5)),
     leaksBy: (v) => isMap(v, RESULT_LIMITS.players, isId, (x) => isNum(x, 0, 1e6)),
     $optional: ['resolved', 'leaks', 'bossDmg', 'by', 'done', 'left', 'leaksBy'],
   },
@@ -614,6 +641,7 @@ export const C2S = {
   // with gameplay plugins (P1c, DESIGN §32.6) the match refuses a result without it or with another one (and runs the
   // battle itself); a vanilla room's browser sends none
   'b.result': { battleId: isId, result: isBattleResult, cs: isContentHash, $optional: ['cs'] },
+  'b.unavailable': { battleId: isId },
   // A delegated bot layout rehearsal (DESIGN §14): the match's current host answers the candidates it was handed with
   // the S2C 'b.rehearsal' frame. `choice` is the index of the candidate its browser picked, in the order the task sent
   // them — a malicious or buggy client can only name one of the server's own candidate layouts, never a layout or a
@@ -625,13 +653,25 @@ export const C2S = {
     taskId: isId, choice: (v) => v === undefined || isInt(v, 0, 7), error: (v) => v === undefined || v === true,
     $optional: ['choice', 'error'],
   },
+  // A delegated AI battle (DESIGN §14, SP_BOT_SIM=host): the executor browser runs the BattleSpec it was sent in the
+  // S2C 'b.botSim' frame with the same sim and answers with the result the server would have computed. The spec is the
+  // server's own (layout, seed, tick cap), so the answer cannot name a battle the server did not describe; 'error: true'
+  // says this browser cannot run a Worker at all and the server takes the battle over at once instead of waiting.
+  'b.botSimResult': {
+    taskId: isId, result: isBattleResult, error: (v) => v === undefined || v === true,
+    $optional: ['result', 'error'],
+  },
 };
 
 // Server → client message types (documentation + client dispatch table keys).
 export const S2C = [
   'welcome', 'ok', 'error', 'pong',
   'room.state', 'room.closed',
-  'm.public', 'm.private', 'm.field', 'm.toast', 'm.ticker', 'm.emote', 'm.result',
+  // queue.state { state: 'idle' | 'queued' | 'offered' | 'started', ticketId?, difficulty?, party?, offerId?, roomCode?,
+  // waitingCount?, expiresInMs? } — one complete ticket snapshot, never other members' identities
+  'queue.state',
+  'm.state', // opt-in stateDelta: 1: { kind, seq, full } or { kind, seq, base, patch }
+  'm.public', 'm.private', 'm.field', 'm.toast', 'm.ticker', 'm.emote', 'm.chat', 'm.chatState', 'm.result',
   // m.layer { playerId, bondId, add } — own live prep layer gain; ephemeral, never replayed on resync.
   'm.layer',
   // m.unitStats { seq, round, units: [unitStatsEntry] } — the answer to g.unitStats (the requester only)
@@ -645,6 +685,9 @@ export const S2C = [
   // b.rehearsalCancel { taskId } — the server dropped that task (it timed out, the host changed, the prep ended):
   // the executor drops it too, and only a running simulation (the Worker) is really stopped
   'b.rehearsal', 'b.rehearsalCancel',
+  // a delegated AI battle (DESIGN §14, SP_BOT_SIM=host): b.botSim { taskId, playerId, spec, tickCap } — the executor
+  // runs the spec and answers with a C2S b.botSimResult · b.botSimCancel { taskId } — the server dropped that task
+  'b.botSim', 'b.botSimCancel',
   // server-run combat streaming (legacy / SP_COMBAT=server only)
   'b.snap', 'b.ev',
 ];
@@ -668,12 +711,20 @@ export function validateC2S(msg) {
   return null;
 }
 
-// Event tuple kinds inside `b.ev` (DESIGN §8.2). 'cast' ['cast', id, slot, dur?] is display only: an enemy uses the skill
-// of that slot of its data record's skills[] (server/sim/content/enemies/helpers.js castSlot; the client's skill clip
-// and official skill effects — render/app.js).
+// Event tuple kinds inside `b.ev` (DESIGN §8.2). 'cast' ['cast', id, slot, dur?, clip?] is display only: an enemy uses the
+// skill of that slot of its data record's skills[] (server/sim/content/enemies/helpers.js castSlot; the client's skill
+// clip and official skill effects — render/app.js); `clip` (s) when it is an attack-class skill cast in the attack's
+// turn: the clip played in place of the attack, 0 = the attack clip (DESIGN §35.57).
 export const EV = Object.freeze({
   SPAWN: 'spawn', ATK: 'atk', DMG: 'dmg', HEAL: 'heal', SKILL: 'skill', ENGAGE: 'engage', DIE: 'die', LEAK: 'leak',
   STATUS: 'status', FX: 'fx', LAYER: 'layer', BOUNTY: 'bounty', DEPLOY: 'deploy', CAST: 'cast',
+  // ['rate', id, seconds] - the unit's OWN attack interval (`u.s.interval`, buffs and skills included) changed. Sent
+  // once per change: the FIRST value travels in the spawn UnitInfo (`atkInterval`) and is not repeated, and a change is
+  // never swallowed by that seed; an event's value outranks the spawn-time UnitInfo for the rest of the battle (ordinary
+  // snapshots do not refresh it). Display
+  // only: the renderer paces the attack clip over it (render/attackRate.js) instead of waiting to measure two attacks,
+  // which is what made the first swing of a skill / buff change slow-motion for a while.
+  RATE: 'rate',
 });
 
 /**

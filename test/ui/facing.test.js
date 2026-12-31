@@ -321,3 +321,23 @@ describe('wheel on the mirrored Final Assault half (research 09 §1.2: RIGHT ↔
     assert.equal(viewMirrored(null), false);
   });
 });
+
+describe('drop hold bridge (ui/facingWheel settleDrop / cancelDrop → render/app.js pending)', () => {
+  test('an ok ends the hold with the send time, an error cancels it, and a view without the hooks is ignored', async () => {
+    const { settleDrop, cancelDrop } = await import('../../public/js/ui/facingWheel.js');
+    const calls = [];
+    const v = { raw: { settlePending: (...a) => calls.push(['settle', ...a]), cancelPending: (...a) => calls.push(['cancel', ...a]) } };
+    settleDrop(v, 7, 1234);
+    cancelDrop(v, 7, 1234);
+    assert.deepEqual(calls, [['settle', 7, 1234, undefined], ['cancel', 7, 1234]]);
+    // a malformed uid or a view without the hooks (the DOM fallback) never throws
+    settleDrop(v, null);
+    cancelDrop(v, 'x');
+    settleDrop({ raw: {} }, 7);
+    settleDrop(null, 7);
+    assert.equal(calls.length, 2);
+    // a hook that throws is swallowed: the wheel must not break a drop
+    settleDrop({ raw: { settlePending: () => { throw new Error('x'); } } }, 7);
+    cancelDrop({ raw: { cancelPending: () => { throw new Error('x'); } } }, 7);
+  });
+});

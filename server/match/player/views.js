@@ -3,36 +3,61 @@
 // Installed on PlayerState.prototype by server/match/PlayerState.js (a method container: never instantiated; `this` is
 // the player state).
 
-import { PHASE } from '../../../shared/constants.js';
+import { PHASE, CONSOLE_ROUND_LIMIT, CONSOLE_TOTAL_LIMIT } from '../../../shared/constants.js';
+import { GARRISON_UPGRADE_COUNTER_PREFIX } from '../../../shared/garrisonProgress.js';
 import { boardOrder, pieceDir } from '../board.js';
 import { bondList, offBondCounts } from '../bondsMeta.js';
 import { bountyText, bountyCard } from '../choices.js';
 
+const publicBondViews = new WeakMap();
+
 export class PlayerViews {
+  commandTilesView() {
+    return this.effects.filter(e => e.key === 'command' && e.data?.kind === 'fear')
+      .map(e => ({ id: e.id, ownerId: this.playerId, kind: 'fear', row: e.data.row, col: e.data.col }));
+  }
+  publicBondsView(gd = this.gd) {
+    // Progress reports do not change membership. Dirty state and pending combat gains do.
+    const gains = JSON.stringify(this.pendingLayerGains || null);
+    let cached = publicBondViews.get(this);
+    if (!cached || cached.revision !== this._viewRevision || cached.bonds !== this.bonds
+      || cached.gains !== gains || cached.gd !== gd || cached.playerGd !== this.gd) {
+      cached = { revision: this._viewRevision, bonds: this.bonds, gains, gd, playerGd: this.gd,
+        list: bondList(gd, this.bondsView(), { off: offBondCounts(this.gd || gd, this) }) };
+      publicBondViews.set(this, cached);
+    }
+    // Views remain caller-owned; mutating one response must not poison later broadcasts.
+    return cached.list.map((entry) => ({ ...entry }));
+  }
+
   pieceView(p, rc = null) {
     const rec = p.kind === 'item' ? this.gd.item(p.id) : p.kind === 'token' ? this.gd.token(p.id) : this.gd.chess(p.id);
-    // 皮肤 (docs/SKINS.md): skinFor resolves the effective body, including stand-ins and 自选 picks, on every surface.
-    const skinId = p.kind === 'chess' ? this.skinFor(rec) : null;
+    // 干员皮肤 (docs/SKINS.md): the prep board / hand / temp views carry the appearance too, so a piece shows it before
+    // it is deployed. Resolved through the body the piece fields (skinIdFor): one choice per OPERATOR, so it covers
+    // the normal piece, its elite and a 自选 slot picking that operator.
+    const skin = p.kind === 'chess' ? this.skinIdFor(rec) : null;
     const v = {
       uid: p.uid,
       kind: p.kind,
+      ...(Number.isInteger(p.benchSlot) ? { benchSlot: p.benchSlot } : {}),
       id: p.id,
       golden: !!(rec && rec.isGolden),
       tier: rec && Number.isInteger(rec.tier) ? rec.tier : null,
       items: p.kind === 'chess' ? (p.items || []).map((it) => ({ uid: it.uid, id: it.id })) : [],
       count: p.kind === 'token' ? (p.count || 1) : 1,
       ownerUid: p.kind === 'token' ? p.ownerUid ?? null : null,
-      // 皮肤: the prep board / hand / temp views carry it too, so a piece shows its appearance before it is deployed and
-      // the deploy wheel's preview matches the model that will actually fight
-      ...(skinId ? { skin: skinId } : {}),
+      ...(skin ? { skin } : {}),
     };
+    // a price some 特质 set (fixed) or grew (delta) — pieces.js sellPriceOf; absent: the client falls back to the table
+    const priced = Number.isFinite(this.counters[`gar:sell:fixed:${p.uid}`]) || this.counters[`gar:sell:delta:${p.uid}`];
+    if (p.kind === 'chess' && priced) v.sellPrice = this.sellPriceOf(p);
     if (rc) { v.row = rc[0]; v.col = rc[1]; v.dir = pieceDir(p); }
     return v;
   }
 
   effectsView() {
     const out = [];
-    const band = this.bandId ? this.gd.band(this.bandId) : null;
+    const band = this.gd.band(this.effectBandId());
     if (band) out.push({ id: band.effectId || band.bandId, name: band.effectName || band.name, desc: band.desc || '', iconKind: 'band', iconId: band.iconId || band.bandId });
     for (const e of this.effects) {
       if (e.hidden) continue;
@@ -62,29 +87,49 @@ export class PlayerViews {
     for (const { r, c, piece } of boardOrder(this.board)) board.push(this.pieceView(piece, [r, c]));
     // a boss round's prep: the partner's board on its half of the boss field (Match.bossMateView, item 51)
     const bossMate = typeof this.m.bossMateView === 'function' ? this.m.bossMateView(this) : null;
+    const effectBandId = this.effectBandId();
+    const command = this.commandView();
+    const garrisonUpgradeTriggers = {};
+    for (const [key, count] of Object.entries(this.counters)) {
+      if (key.startsWith(GARRISON_UPGRADE_COUNTER_PREFIX)) {
+        garrisonUpgradeTriggers[key.slice(GARRISON_UPGRADE_COUNTER_PREFIX.length)] = count;
+      }
+    }
     return {
       t: 'm.private',
       playerId: this.playerId,
+      ...(Number.isInteger(this.aiTakeoverRound) ? { aiTakeoverRound: this.aiTakeoverRound } : {}),
       seat: this.seat,
       alive: this.alive,
       lp: this.lp,
       funds: this.funds,
+      roundSpent: this.round.spent,
+      roundGainedChess: this.round.gainedChess,
+      roundRefreshes: this.round.refreshes,
+      garrisonUpgradeTriggers,
       bandId: this.bandId,
+      ...(effectBandId !== this.bandId ? { effectBandId } : {}),
+      ...(command ? { command } : {}),
       ready: this.ready,
       canReady: this.alive && this.tempEmpty && !this.personalChoice && this.m.phase === PHASE.PREP,
       personalChoice: this.personalChoice ? {
         id: this.personalChoice.id,
         round: this.personalChoice.round,
+        kind: this.personalChoice.kind || 'bounty',
+        ...(this.personalChoice.source ? { source: this.personalChoice.source } : {}),
         sourceItemId: this.personalChoice.sourceItemId,
-        cards: this.personalChoice.cards.map((c) => bountyCard(this.gd, c)),
+        cards: this.personalChoice.cards.map((c) => this.personalChoice.kind === 'command'
+          ? { ...c, name: this.gd.band(c.id)?.effectName, desc: this.gd.band(c.id)?.desc, descRaw: this.gd.band(c.id)?.descRaw }
+          : bountyCard(this.gd, c)),
       } : null,
       shop: {
         level: this.shop.level,
         maxLevel: this.gd.maxShopLevel,
-        upgradePrice: this.shop.level >= this.gd.maxShopLevel ? 0 : this.shop.upgradePrice,
+        upgradePrice: this.shop.level >= this.gd.maxShopLevel ? 0 : Math.max(0, this.shop.upgradePrice - (this.shop.upgradeDiscount || 0)),
         refreshPrice: free ? 0 : this.gd.refreshPrice,
         freeRefreshes: this.shop.freeRefreshes,
         frozen: this.shop.frozen,
+        layout: { ...(this.shop.layout || this.gd.shopSlots(this.shop.level)) },
         slots,
         // `source` 'merge' = the promotion reward (晋升奖励); any other offer (a strategy, an item, a 特质) carries the
         // `label` the bar shows instead; `queued` = offers waiting behind it (player report #6 after 0.1.0)
@@ -100,6 +145,7 @@ export class PlayerViews {
       // + the mode-off bonds it has members of (`off: true`, the strip's grey 本局禁用 discs — bondsMeta.offBondCounts)
       bonds: bondList(this.gd, this.bondsView(), { full: true, off: offBondCounts(this.gd, this) }),
       effects: this.effectsView(),
+      commandTiles: this.commandTilesView(),
       nextEnemies: this.m.nextEnemiesFor(this),
       // DESIGN §16: the effective operator loadout ({ [baseChessId]: { skill, module } }; chess not listed use defaults)
       loadout: this.loadout,
@@ -115,6 +161,7 @@ export class PlayerViews {
       // (shared/diy.js diyRecord); `diyBanned`: the slotted slots out of the shop this match (every bond of the operator
       // switched off)
       diy: this.diy,
+      ...(this.m.soloSetup ? { soloRoster: this.m.soloSetup.roster, soloRosterSaved: this.m.soloSetup.rosterSaved } : {}),
       diyBanned: this.diyBanned,
       // 最终攻势 / 隐秘核心 prep (community report of 2026-10-06, item 51): `{ playerId, side, units }` — the pair partner's
       // board pieces as UnitInfo on its half of the boss field (mirrored on the right half, as the battle places them);
@@ -124,6 +171,9 @@ export class PlayerViews {
         dmgDealt: Math.round(this.stats.dmgDealt), kills: this.stats.kills, leaks: this.stats.leaks, gold: this.stats.gold,
         refreshes: this.stats.refreshes, merges: this.stats.merges,
       },
+      // 开发者控制台 (room.console.enable): whether this room opted in, and the quota the panel shows
+      console: { enabled: !!this.m.consoleEnabled, roundUses: this.consoleRoundUses, totalUses: this.consoleTotalUses,
+        roundLimit: CONSOLE_ROUND_LIMIT, totalLimit: CONSOLE_TOTAL_LIMIT },
     };
   }
 }

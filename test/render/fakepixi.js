@@ -55,6 +55,7 @@ export function installFakePixi() {
   class BaseTexture {
     constructor(resource = null) {
       this.resource = resource; this.valid = true; this.destroyed = false; this.width = resource?.width || 1; this.height = resource?.height || 1;
+      this.resolution = resource?.resolution ?? 1;
       this._glTextures = {}; baseTextures.push(this);
     }
     static from(src) { return new BaseTexture(src); }
@@ -89,7 +90,12 @@ export function installFakePixi() {
   }
   class BitmapText extends Text {}
   class Matrix { constructor() { this.a = 1; this.b = 0; this.c = 0; this.d = 1; this.tx = 0; this.ty = 0; } set() { return this; } translate() { return this; } scale() { return this; } identity() { return this; } }
-  class RenderTexture extends Texture { static create({ width = 1, height = 1 } = {}) { return new RenderTexture(new BaseTexture({ width, height })); } resize() {} }
+  class RenderTexture extends Texture {
+    static create({ width = 1, height = 1, resolution = 1 } = {}) {
+      return new RenderTexture(new BaseTexture({ width, height, resolution }));
+    }
+    resize() {}
+  }
   const track = () => ({ timeScale: 1, trackTime: 0, animationEnd: 1, animationStart: 0, loop: false, mixDuration: 0, animation: { duration: 1, name: '' }, listener: null });
   class Spine extends Container {
     constructor(data) {

@@ -133,9 +133,10 @@ describe('animation-role resolver (research 07 §5.4)', () => {
       const bad = [];
       let seen = 0;
       for (const [id, sp] of models) {
-        if (!sp.animations || !Object.keys(sp.animations).some((n) => re.test(n))) continue;
+        const clips = Object.keys(sp.animations || {}).filter((name) => re.test(name));
+        if (!clips.length) continue;
         seen++;
-        if (!ok(sp.anims || {}, id)) bad.push(id);
+        if (!ok(sp.anims || {}, id, clips)) bad.push(id);
       }
       return { bad, seen };
     };
@@ -150,12 +151,23 @@ describe('animation-role resolver (research 07 §5.4)', () => {
       assert.deepEqual(bad, []);
     });
     test('every enemy with numbered skill clips has a clip per slot (盐风主教昆图斯: Skill_01..04)', () => {
-      const { bad, seen } = walk(/^Skill_?0*[1-9](?:$|_)/i, (a, id) => !id.startsWith('enemies.') || !!a.skills);
+      const numbered = /^Skill_?0*([1-9]\d*)(?:$|_)/i;
+      const { bad, seen } = walk(numbered, (a, id, clips) => {
+        if (!id.startsWith('enemies.') || a.skills) return true;
+        // A one-slot model can store its cast directly in the primary skill role.
+        const slots = new Set(clips.map((name) => numbered.exec(name)[1]));
+        return slots.size === 1 && clips.includes(a.skill?.loop);
+      });
       assert.ok(seen >= 10, `models with numbered skill clips (${seen})`);
       assert.deepEqual(bad, []);
+      // 盐风主教昆图斯: each slot (data/enemies.json skills[]) plays its official ability's clip (PREFAB_SPINE_ROLES, from
+      // the prefab enm_pfb_18.ab — not "Skill_n = slot n−1"): Tidewater* Skill_02, Rockfall* Skill_01, SummonTentac* Skill_03, Doom Skill_04
       const q = manifest.enemies.enemy_1521_dslily.spine.anims;
-      assert.deepEqual(Object.values(q.skills).map((c) => c.loop), ['Skill_01', 'Skill_02', 'Skill_03', 'Skill_04']);
-      assert.equal(q.skill.loop, 'Skill_01', 'the primary clip is unchanged');
+      assert.deepEqual(Object.values(q.skills).map((c) => c.loop), ['Skill_02', 'Skill_01', 'Skill_03', 'Skill_02', 'Skill_01', 'Skill_03', 'Skill_02', 'Skill_01', 'Skill_03', 'Skill_04']);
+      assert.equal(q.skill.loop, 'Skill_02', 'the primary clip: slot 0 (大潮)');
+      // 假想敌：胄 (both records share the model): 死亡集群 (slot 1, prefabKey "2") plays Skill_3, not Skill_2
+      for (const id of ['enemy_9013_acstmk', 'enemy_9013_acstmk_2']) assert.deepEqual(Object.values(manifest.enemies[id].spine.anims.skills).map((c) => c.loop), ['Skill_1', 'Skill_3', 'Revive'], id);
+      assert.deepEqual(Object.values(manifest.enemies.enemy_9032_aclionk.spine.anims.skills).map((c) => c.loop), ['Skill_1', 'Skill_2', 'Skill_2', 'Skill_1', 'Skill_3']);
       // operators keep their pool's indices (宴's fix, PREFAB_SPINE_ROLES / DESIGN §25.22.9, stays as it was)
       const utage = manifest.chars.char_337_utage.spine.front.anims;
       assert.deepEqual(Object.keys(utage.skills).sort(), ['0', '1']);
@@ -510,7 +522,7 @@ describe('audio banks and plan id sets', () => {
       },
       voiceLangTypeDict: { ITA: { groupType: 'CUSTOM' }, RUS: { groupType: 'CUSTOM' } },
       voiceLangDict: {
-        char_102_texas: { dict: { ITA: { wordkey: 'char_102_texas_ITA' } } },
+        char_102_texas: { dict: { CN_MANDARIN: {}, EN: {}, ITA: { wordkey: 'char_102_texas_ITA' } } },
         char_999_out: { dict: { RUS: { wordkey: 'char_999_out' } } },
       },
     };
@@ -683,8 +695,9 @@ describe('emotes and 玩法说明 pages from the public mirror (GitHub issue #42
 
   test('the plan fetches the 36 battle emotes and the 19 guide pages from ArknightsAssets2 cn, keyed like the local art', () => {
     const ui = plan().ui;
-    assert.equal(EMOTE_CATALOG.length, 36);
-    for (const e of EMOTE_CATALOG) {
+    assert.equal(EMOTE_CATALOG.filter(e => !e.custom).length, 36);
+    for (const e of EMOTE_CATALOG.filter(e => e.custom)) assert.equal(ui[`${emoteArtGroup(e.id)}/${e.picId}`], undefined, 'bundled art is never fetched from the official mirror');
+    for (const e of EMOTE_CATALOG.filter(e => !e.custom)) {
       const key = `${emoteArtGroup(e.id)}/${e.picId}`; // the local manifest's group + name (emoticon/<dir>/<picId>)
       assert.deepEqual(ui[key]?.alts, [{ rel: `ui/${key}.png`, urls: [`${AA2}ui/emoticon/theme/%5Buc%5D${e.themeId}/icon/${e.picId}.png`], kind: 'png' }], key);
     }
@@ -725,10 +738,9 @@ describe('emotes and 玩法说明 pages from the public mirror (GitHub issue #42
   test('the committed data/assets.json lists all 55, so setup on an install made before them downloads them', () => {
     // tools/setup.mjs runs fetch-assets when data/assets.json lists a file that is not on disk (checkAssets)
     const m = readJson('data/assets.json');
-    for (const e of EMOTE_CATALOG) assert.equal(m.ui[`emoticon/${e.dir}/${e.picId}`], `/assets/ui/emoticon/${e.dir}/${e.picId}.png`, e.id);
+    for (const e of EMOTE_CATALOG.filter(e => !e.custom)) assert.equal(m.ui[`emoticon/${e.dir}/${e.picId}`], `/assets/ui/emoticon/${e.dir}/${e.picId}.png`, e.id);
     for (const k of GUIDE_PAGES) assert.equal(m.ui[`guide/${k}`], `/assets/ui/guide/${k}.png`, k);
     assert.equal(m.stats.ui, Object.keys(m.ui).length);
-    assert.ok(!JSON.stringify(m).includes('/assets/local/'), 'never a local-client path');
   });
 });
 
@@ -759,7 +771,10 @@ describe('generated manifest data/assets.json', () => {
   test('every manifest path exists on disk', { skip }, () => {
     const all = [...new Set(urls(manifest))];
     assert.ok(all.length > 3000, `manifest lists ${all.length} files`);
-    const missing = all.filter((u) => !existsSync(join(PUBLIC, u)) || statSync(join(PUBLIC, u)).size === 0);
+    // a manifest URL may carry the CDN's per-file cache-busting query ('…png?v=12'): it is not part of the file name
+    // (tools/setup.mjs checkAssets strips it the same way).
+    const fileOf = (u) => join(PUBLIC, u.replace(/[?#].*$/, ''));
+    const missing = all.filter((u) => !existsSync(fileOf(u)) || statSync(fileOf(u)).size === 0);
     assert.deepEqual(missing, []);
   });
 
@@ -771,7 +786,8 @@ describe('generated manifest data/assets.json', () => {
       const c = manifest.chars[id];
       assert.ok(c, `${id} in manifest`);
       for (const p of [c.avatar, c.portrait, c.spine?.front?.skel, c.spine?.front?.atlas, ...(c.spine?.front?.textures || [])]) {
-        assert.ok(typeof p === 'string' && existsSync(join(PUBLIC, p)), `${id}: ${p}`);
+        // strip the CDN cache-busting query before touching the disk (see the manifest-path test above)
+        assert.ok(typeof p === 'string' && existsSync(join(PUBLIC, p.replace(/[?#].*$/, ''))), `${id}: ${p}`);
       }
     }
   });

@@ -120,7 +120,7 @@ test('<支援装置> hand pieces: the picked skill\'s device only (variant sourc
   assert.deepEqual([resp(null), resp(X), resp(Y)], [[10, 10, 20], [10, 10, 20], [5, 5, 10]]);
 });
 
-test('战地工程师 / the device rules: stock 3 (CRA-X 4) after his deployment; a device that left comes back on its tile after its redeploy time, paying its cost and one stock; none without stock or DP; his devices leave with him and return after him', () => {
+test('战地工程师 / the device rules: stock 3 (CRA-X 4) after his deployment; a device that left comes back on its tile at once (立即 — the data redeploy time is not waited for in this mode), paying its cost and one stock; none without stock or DP; his devices leave with him and return after him', () => {
   for (const [tier, elite, mod] of [[5, false, null], [5, true, X], [6, true, Y]]) {
     const f = label([tier, elite, mod]);
     const { h, u, devs } = field({ tier, elite, mod, skill: 0, pieces: [[11, 7]], dp: 99 });
@@ -133,14 +133,12 @@ test('战地工程师 / the device rules: stock 3 (CRA-X 4) after his deployment
     forceChance(h, false);
     h.b.kill(d, null);
     assert.equal(d.alive, false);
-    h.run(v.stats.respawnTime - 0.3);
-    assert.equal(d.alive, false, `${f}: not before its redeploy time`);
-    h.run(0.6);
-    assert.deepEqual([d.alive, d.tileR, d.tileC, st(u).stock, h.b.players[0].dp], [true, 11, 7, cap - 1, 99 - v.stats.cost], `${f}: back on its tile, −${v.stats.cost} DP, −1 stock`);
+    h.run(0.5);
+    assert.deepEqual([d.alive, d.tileR, d.tileC, st(u).stock, h.b.players[0].dp], [true, 11, 7, cap - 1, 99 - v.stats.cost], `${f}: back on its tile at once, −${v.stats.cost} DP, −1 stock`);
     // no stock ⇒ it waits
     st(u).stock = 0;
     h.b.kill(d, null);
-    h.run(v.stats.respawnTime + 2);
+    h.run(1);
     assert.equal(d.alive, false, `${f}: no stock, no return`);
     st(u).stock = 1;
     h.run(0.5);
@@ -149,7 +147,7 @@ test('战地工程师 / the device rules: stock 3 (CRA-X 4) after his deployment
     st(u).stock = 1;
     h.b.players[0].dp = 0;
     h.b.kill(d, null);
-    h.run(v.stats.respawnTime + 2);
+    h.run(1);
     assert.equal(d.alive, false, `${f}: no DP, no return`);
     h.b.players[0].dp = 50;
     h.run(0.5);
@@ -228,11 +226,12 @@ test('S1 极致火力 + 白铁™多功能平台: ATK +12 % on the operator it f
     for (const c of hits) approx(c.amount, u.s.atk * sk.bb['attack@atk_scale'], `T${tier}: ${sk.bb['attack@atk_scale'] * 100} % ATK`);
     const alive0 = devs.filter((x) => x.alive).length;
     assert.equal(alive0, 2);
+    const deaths0 = h.hooksOf('death').filter((c) => c.unit && devs.includes(c.unit)).length;
     h.runUntil(() => !u.skill.active, sk.duration + 1);
     h.step();
-    assert.deepEqual(devs.map((x) => x.alive), [false, false], `T${tier}: 技能结束时所有场上的装置被销毁`);
-    assert.equal(tx.findBuff(`ironmn:pile1:${d.id}`), null, `T${tier}: its buff gone with it`);
-    assert.ok(h.runUntil(() => devs.every((x) => x.alive), 30), `T${tier}: both back (stock 2)`);
+    // 技能结束时所有场上的装置被销毁 — and the mode's summon rule brings a destroyed device back at once (立即)
+    assert.equal(h.hooksOf('death').filter((c) => c.unit && devs.includes(c.unit)).length - deaths0, 2, `T${tier}: 技能结束时所有场上的装置被销毁`);
+    assert.ok(h.runUntil(() => devs.every((x) => x.alive), 2), `T${tier}: both back at once`);
     approx(tx.s.atk, tx.base.atk * 1.12, `T${tier}: ×1 after the skill`);
     done(h);
   }
@@ -387,8 +386,13 @@ test('CRA-X: stage 3 节约经费 "当白铁周围8格存在自身装置时技�
     assert.equal(u.s.spRecovery, u.base.spRecovery + want, `${f}: SP recovery`);
     if (want) {
       assert.deepEqual(u.findBuff('talent:ironmn:spRecover').mods, { spRecoveryFlat: 0.2 });
+      // no stock and no 节约经费 roll, so the withdrawn devices stay off the field (the mode redeploys them at once
+      // while he holds one)
+      forceChance(h, false);
+      st(u).stock = 0;
       for (const d of devs) h.b.retreat(d, { reason: 'expired' });
       h.step();
+      assert.ok(devs.every((d) => !d.alive), `${f}: no stock`);
       assert.equal(u.s.spRecovery, u.base.spRecovery, `${f}: none once no device stands on his x-4`);
     }
     done(h);
@@ -419,7 +423,7 @@ test('CRA-Y: stage 3 "自身装置天赋生效的干员攻击速度+6（此效�
   done(h);
 });
 
-test('铁钳号·原型机: enemies never select it (a ranged enemy beside it shoots 白铁 instead); its own HP loss can knock it out — then 节约经费 rolls and it returns like any device (20 s, CRA-Y 10 s; 10 DP, CRA-X 6)', () => {
+test('铁钳号·原型机: enemies never select it (a ranged enemy beside it shoots 白铁 instead); its own HP loss can knock it out — then 节约经费 rolls and it returns like any device, at once (立即: 10 DP / CRA-X 6)', () => {
   const shooter = enemyRec({ key: 'enemy_shooter', hp: 1e9, speed: 0, mass: 0, range: 2.5, atk: 50, bat: 1 });
   for (const [tier, elite, mod] of [[5, false, null], [6, true, X], [6, true, Y]]) {
     const f = label([tier, elite, mod]);
@@ -448,8 +452,8 @@ test('铁钳号·原型机: enemies never select it (a ranged enemy beside it sh
     assert.ok(h.runUntil(() => !c.alive, 2), `${f}: its −2.5 % knocks it out`);
     assert.deepEqual(asked.length, 1, `${f}: 节约经费 rolled (on his x-4)`);
     const t0 = h.b.time;
-    assert.ok(h.runUntil(() => c.alive, v.stats.respawnTime + 2), `${f}: back`);
-    approx(h.b.time - t0, v.stats.respawnTime, `${f}: after ${v.stats.respawnTime} s`, 0.3);
+    assert.ok(h.runUntil(() => c.alive, 2), `${f}: back`);
+    assert.ok(h.b.time - t0 < 1, `${f}: at once (立即), not after its ${v.stats.respawnTime} s redeploy time`);
     approx(h.b.players[0].dp, 99 - v.stats.cost, `${f}: −${v.stats.cost} DP`);
     assert.equal(c.hp, c.s.maxHp, `${f}: at full HP`);
     void u;

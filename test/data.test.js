@@ -578,14 +578,17 @@ test('chess: golden modules[] (+ statsBase/traitBase/talentsBase) compose back t
     }
   }
   assert.ok(nMods >= 170, `module choices: ${nMods}`);  // 184 ADVANCED modules over 129 goldens
-  // 缪尔赛思 精锐 (E2 60, module Lv3): 梳妆流形 (default) / 落叶四季
+  // 缪尔赛思 精锐 (E2 60, module Lv3): 梳妆流形 (default) / 落叶四季 / “缪尔赛思和朋友们”
   const m = chess.chess_char_6_11_b;
-  assert.deepEqual(m.modules.map((x) => [x.uniEquipId, x.typeName, x.isDefault]), [['uniequip_002_mlyss', 'TAC-X', true], ['uniequip_003_mlyss', 'TAC-Y', false]]);
+  assert.deepEqual(m.modules.map((x) => [x.uniEquipId, x.typeName, x.isDefault]), [
+    ['uniequip_002_mlyss', 'TAC-X', true], ['uniequip_003_mlyss', 'TAC-Y', false], ['uniequip_004_mlyss', 'TAC-D', false],
+  ]);
   assert.deepEqual(m.modules[1].attr, { maxHp: 170, atk: 28, def: 28 });
   assert.deepEqual([m.statsBase.maxHp, m.statsBase.atk, m.statsBase.def], [1703, 492, 111]);   // ATK 467 + 攻击力+25 (full potential)
-  // module-less goldens: no choices, base = stats
-  assert.deepEqual(chess.chess_char_5_14_b.modules, []);
-  assert.deepEqual(chess.chess_char_5_14_b.statsBase, chess.chess_char_5_14_b.stats);
+  // 凛御银灰 can equip the new module, while the season default remains unequipped.
+  const silverAsh = chess.chess_char_5_14_b;
+  assert.deepEqual(silverAsh.modules.map(mod => [mod.uniEquipId, mod.isDefault]), [['uniequip_002_svash2', false]]);
+  assert.deepEqual(silverAsh.statsBase, silverAsh.stats);
 });
 
 test('tokens: owner loadout variants (bySkill per non-default owner skill, byModule per other module / none)', () => {
@@ -599,7 +602,8 @@ test('tokens: owner loadout variants (bySkill per non-default owner skill, byMod
         assert.ok(Array.isArray(b.sources) && b.sources.every((x) => allowed.has(x)), `${t.tokenId}@${owner}: bySkill sources`);
         assert.ok(b.count === null || isInt(b.count), `${t.tokenId}@${owner}: bySkill count`);
       }
-      const mods = o.isGolden && o.module?.active ? [...o.modules.filter((m) => !m.isDefault).map((m) => m.uniEquipId), 'none'] : [];
+      const mods = o.isGolden ? (o.modules || []).filter(m => !m.isDefault).map(m => m.uniEquipId) : [];
+      if (o.isGolden && o.module?.active) mods.push('none');
       assert.deepEqual(Object.keys(v.byModule || {}), mods, `${t.tokenId}@${owner}: byModule keys`);
       for (const b of Object.values(v.byModule || {})) assert.ok(b.stats && b.trait && Array.isArray(b.talents), `${t.tokenId}@${owner}: byModule shape`);
     }
@@ -609,6 +613,7 @@ test('tokens: owner loadout variants (bySkill per non-default owner skill, byMod
   assert.equal(w.bySkill[0].skill.skillId, 'sktok_mlyss_wtrman_1');              // 流形 follows the owner's skill slot
   assert.equal(w.byModule.none.talents[0].bb.scale, 0.9);                        // no module: 90% copy
   assert.ok(!w.byModule.none.talents.some((x) => x.bb.damage_scale !== undefined));
+  assert.ok(w.byModule.uniequip_004_mlyss.talents.some(t => t.fromModule));
   assert.deepEqual(tokens.token_10022_kazema_shadow.variants.chess_char_2_11_a.bySkill[0].sources, [], '风丸 S1 makes no 纸偶');
   assert.deepEqual(tokens.token_10057_svash2_eagle1.variants.chess_char_5_14_a.bySkill[0].sources, ['talent', 'skill', 'display'], '凛御银灰 S1: talent eagle = eagle1');
 });

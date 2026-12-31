@@ -13,6 +13,9 @@ What is read (paths relative to the AB root, see extract.py CANDIDATES):
                                                              MonoScripts (class names of the behaviours)
   charpack/<charId>.ab, chararts/<charId>.ab                 the operators' attack modes / effect emitters, the skin
                                                              mount points (HitPoint, Muzzle, HeadPoint, …)
+  skinpack/<charId>.ab                                       (used set) the battle prefabs of the operators' skins of
+                                                             shared/skin-catalogue.js: their points, effect swaps and
+                                                             fake projectiles
   battle/prefabs/[uc]projectiles.ab, [uc]skills.ab           projectile flight + effects, the skills' effects
   config/buff_template_holder.ab                             the buff templates (a buff's default effect, its actions)
   battle/enm_pfb_*.ab, pkgrps/btl_pfb_tokens_*.ab            enemies and tokens
@@ -29,11 +32,11 @@ carrying its file's content hash):
                        roles (start / loop / range / hit / end …, from the skill prefab and the buff templates, with
                        the buffs' lives), its abilities' projectiles and the mode it switches to; the projectiles; the
                        generic keys (hits, deaths, deploy, status loops)
-  textures.json        texture key → size, wrap, filter, alpha, the WebP files
+  textures.json        texture key → size, wrap, filter, alpha, the WebP or PNG files
   prefabs/<file>.json  one descriptor per effect prefab: nodes (Unity-native transforms), ParticleSystems (every
                        enabled module), renderers, materials (shader name + resolved render state), decoded clips,
                        behaviours
-  tex/<key>.webp       textures (WebP q90, alpha kept); tex/half/<key>.webp the half-size copy of the light tier
+  tex/<key>.webp       textures (WebP q90 by default, --fx-texture-format png for PNG); tex/half/ the light tier
   mesh/<key>.json      meshes of mesh particles, MeshRenderers, SkinnedMeshRenderers and mesh shapes
 Everything is (c) Hypergryph; for private, non-commercial fan use only. Nothing of it is ever committed.
 """
@@ -63,15 +66,22 @@ FX_GROUPS = ('fx', 'fx/prefabs', 'fx/tex', 'fx/mesh')   # its groups (§33.1; no
 EFFECT_GLOBS = ('battle/prefabs/effects/*.ab', 'pkgrps/btl_pfb_fx_*.ab')
 # where the CABs an effect bundle depends on live (found by CAB name: their file names change between client versions)
 CAB_DIRS = ('refs/fx', 'shaders', 'anon', 'arts/effects', 'battle/prefabs/effects', 'pkgrps')
-CAB_FILES = ('[uc]shaders.ab', 'arts/maps/effect.ab')
+CAB_FILES = ('arts/maps/effect.ab',)
+SHADER_BUNDLE_GLOB = '[[]uc]shaders*.ab'
 PROJECTILES = 'battle/prefabs/[uc]projectiles.ab'
 # projectile behaviours whose _mainEffect is a line, not the projectile's flying effect (`main`): a chain lightning's
 # (drawn between the chain's targets as the shot reaches them) or a harpoon's rope (from the shooter to the head) —
 # index.json `link`; the runtime tells them apart by `behaviours` (render/vfx/flight.js projectileParts)
 LINK_BEHAVIOURS = ('ChainLightningEffectBehaviour', 'HarpoonRenderer')
 SKILLS = 'battle/prefabs/[uc]skills.ab'
+SKINPACK = 'skinpack/{}.ab'           # an operator's skins: their battle prefabs (points, effect swaps), §33.12 Skin
+SKIN_PREFAB_DIR = '/battle/prefabs/skins/character/'
+SKIN_CATALOGUE = 'shared/skin-catalogue.js'   # the skins the remake offers (their officialId names the battle prefab)
 ENEMY_GLOB = 'battle/enm_pfb_*.ab'
 TOKEN_GLOB = 'pkgrps/btl_pfb_tokens_*.ab'
+# Optional hot-update overlay (AK_OVERLAY_BUNDLES): bundles the client downloaded into PersistentData/Bundles, read in
+# preference to the install's own copy of the same relative path. Unset = the previous behaviour.
+OVERLAY = Path(os.environ['AK_OVERLAY_BUNDLES']).resolve() if os.environ.get('AK_OVERLAY_BUNDLES') else None
 
 # The Phase 1a sample (handoff/vfx-feasibility.md): these effect keys, every effect the sample units reference, the
 # generic keys (FX_GENERIC + every buff_* of buff.ab) and a few prefabs that cover the rarer features of the format
@@ -101,6 +111,9 @@ FX_COVERAGE_KEYS = [
     'lumen_skill_02_hit', 'glady_skill_01_line', 'phatm2_skill_03_buff_02', 'etlchi_innate_hit_01', 'enemy_crstf_buff_01',
     'yu_skill1_attack_01', 'aglna2_skill_02_buff_weapon_02',
 ]
+# The renderer plays these directly for stage devices, outside the unit-reference crawl.
+FX_STAGE_DEVICE_KEYS = {'trap_cnnon_attack_start', 'trap_cnnon_explode_1'}
+
 # Generic keys the client binds in code (no data file names them): what the remake shows for a hit by damage type, a
 # death, a deploy, and the status loops keyed by the sim's status names (render/style.js STATUS_ICON)
 FX_GENERIC = {
@@ -322,6 +335,57 @@ def fx_file(key):
     `#`, `[`, `]`: 'buff_ fragile_01', 'x#1')."""
     s = FX_SAFE.sub('_', key).strip('._') or 'fx'
     return s if s == key else f'{s}-{zlib.crc32(key.encode("utf-8")) & 0xffffffff:08x}'
+
+
+def skin_catalogue(text):
+    """The operators' skins of shared/skin-catalogue.js (its generated object literals): charId → [{id, officialId}]
+    in catalogue order. The file is generated with one `"field": "value"` per line; entries missing a field are
+    skipped."""
+    out = {}
+    for block in re.findall(r'\{[^{}]*\}', text or ''):
+        f = dict(re.findall(r'"(id|charId|officialId)"\s*:\s*"([^"]*)"', block))
+        if f.get('id') and f.get('charId') and f.get('officialId', '').startswith(f['charId'] + '@'):
+            out.setdefault(f['charId'], []).append({'id': f['id'], 'officialId': f['officialId']})
+    return out
+
+
+def skin_prefab_container(official_id):
+    """The container path ending of a skin's battle prefab in skinpack/<charId>.ab: 'char_1040_blaze2@nlc#1' →
+    '/battle/prefabs/skins/character/char_1040_blaze2/char_1040_blaze2_nlc#1.prefab' (lower case)."""
+    cid = official_id.split('@', 1)[0]
+    return f'{SKIN_PREFAB_DIR}{cid}/{official_id.replace("@", "_")}.prefab'.lower()
+
+
+def skin_swaps(pairs, fakes, use_fake, eff, pk, where, log):
+    """A skin's effect swaps (§33.12 Skin): its `_replaceEffectPairs` → {fromKey: toKey} (lower case; a pair whose
+    target the client lacks is dropped, logged — the default effect stays), and with `_useFakeProjectile` its
+    `_fakeProjectileConfigs` → [{origin, graphic, logic, muzzle}] (projectile keys via `pk`, None when the client lacks
+    them; a config without its origin or graphic projectile is dropped; `muzzle` the `_fakeMuzzlePoint`
+    MountPointType name). Returns (replace, fakeProjectiles, dropped targets)."""
+    replace, missing = {}, []
+    for p in pairs or []:
+        fr, to = str(p.get('fromEffect') or '').lower(), str(p.get('toEffect') or '').lower()
+        if not fr or not to or fr == to:
+            continue
+        if to not in eff:
+            missing.append(to)
+            log(f'  {where}: swap {fr} → {to}, which the client lacks (dropped)')
+        elif fr in replace and replace[fr] != to:
+            log(f'  {where}: {fr} swapped twice ({replace[fr]}, {to}): the first kept')
+        else:
+            replace.setdefault(fr, to)
+    out = []
+    for c in (fakes or []) if use_fake else []:
+        origin, graphic = pk(c.get('originProjectileKey')), pk(c.get('graphicProjectileKey'))
+        logic = pk(c.get('logicProjecitleKey') or c.get('logicProjectileKey'))     # the client's spelling: Projecitle
+        if origin is None or graphic is None:
+            missing.append(str(c.get('graphicProjectileKey') or c.get('originProjectileKey') or ''))
+            log(f'  {where}: fake projectile {c.get("originProjectileKey")} → {c.get("graphicProjectileKey")} / '
+                f'{c.get("logicProjecitleKey")}: not in the client (dropped)')
+            continue
+        out.append({'origin': origin, 'graphic': graphic, 'logic': logic,
+                    'muzzle': (mount_names([c.get('_fakeMuzzlePoint')]) or [None])[0]})
+    return replace, out, missing
 
 
 def f6(v):
@@ -622,17 +686,31 @@ def est_live(ps):
 
 # ---- UnityPy side ---------------------------------------------------------------------------------------------------
 
+def root_shader_bundles(root):
+    """The legacy root shader bundle and the client's content-hashed names."""
+    return [path for path in sorted(Path(root).glob(SHADER_BUNDLE_GLOB))
+            if path.is_file() and (path.name == '[uc]shaders.ab' or path.name.startswith('[uc]shaders.'))]
+
+
 def scan_cabs(ab_root, dirs=CAB_DIRS, files=CAB_FILES):
     """CAB name (lower case) → absolute path of every bundle under `dirs` / `files`, from the UnityFS headers only."""
     import lz4.block
     from aklz4 import decompress_lz4ak
     out = {}
-    paths = []
+    paths = root_shader_bundles(ab_root)
     for d in dirs:
         base = Path(ab_root) / d
         if base.is_dir():
             paths += [p for p in base.rglob('*') if p.is_file() and p.suffix in ('.ab', '.bin')]
     paths += [Path(ab_root) / f for f in files if (Path(ab_root) / f).is_file()]
+    if OVERLAY is not None:                     # hot-updated CABs win (out.setdefault keeps the first path)
+        extra = root_shader_bundles(OVERLAY)
+        for d in dirs:
+            base = OVERLAY / d
+            if base.is_dir():
+                extra += [p for p in base.rglob('*') if p.is_file() and p.suffix in ('.ab', '.bin')]
+        extra += [OVERLAY / f for f in files if (OVERLAY / f).is_file()]
+        paths = extra + paths
     for p in paths:
         try:
             for name in bundle_nodes(p, lz4.block, decompress_lz4ak):
@@ -708,6 +786,8 @@ class AssetEnv:
         return self.loaded[path]
 
     def load_rel(self, rel):
+        if OVERLAY is not None and (OVERLAY / rel).is_file():
+            return self.load(OVERLAY / rel)
         return self.load(self.ab_root / rel)
 
     def _index(self):
@@ -861,10 +941,11 @@ def string_values(v, out):
 class Exporter:
     """Writes the descriptors, textures and meshes of the effect prefabs of one AssetEnv into <out>/fx."""
 
-    def __init__(self, env, out_root, log=print):
+    def __init__(self, env, out_root, log=print, texture_format='webp'):
         self.env = env
         self.out = Path(out_root) / FX_SUB
         self.log = log
+        self.texture_format = texture_format
         self.textures = {}      # key → meta
         self.meshes = {}        # key → meta
         self._tex_keys = {}     # (file id, path id) → key
@@ -899,21 +980,24 @@ class Exporter:
         has_alpha = 'A' in img.getbands() and img.getchannel('A').getextrema()[0] < 255
         img = img.convert('RGBA') if has_alpha else img.convert('RGB')
         tex_dir = self.out / 'tex'
-        full = tex_dir / f'{key}.webp'
-        half = tex_dir / 'half' / f'{key}.webp'
+        suffix = self.texture_format
+        full = tex_dir / f'{key}.{suffix}'
+        half = tex_dir / 'half' / f'{key}.{suffix}'
         meta = {'name': t.m_Name, 'w': t.m_Width, 'h': t.m_Height, 'format': TEXTURE_FORMATS.get(d.get('m_TextureFormat'), str(d.get('m_TextureFormat'))),
                 'mips': d.get('m_MipCount', 1), 'srgb': d.get('m_ColorSpace', 1) == 1, 'alpha': has_alpha,
-                'file': f'tex/{key}.webp', 'half': None}
+                'file': f'tex/{key}.{suffix}', 'half': None}
+        if suffix != 'webp':
+            meta['encoding'] = suffix
         ts = d.get('m_TextureSettings', {})
         meta.update({'wrapU': ['repeat', 'clamp', 'mirror', 'mirrorOnce'][min(3, ts.get('m_WrapU', 0))],
                      'wrapV': ['repeat', 'clamp', 'mirror', 'mirrorOnce'][min(3, ts.get('m_WrapV', 0))],
                      'filter': ['point', 'bilinear', 'trilinear'][min(2, ts.get('m_FilterMode', 1))], 'aniso': ts.get('m_Aniso', 0)})
-        save_webp(img, full)
+        save_texture(img, full, suffix)
         if t.m_Width >= HALF_MIN and t.m_Height >= HALF_MIN:
             size = (max(1, t.m_Width // 2), max(1, t.m_Height // 2))
             small = img.convert('RGBa').resize(size, Image.LANCZOS).convert('RGBA') if has_alpha else img.resize(size, Image.LANCZOS)
-            save_webp(small, half)
-            meta['half'] = f'tex/half/{key}.webp'
+            save_texture(small, half, suffix)
+            meta['half'] = f'tex/half/{key}.{suffix}'
         self.textures[key] = meta
         return key
 
@@ -1393,10 +1477,27 @@ class PrefabCtx:
                                    'property': c.get('attribute'), 'keys': enc_keys(c.get('curve'))})
 
 
-def save_webp(img, path):
+def check_texture_format(encoding):
+    """Reject unavailable encoders before an extraction can replace any existing output."""
+    if encoding not in ('png', 'webp'):
+        raise ValueError('effect texture format must be png or webp')
+    if encoding == 'webp':
+        from PIL import Image, features
+        if not features.check('webp'):
+            raise RuntimeError('Pillow WebP support is required for --fx-texture-format webp')
+        import io
+        Image.new('RGBA', (1, 1)).save(io.BytesIO(), 'WEBP', quality=WEBP_QUALITY, method=WEBP_METHOD)
+
+
+def save_texture(img, path, encoding='webp'):
     import io
     buf = io.BytesIO()
-    img.save(buf, 'WEBP', quality=WEBP_QUALITY, method=WEBP_METHOD)
+    if encoding == 'webp':
+        img.save(buf, 'WEBP', quality=WEBP_QUALITY, method=WEBP_METHOD)
+    elif encoding == 'png':
+        img.save(buf, 'PNG')
+    else:
+        raise ValueError('effect texture format must be png or webp')
     write_atomic(path, buf.getvalue())
 
 
@@ -1431,13 +1532,21 @@ def container_index(ab_root, globs, cache_file, jobs, log):
         cache = json.loads(Path(cache_file).read_text(encoding='utf-8'))
     except (OSError, ValueError):
         cache = {}
-    rels = sorted({p.relative_to(ab_root).as_posix() for g in globs for p in Path(ab_root).glob(g) if p.is_file()})
+    roots = [Path(ab_root)] + ([OVERLAY] if OVERLAY is not None else [])
+    found = {}
+    for r in roots:                # later root (the overlay) wins for the same relative path
+        for g in globs:
+            for p in r.glob(g):
+                if p.is_file():
+                    found[p.relative_to(r).as_posix()] = r
+    rels = sorted(found)
     todo = []
     for rel in rels:
-        st = (Path(ab_root) / rel).stat()
+        base = found[rel]
+        st = (base / rel).stat()
         c = cache.get(rel)
         if not c or c.get('size') != st.st_size or c.get('mtime') != int(st.st_mtime):
-            todo.append((str(ab_root), rel))
+            todo.append((str(base), rel))
     if todo:
         t0 = time.time()
         if jobs > 1 and len(todo) > 4:
@@ -2403,6 +2512,26 @@ def skin_points(env, rel, prefab, graphic, container=None):
     return points
 
 
+def skin_behaviour(env, root):
+    """The typetree of the behaviour of a skin's battle prefab that carries its effect swaps (`_replaceEffectPairs`,
+    `_useFakeProjectile`, `_fakeProjectileConfigs`: the skin's root behaviour, next to `_faceSwitcher`), searched
+    through the whole prefab; {} when none."""
+    stack, seen = [root], set()
+    while stack:
+        go = stack.pop()
+        if go.path_id in seen:
+            continue
+        seen.add(go.path_id)
+        for c in env.tt(go).get('m_Component', []):
+            cf, co = env.resolve(go.assets_file, c.get('component'))
+            if co is not None and cf != 'builtin' and co.type.name == 'MonoBehaviour':
+                d = env.tt(co)
+                if '_replaceEffectPairs' in d or '_fakeProjectileConfigs' in d:
+                    return d
+        stack.extend(go_children(env, go))
+    return {}
+
+
 def strings_of(v, out):
     """all_strings without the fields that name animations or sounds (NOT_EFFECT_FIELDS)."""
     if isinstance(v, dict):
@@ -2563,12 +2692,31 @@ def skill_entry(env, root, ek, pk, effect_refs, templates):
     return e
 
 
-def crawl_units(ab_root, cabs, unit_ids, gd, eff, enemy_idx, token_idx, log):
-    """index.json's units / projectiles / skills / skins for `unit_ids`, and every effect key they reference."""
+def resolve_client_bundle(ab_root, rel):
+    """Resolve a bundle's original or content-hashed name, preferring the hot-update overlay."""
+    target = Path(rel)
+    for root in (OVERLAY, Path(ab_root)):
+        if root is None:
+            continue
+        if (root / target).is_file():
+            return rel
+        folder = root / target.parent
+        if folder.is_dir():
+            prefix = target.stem + '.'
+            for bundle in sorted(folder.iterdir()):
+                if bundle.name.startswith(prefix) and bundle.suffix == target.suffix and bundle.is_file():
+                    return (target.parent / bundle.name).as_posix()
+    return None
+
+
+def crawl_units(ab_root, cabs, unit_ids, gd, eff, enemy_idx, token_idx, log, skin_root=None, skin_eff=None):
+    """index.json's units / projectiles / skills / skins for `unit_ids`, and every effect key they reference.
+    `skin_root` / `skin_eff`: newer bundles read for the catalogue's skins only (export_fx `skin_bundles`): their
+    skinpack/<charId>.ab, and the effect keys `eff` lacks (key → bundle under `skin_root`)."""
     units, projectiles, skills, skins, referenced = {}, {}, {}, {}, set()
     shared = AssetEnv(ab_root, cabs)                           # [uc]projectiles.ab and [uc]skills.ab, loaded once
-    proj_roots = shared.prefabs(PROJECTILES)
-    skill_roots = shared.prefabs(SKILLS)
+    proj_roots = shared.prefabs(resolve_client_bundle(ab_root, PROJECTILES) or PROJECTILES)
+    skill_roots = shared.prefabs(resolve_client_bundle(ab_root, SKILLS) or SKILLS)
     # effect / projectile / skill keys are case-insensitive: the client's references mix cases ('…_buff_02_B'), the
     # bundles' containers (and so the files, the manifest and this index) use the lower-case names
     effect_refs = lambda strings: sorted({x.lower() for x in strings if x.lower() in eff})  # noqa: E731
@@ -2582,7 +2730,8 @@ def crawl_units(ab_root, cabs, unit_ids, gd, eff, enemy_idx, token_idx, log):
         key = pk(key)
         if key is None or key in projectiles or depth > 3:
             return
-        entry = {'main': None, 'lifeTime': None, 'movement': None, 'behaviours': []}
+        # Per-record marker: add-only runs can retain legacy records in the same index.
+        entry = {'rolesVersion': 1, 'main': None, 'lifeTime': None, 'movement': None, 'behaviours': []}
         projectiles[key] = entry
         strings, stack = set(), [proj_roots[key]]
         while stack:
@@ -2855,6 +3004,56 @@ def crawl_units(ab_root, cabs, unit_ids, gd, eff, enemy_idx, token_idx, log):
                           **{k: e[k] for k in ('effects', 'projectiles', 'uses', 'roles', 'unclassified', 'abilities')}})
         return out_t, out_a
 
+    skin_keys = set(eff) | set(skin_eff or {})          # a skin's swap targets may come from the newer bundles
+
+    def catalogue_skins(env, uid, u):
+        """skins[<catalogue skin id>] (§33.12 Skin) for the operator's skins of shared/skin-catalogue.js: the battle
+        prefab of each in skinpack/<charId>.ab gives its mount points (placed under the charpack's Graphic, like the
+        default skin's) and its effect swaps; returns the effect keys the swaps add to the set."""
+        cat = (gd.get('skins') or {}).get(uid) or []
+        rel = SKINPACK.format(uid)
+        if not cat:
+            return set()
+        if skin_root is not None and (skin_root / rel).is_file():
+            rel = str(skin_root / rel)                  # absolute: AssetEnv.load_rel / Path(ab_root) / rel take it as is
+        if not (Path(ab_root) / rel).exists():
+            log(f'  skins {uid}: no {rel} — {len(cat)} catalogue skin(s) left out')
+            return set()
+        try:
+            prefabs = env.prefabs(rel, full=True)
+        except Exception as e:
+            log(f'  FAIL skins {uid}: {rel}: {e!r}')
+            return set()
+        added = set()
+        for sk in cat:
+            try:
+                added |= catalogue_skin(env, uid, u, rel, prefabs, sk)
+            except Exception as e:                  # a skin never costs the unit its default effects
+                log(f'  FAIL skin {sk["id"]}: {e!r}')
+        return added
+
+    def catalogue_skin(env, uid, u, rel, prefabs, sk):
+        """One catalogue skin's entry (catalogue_skins); returns the effect keys it adds."""
+        end = skin_prefab_container(sk['officialId'])
+        path = next((p for p in prefabs if p.lower().endswith(end)), None)
+        if path is None:
+            log(f'  skins {sk["id"]}: no battle prefab …{end} in {rel} (left out)')
+            return set()
+        pts = skin_points(env, rel, None, u.get('graphic'), container=path) or {}
+        cfg = skin_behaviour(env, prefabs[path])
+        replace, fakes, _ = skin_swaps(cfg.get('_replaceEffectPairs'), cfg.get('_fakeProjectileConfigs'),
+                                       bool(cfg.get('_useFakeProjectile')), skin_keys, pk, f'skins {sk["id"]}', log)
+        added = set(replace.values())
+        for f in fakes:                          # the graphic / logic projectiles join index.projectiles
+            for k in (f['graphic'], f['logic']):
+                if k:
+                    projectile(k)
+                    added.update(projectiles.get(k, {}).get('effects', []))
+        skins[sk['id']] = {'source': f'{SKINPACK.format(uid)} {path}', 'graphic': u.get('graphic'), 'points': pts,
+                           'char': uid, 'officialId': sk['officialId'], 'replace': dict(sorted(replace.items())),
+                           'fakeProjectiles': fakes}
+        return added
+
     # an enemy variant without a prefab of its own (the elite `_2` keys of six enemies) is drawn with its base prefab:
     # index.json gets a copy of the base unit with `aliasOf`
     aliases, ids = {}, []
@@ -2870,8 +3069,8 @@ def crawl_units(ab_root, cabs, unit_ids, gd, eff, enemy_idx, token_idx, log):
         env = AssetEnv(ab_root, cabs)                          # one environment per unit: chararts are large
         try:
             if uid.startswith('char_'):
-                rel = f'charpack/{uid}.ab'
-                u = parse_unit(env, rel, uid, 'char') if (Path(ab_root) / rel).exists() else None
+                rel = resolve_client_bundle(ab_root, f'charpack/{uid}.ab')
+                u = parse_unit(env, rel, uid, 'char') if rel else None
             elif uid.startswith('enemy_'):
                 rel = enemy_idx.get(uid)
                 u = parse_unit(env, rel, uid, 'enemy') if rel else None
@@ -2906,6 +3105,8 @@ def crawl_units(ab_root, cabs, unit_ids, gd, eff, enemy_idx, token_idx, log):
                     projectile(x)
             code = uid.split('_', 2)[2] if uid.startswith('char_') else None
             sids = set(gd['skills'].get(uid, [])) | set((gd.get('tokenSkills') or {}).get(uid, []))
+            overrides = (gd.get('skillOverrides') or {}).get(uid) or {}
+            sids.update(overrides.values())
             if code:
                 sids |= {k for k in skill_roots if k.startswith(f'skchr_{code}_')}
             sids = {skill(sid) for sid in sorted(sids)} - {None}
@@ -2916,6 +3117,13 @@ def crawl_units(ab_root, cabs, unit_ids, gd, eff, enemy_idx, token_idx, log):
                     skills[sid]['mode'] = names.index(f's{m.group(1)}')
                     skills[sid]['modeBy'] = 'name'
             u['skills'] = {sid: skills[sid] for sid in sorted(sids) if sid in skills}
+            # character_table.skills[].overridePrefabKey is an operator-local art override (e.g. 万顷 S1).
+            # Keep it local: a shared skcom_* id must never change another operator's skill presentation.
+            for alias, target in overrides.items():
+                target = skill_key(target)
+                if target in skills:
+                    u['skills'][alias] = skills[target]
+                    u.setdefault('skillAliases', {})[alias] = target
             # an enemy's own skills (their nodes in its prefab; keys like `1` repeat across enemies: not in index.skills)
             for key, entry in sorted(enemy_skills(env, found_skills).items()):
                 u['skills'].setdefault(key, entry)
@@ -2954,6 +3162,8 @@ def crawl_units(ab_root, cabs, unit_ids, gd, eff, enemy_idx, token_idx, log):
             if pts:
                 skins[uid] = {'source': src, 'graphic': u.get('graphic'), 'points': pts}
                 u['skin'] = uid
+            if uid.startswith('char_'):          # the catalogue's skins: not in units[uid].refs (the default skin's)
+                referenced |= catalogue_skins(env, uid, u)
             units[uid] = u
         except Exception as e:
             log(f'  FAIL unit {uid}: {e!r}')
@@ -2984,6 +3194,8 @@ def crawl_units(ab_root, cabs, unit_ids, gd, eff, enemy_idx, token_idx, log):
             whens[n.get('when')] = whens.get(n.get('when'), 0) + 1
         log(f'fx: {kind}: talents of {sum(1 for x in us if x.get("talents"))} units ({len(tk)} keys, '
             f'{sum(len(t["nodes"]) for t in tk)} nodes), abilities of {sum(1 for x in us if x.get("abilities"))} units '
+            # "{} {}".format, not a nested f-string: reusing the outer quotes inside a f-string needs Python 3.12
+            # (PEP 701); on 3.8–3.11 this line is a SyntaxError and the whole exporter will not import.
             f'({", ".join("{} {}".format(k, sum(1 for a in ab if a["kind"] == k)) for k in ("common", "general", "trait"))}); '
             f'when: {", ".join(f"{k} {v}" for k, v in sorted(whens.items(), key=lambda kv: str(kv[0])))}; '
             f'{sum(1 for n in [n for t in tk for n in t["nodes"]] + ab if n.get("triggers"))} with template triggers')
@@ -2999,10 +3211,10 @@ def _export_worker(args, keys_all=None):
     (entries, textures meta, meshes meta, log lines)."""
     if keys_all is not None:
         _init_worker(keys_all)
-    ab_root, out_root, cabs, rel, keys = args
+    ab_root, out_root, cabs, rel, keys, texture_format = args
     lines = []
     env = AssetEnv(ab_root, cabs)
-    ex = Exporter(env, out_root, lines.append)
+    ex = Exporter(env, out_root, lines.append, texture_format=texture_format)
     entries = {}
     try:
         roots = env.prefabs(rel)
@@ -3026,10 +3238,23 @@ def game_data(root):
     backups.json record)."""
     data = Path(root) / 'data'
     def load(n):
-        try:
-            return json.loads((data / n).read_text(encoding='utf-8'))
-        except (OSError, ValueError):
-            return {}
+        combined = {}
+        # Default first. Chess ids repeat between seasons, so retain every record under a scoped key.
+        for folder in [data] + sorted((data / 'versions').glob('*')):
+            try:
+                records = json.loads((folder / n).read_text(encoding='utf-8'))
+            except (OSError, ValueError):
+                continue
+            if n == 'chess.json':
+                combined.update({str(folder) + '/' + k: v for k, v in records.items()})
+            elif n == 'backups.json':
+                for key in ('units', 'tokens'):
+                    for uid, rec in (records.get(key) or {}).items():
+                        combined.setdefault(key, {}).setdefault(uid, rec)
+            else:
+                for uid, rec in records.items():
+                    combined.setdefault(uid, rec)
+        return combined
     chess, backups, enemies, tokens = load('chess.json'), load('backups.json'), load('enemies.json'), load('tokens.json')
     chars, skills = [], {}
     for v in chess.values():
@@ -3077,10 +3302,22 @@ def game_data(root):
             if sid:
                 skills.setdefault(cid, set()).add(sid)
     return {'chars': chars, 'skills': {k: sorted(v) for k, v in skills.items()}, 'enemies': sorted(enemies), 'tokens': toks,
+            'skillOverrides': skill_overrides(chars, char_table),
             'tokenSkills': token_skills,
             'talentKeys': talent_keys(chars + toks, char_table,
                                       load_excel('battle_equip_table.json'), load_excel('uniequip_table.json')),
             'enemyTalentKeys': {k: enemy_talent_prefixes(v) for k, v in enemies.items() if isinstance(v, dict)}}
+
+
+def skill_overrides(ids, char_table):
+    """Official per-operator prefab overrides, keyed as the runtime's skillIdsOf (lowercase, no [rank] suffix)."""
+    out = {}
+    for uid in ids:
+        for row in (char_table.get(uid) or {}).get('skills') or []:
+            if row.get('skillId') and row.get('overridePrefabKey'):
+                alias = re.sub(r'\[\d+\]$', '', row['skillId'].lower())
+                out.setdefault(uid, {})[alias] = row['overridePrefabKey'].lower()
+    return out
 
 
 def talent_keys(ids, char_table, equip_table, uniequip_table):
@@ -3149,11 +3386,19 @@ def _read_json(path):
         return None
 
 
-def export_fx(ab_root, out_root, manifest, log, selection='sample', keys=None, jobs=None, root=None, fx_manifest=None):
+def export_fx(ab_root, out_root, manifest, log, selection='sample', keys=None, jobs=None, root=None, fx_manifest=None,
+              catalogue=None, skin_bundles=None, texture_format='webp', add_only=False, requested_units=()):
     """The fx run (extract.py --only fx): writes <out_root>/fx/** and `fx_manifest` (default <root>/data/local-fx.json:
     the groups FX_GROUPS, every file); returns the number of files written. `manifest` (the groups of
     data/local-assets.json) gets nothing: extract.py drops the fx groups an earlier run left there (ran_groups). A
-    --fx-keys run (`keys`) updates those prefabs in the earlier set's index and file list."""
+    --fx-keys run (`keys`) updates those prefabs in the earlier set's index and file list. `catalogue` is the skin
+    catalogue whose operators' skins the used set exports (index.json skins[<skin id>], §33.12 Skin): a path (default
+    <root>/shared/skin-catalogue.js), or False for none. `skin_bundles`: an AB root of newer bundles (the same layout)
+    read for those skins only — its skinpack/<charId>.ab before the client's, and its effect prefabs the client lacks
+    (the skins' swap targets, the prefabs they name); every other effect, the default skins' included, stays the
+    client's. `texture_format`: 'webp' (quality 90, default) or lossless 'png'. `add_only`: keep the existing fx index
+    and export only the units / prefabs missing from it."""
+    check_texture_format(texture_format)
     t_start = time.time()
     ab_root = Path(ab_root)
     root = Path(root) if root else Path(__file__).resolve().parents[2]
@@ -3161,6 +3406,9 @@ def export_fx(ab_root, out_root, manifest, log, selection='sample', keys=None, j
     jobs = max(1, jobs or min(8, os.cpu_count() or 2))
     out = Path(out_root) / FX_SUB
     out.mkdir(parents=True, exist_ok=True)
+    previous = _read_json(out / 'index.json') if add_only else None
+    if add_only and previous and (previous.get('format') != 'fx-index' or previous.get('version') != INDEX_VERSION):
+        raise ValueError('--fx-add-only requires a current fx index')
     timings = {}
 
     t0 = time.time()
@@ -3171,44 +3419,81 @@ def export_fx(ab_root, out_root, manifest, log, selection='sample', keys=None, j
 
     t0 = time.time()
     gd = game_data(root)
+    cat_path = None if catalogue is False or selection != 'used' or keys or requested_units else \
+        Path(catalogue) if catalogue else root / SKIN_CATALOGUE
+    try:
+        gd['skins'] = skin_catalogue(cat_path.read_text(encoding='utf-8')) if cat_path else {}
+    except OSError as e:
+        log(f'fx: no skin catalogue ({e}): the operators\' skins are left out')
+        gd['skins'] = {}
     if keys:
         unit_ids = []
+    elif requested_units:
+        known = set(gd['chars'] + gd['enemies'] + gd['tokens'])
+        if unknown := set(requested_units) - known:
+            raise ValueError(f'unknown FX roster ids: {", ".join(sorted(unknown))}')
+        unit_ids = list(dict.fromkeys(requested_units))
     elif selection == 'sample':
         unit_ids = list(FX_SAMPLE_UNITS)
     else:
         unit_ids = gd['chars'] + gd['enemies'] + gd['tokens']
+    if add_only:
+        unit_ids = [uid for uid in unit_ids if uid not in ((previous or {}).get('units') or {})]
     enemy_idx = container_index(ab_root, (ENEMY_GLOB,), root / '.cache/fx/enemies.json', jobs, log) \
         if any(u.startswith('enemy_') for u in unit_ids) else {}
     token_idx = container_index(ab_root, (TOKEN_GLOB,), root / '.cache/fx/tokens.json', jobs, log) \
         if any(not u.startswith(('char_', 'enemy_')) for u in unit_ids) else {}
-    units, projectiles, skills, skins, referenced = crawl_units(ab_root, cabs, unit_ids, gd, eff, enemy_idx, token_idx, log)
+    skin_root = Path(skin_bundles).resolve() if skin_bundles and gd['skins'] else None
+    skin_eff = {}
+    if skin_root is not None:
+        skin_eff = {k: rel for k, rel in container_index(skin_root, EFFECT_GLOBS, root / '.cache/fx/skin-effects.json',
+                                                         jobs, log).items() if k not in eff}
+        log(f'fx: skins: {len(skin_eff)} effect prefabs only in {skin_root}, '
+            f'{sum(1 for p in skin_root.glob(SKINPACK.format("*")))} skinpacks there')
+    units, projectiles, skills, skins, referenced = crawl_units(ab_root, cabs, unit_ids, gd, eff, enemy_idx, token_idx, log,
+                                                                skin_root, skin_eff)
     timings['units'] = time.time() - t0
+    cat = [sk for v in gd['skins'].values() for sk in v]
+    if cat:
+        own = [k for k, v in skins.items() if v.get('char')]
+        log(f'fx: skins: {len(own)} of the catalogue\'s {len(cat)} ({cat_path}) exported, '
+            f'{sum(1 for k in own if skins[k]["replace"])} with effect swaps ({sum(len(skins[k]["replace"]) for k in own)} '
+            f'pairs), {sum(1 for k in own if skins[k]["fakeProjectiles"])} with fake projectiles')
 
     generic = {v for group in FX_GENERIC.values() for v in group.values()}
     generic |= {k for k, rel in eff.items() if rel in FX_GENERIC_BUNDLES}
     if keys:
         wanted = set(keys)
+    elif requested_units:
+        wanted = referenced
     else:                         # the used set holds the sample too (a full run never drops a key a sample has)
-        wanted = set(FX_SAMPLE_KEYS) | set(FX_COVERAGE_KEYS) | referenced | generic
-    missing = sorted(k for k in wanted if k not in eff)
+        wanted = set(FX_SAMPLE_KEYS) | set(FX_COVERAGE_KEYS) | FX_STAGE_DEVICE_KEYS | referenced | generic
+    where = {k: (ab_root, rel) for k, rel in eff.items()}
+    where.update({k: (skin_root, rel) for k, rel in skin_eff.items()})   # only keys the client lacks
+    missing = sorted(k for k in wanted if k not in where)
     for k in missing:
         log(f'  skip (no such effect prefab in this client) {k}')
     wanted -= set(missing)
+    existing_prefabs = set((previous or {}).get('prefabs') or {})
+    wanted -= existing_prefabs
 
     # -- descriptors, textures, meshes; then the keys the exported behaviours name (variants by facing, chained
     #    effects), until nothing new is named
     t0 = time.time()
     entries, textures, meshes, done = {}, {}, {}, set()
     todo, rounds = set(wanted), 0
-    with ProcessPoolExecutor(max_workers=jobs, initializer=_init_worker, initargs=(tuple(eff),)) as pool:
+    # single-process runs (--fx-jobs 1, e.g. inside a sandbox where multiprocessing pipes are denied) skip the pool
+    pool = ProcessPoolExecutor(max_workers=jobs, initializer=_init_worker, initargs=(tuple(where),)) if jobs > 1 else None
+    if True:
         while todo and rounds < 6:
             rounds += 1
             by_bundle = {}
             for k in sorted(todo):
-                by_bundle.setdefault(eff[k], []).append(k)
+                by_bundle.setdefault(where[k], []).append(k)
             log(f'fx: pass {rounds}: exporting {len(todo)} prefabs from {len(by_bundle)} bundles ({jobs} processes)')
-            work = [(str(ab_root), str(out_root), cabs, rel, ks) for rel, ks in sorted(by_bundle.items(), key=lambda kv: -len(kv[1]))]
-            results = list(pool.map(_export_worker, work)) if jobs > 1 and len(work) > 1 else [_export_worker(w, tuple(eff)) for w in work]
+            work = [(str(ar), str(out_root), cabs, rel, ks, texture_format)
+                    for (ar, rel), ks in sorted(by_bundle.items(), key=lambda kv: -len(kv[1]))]
+            results = list(pool.map(_export_worker, work)) if jobs > 1 and len(work) > 1 else [_export_worker(w, tuple(where)) for w in work]
             done |= todo
             for e, tx, me, lines in results:
                 entries.update(e)
@@ -3217,7 +3502,7 @@ def export_fx(ab_root, out_root, manifest, log, selection='sample', keys=None, j
                 for line in lines:
                     log(line)
             named = {r for e in entries.values() for r in e.get('refs', [])}
-            todo = {k for k in named if k in eff and k not in done}
+            todo = {k for k in named if k in where and k not in done and k not in existing_prefabs}
     timings['prefabs'] = time.time() - t0
 
     summaries = {k: {f: v[f] for f in ('file', 'bundle', 'nodes', 'particleSystems', 'liveParticles', 'duration', 'looping', 'refs',
@@ -3227,18 +3512,25 @@ def export_fx(ab_root, out_root, manifest, log, selection='sample', keys=None, j
     groups = {
         'fx/prefabs': {k: {'path': url(v['file']), 'kind': 'FxPrefab'} for k, v in entries.items()},
         'fx/tex': {k: {'path': url(v['file']), 'w': v['w'], 'h': v['h'], 'kind': 'Texture2D',
+                       **({'encoding': v['encoding']} if 'encoding' in v else {}),
                        **({'half': url(v['half'])} if v.get('half') else {})} for k, v in textures.items()},
         'fx/mesh': {k: {'path': url(v['file']), 'kind': 'FxMesh', 'verts': v['verts']} for k, v in meshes.items()},
     }
     tex_all, set_name = dict(textures), 'keys' if keys else selection
-    prev = _read_json(out / 'index.json') if keys else None
+    prev = previous if add_only else _read_json(out / 'index.json') if keys else None
     if isinstance(prev, dict) and prev.get('format') == 'fx-index' and prev.get('version') == INDEX_VERSION:
         # a --fx-keys run: these prefabs replace their earlier copies; the earlier set's units, skills, prefabs stay
-        units, projectiles, skills, skins = (prev.get(x) or {} for x in ('units', 'projectiles', 'skills', 'skins'))
+        if add_only:
+            units, projectiles, skills, skins = ({**v, **(prev.get(k) or {})} for k, v in
+                                               zip(('units', 'projectiles', 'skills', 'skins'), (units, projectiles, skills, skins)))
+        else:
+            units, projectiles, skills, skins = (prev.get(x) or {} for x in ('units', 'projectiles', 'skills', 'skins'))
         summaries = {**(prev.get('prefabs') or {}), **summaries}
-        tex_all = {**((_read_json(out / 'textures.json') or {}).get('textures') or {}), **textures}
+        old_textures = (_read_json(out / 'textures.json') or {}).get('textures') or {}
+        tex_all = {**textures, **old_textures} if add_only else {**old_textures, **textures}
         old_groups = (_read_json(fx_manifest) or {}).get('groups') or {}
-        groups = {g: {**(old_groups.get(g) or {}), **v} for g, v in groups.items()}
+        groups = {g: ({**v, **(old_groups.get(g) or {})} if add_only else {**(old_groups.get(g) or {}), **v})
+                  for g, v in groups.items()}
         set_name = prev.get('set') or set_name
     groups = {'fx': {'index': {'path': url('index.json'), 'kind': 'FxIndex', 'version': INDEX_VERSION, 'set': set_name,
                                'prefabs': len(summaries)},
@@ -3248,7 +3540,8 @@ def export_fx(ab_root, out_root, manifest, log, selection='sample', keys=None, j
         'format': 'fx-index', 'version': INDEX_VERSION, 'set': set_name,
         'source': {'root': ab_root.name, 'client': client_version(ab_root)},
         'units': units, 'projectiles': projectiles, 'skills': skills, 'skins': skins,
-        'generic': {**FX_GENERIC, 'keys': sorted(k for k in generic if k in summaries)},
+        'generic': prev['generic'] if requested_units and prev and 'generic' in prev else
+                   {**FX_GENERIC, 'keys': sorted(k for k in generic if k in summaries)},
         'prefabs': dict(sorted(summaries.items())),
     }
     write_atomic(out / 'index.json', json.dumps(index, ensure_ascii=False, separators=(',', ':')).encode('utf-8'))
@@ -3259,7 +3552,7 @@ def export_fx(ab_root, out_root, manifest, log, selection='sample', keys=None, j
                                           'client': client_version(ab_root), 'set': set_name, 'count': count,
                                           'groups': groups}, ensure_ascii=False, separators=(',', ':')).encode('utf-8'))
     total = 3 + len(entries) + len(meshes) + sum(1 + (1 if v.get('half') else 0) for v in textures.values())
-    if not keys:                                              # a full set: drop files an earlier run left behind
+    if not keys and not add_only:                             # a full set: drop files an earlier run left behind
         keep = {out / 'index.json', out / 'textures.json'} | {out / v['file'] for v in entries.values()}
         keep |= {out / v['file'] for v in meshes.values()} | {out / v['file'] for v in textures.values()}
         keep |= {out / v['half'] for v in textures.values() if v.get('half')}

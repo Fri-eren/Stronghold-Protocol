@@ -1,0 +1,160 @@
+/* Current game controls retained beside the imported visual profiles. */
+.gm { --bu:min(calc(100vw / 1600),calc(100dvh / 900)); --battle-cost-bottom:calc(80 * var(--bu)); --battle-cost-height:max(36px,calc(60 * var(--bu))); }
+
+.modal.battle-info-veil { background:#0a0b0977; }
+.modal--utility .modal__box.battle-info-modal { position:fixed; inset:0; width:100vw!important; max-width:none; height:100dvh; max-height:none; margin:0; transform:none; animation:none; border:0; border-radius:0; background:#171814b8; box-shadow:none; backdrop-filter:blur(10px); }
+.battle-info-modal > .modal__head { display:none; }
+.battle-info-modal > .modal__stripe,.battle-info-modal.brackets::before,.battle-info-modal.brackets::after { display:none; }
+.modal__box.battle-info-modal > .modal__body { display:flex; padding:0; overflow:hidden; flex:1; min-height:0; }
+.battle-info.edrawer { --bu:min(calc(100vw / 1600),calc(100dvh / 900)); position:static; transform:none; width:100%; height:100%; max-height:none; display:flex; flex-direction:column; overflow:hidden; padding:0; border:0; background:none; box-shadow:none; animation:none; }
+.battle-info__top { height:calc(100 * var(--bu)); min-height:60px; flex:none; display:flex; align-items:center; justify-content:space-between; padding:calc(20 * var(--bu)) calc(30 * var(--bu)); background:linear-gradient(#171817,#17181799); }
+.battle-info__top > span { font-size:max(10px,calc(14 * var(--bu))); color:#797d76; font-family:Bender,sans-serif; line-height:1; }
+.battle-info__top small { display:block; margin-top:4px; font-size:.75em; }
+.battle-info__top .edrawer__close { width:calc(62 * var(--bu)); height:calc(62 * var(--bu)); min-width:38px; min-height:38px; margin:0; color:#dedfd8; border:3px solid #b3b5a9; background:repeating-linear-gradient(135deg,#a0a39855 0 1px,#36393366 1px 3px); }
+.battle-info__top .edrawer__close .icon { width:90%; height:90%; }
+.battle-info__layout { flex:1; min-height:0; display:grid; grid-template-columns:minmax(0,1fr) minmax(260px,26%); gap:calc(28 * var(--bu)); padding:calc(28 * var(--bu)) calc(70 * var(--bu)) calc(36 * var(--bu)); }
+.battle-info__scroll { overflow-y:auto; overflow-x:hidden; min-width:0; scrollbar-color:#9b9d94 #41443d; scrollbar-width:thin; padding-right:calc(14 * var(--bu)); }
+.battle-info .solo-section { margin:0; min-height:calc(50 * var(--bu)); padding:calc(6 * var(--bu)) calc(12 * var(--bu)); gap:calc(14 * var(--bu)); }
+.battle-info .solo-section > img { width:calc(38 * var(--bu)); height:calc(38 * var(--bu)); flex-basis:calc(38 * var(--bu)); }
+.battle-info .solo-section > span { font-size:max(16px,calc(26 * var(--bu))); }
+.battle-info .solo-section > small { font-size:max(10px,calc(17 * var(--bu))); padding:2px 8px; }
+.battle-info__bonds { display:flex; flex-wrap:wrap; gap:calc(22 * var(--bu)) calc(10 * var(--bu)); padding:calc(28 * var(--bu)) calc(6 * var(--bu)) calc(34 * var(--bu)); background:#171c1855; }
+.battle-info .solo-bond { flex:none; width:calc(85 * var(--bu)); gap:calc(10 * var(--bu)); }
+.battle-info .solo-bond__disc { width:calc(78 * var(--bu)); height:calc(78 * var(--bu)); background:repeating-linear-gradient(0deg,#163e2f33 0 1px,transparent 1px 3px),radial-gradient(#00f2bb,#03bf91 60%,#254c40 72%); box-shadow:0 0 calc(14 * var(--bu)) #00dfb655; }
+.battle-info .solo-bond__disc img { filter:brightness(0); }
+.battle-info .solo-bond.is-off .solo-bond__disc { background:repeating-linear-gradient(0deg,#c8d8cf18 0 1px,transparent 1px 3px),radial-gradient(#394d44,#1a2b24); box-shadow:none; }
+.battle-info .solo-bond.is-off .solo-bond__disc img { filter:brightness(0) invert(.85); }
+.battle-info .solo-bond b { font-size:max(11px,calc(19 * var(--bu))); font-weight:500; color:#bcbfb5; }
+.battle-info .solo-ban-row { display:grid; grid-template-columns:calc(115 * var(--bu)) minmax(0,1fr); gap:calc(20 * var(--bu)); padding:calc(30 * var(--bu)) calc(8 * var(--bu)); background:#171c1844; }
+.battle-info .solo-ban-row > .solo-bond { border-right:2px solid #7d827966; width:100%; padding-right:calc(12 * var(--bu)); }
+.battle-info .solo-ban-row__units { grid-template-columns:repeat(auto-fill,minmax(calc(94 * var(--bu)),1fr)); gap:calc(30 * var(--bu)) calc(16 * var(--bu)); }
+.battle-info .solo-banned-unit { position:relative; width:calc(96 * var(--bu)); height:calc(96 * var(--bu)); max-width:100%; padding:0; border:0; background:none; }
+.battle-info .solo-banned-unit .uthumb { width:100%; height:100%; opacity:1; filter:none; border:0; }
+.battle-info .uthumb__art { clip-path:none; border:2px solid #c2c5ba; background:#8d938277; }
+.battle-info .solo-banned-unit .uthumb__tier { top:auto; bottom:-5px; left:-5px; transform:scale(.95); }
+.battle-info .uthumb__tier.tier { width:calc(32 * var(--bu)); height:calc(34 * var(--bu)); font-size:calc(24 * var(--bu)); }
+.battle-info .solo-banned-unit > i { position:absolute; }
+.battle-info__enemy { display:flex; flex-direction:column; gap:calc(20 * var(--bu)); min-height:0; overflow-y:auto; padding:0 calc(10 * var(--bu)); background:#a2a09125; }
+.battle-info__enemy .solo-map { flex:none; margin:0; }
+.battle-info__enemy .solo-scene { height:auto; aspect-ratio:1.75; }
+.battle-info__enemy .solo-scene .brief-map,.battle-info__enemy .solo-scene .brief-map__view { height:100%; margin:0; }
+.battle-info__enemy .solo-leader { grid-template-columns:calc(112 * var(--bu)) minmax(0,1fr); }
+.battle-info__enemy .solo-leader__portrait { width:calc(112 * var(--bu)); height:calc(122 * var(--bu)); }
+.battle-info__enemy .solo-leader__body b { font-size:max(15px,calc(24 * var(--bu))); }
+.battle-info__enemy .solo-leader__tag { font-size:max(12px,calc(18 * var(--bu))); padding:4px 12px; }
+.battle-info__enemy .solo-enemy-type { gap:calc(18 * var(--bu)); }
+.battle-info__enemy .solo-enemy-type span { font-size:max(12px,calc(20 * var(--bu))); }
+.battle-info__footer { display:flex; align-items:center; gap:12px; color:#96998d66; margin-top:auto; padding:18px; font-family:Bender,sans-serif; font-size:12px; }
+.battle-info__footer .icon { width:26px; height:32px; }
+.battle-info__empty { padding:24px; font-size:16px; }
+@media(max-width:900px) { .battle-info__layout { grid-template-columns:minmax(0,1fr) 25%; padding:10px 18px 16px; gap:12px; } .battle-info__enemy { padding:0 4px; } .battle-info .solo-section > small { display:none; } .battle-info__enemy .solo-leader { grid-template-columns:1fr; } .battle-info__enemy .solo-leader__portrait { display:none; } .battle-info__enemy .solo-enemy-type img { width:24px; height:24px; } .battle-info__enemy .solo-enemy-type { padding:3px; gap:4px; } .battle-info__footer { display:none; } }
+.gm .gtop__utilities { display:flex; flex:none; align-items:center; gap:6px; }
+.gm .gtop__utilities .gm__gear { width:max(32px,calc(34 * var(--bu))); height:max(32px,calc(34 * var(--bu))); flex:none; padding:0; }
+.gm .gtop__utilities .icon { width:20px; height:20px; }
+.gm .battle-strategy { position:absolute; top:calc(218 * var(--bu)); right:calc(10 * var(--bu)); display:flex; align-items:center; border:0; background:none; color:#b2b5ad; padding:0; }
+.battle-strategy__toggle { display:flex; align-items:center; border:0; background:none; color:inherit; padding:0; }
+.battle-strategy__toggle > span { display:flex; flex-direction:column; align-items:center; padding:calc(10 * var(--bu)) calc(18 * var(--bu)); background:#252b2ac9; border-radius:10px 0 0 10px; font-size:calc(17 * var(--bu)); }
+.battle-strategy__toggle > span .gicon { width:20px; height:20px; }
+.battle-strategy__portrait { position:relative; flex:none; border:0; padding:0; background:none; color:inherit; border-radius:50%; touch-action:none; }
+.battle-strategy__portrait > .bandicon { width:max(42px,calc(92 * var(--bu))); height:max(42px,calc(92 * var(--bu))); border:2px solid #1e9d85; border-radius:50%; background:#214f43aa; box-shadow:0 0 0 6px #109e7c44; }
+.battle-strategy__portrait.is-drag { cursor:grab; }
+.battle-strategy__portrait.is-drag:active { cursor:grabbing; }
+.battle-strategy__portrait.is-busy { opacity:.6; cursor:wait; }
+.battle-strategy__locked { position:absolute; left:50%; bottom:-8px; transform:translateX(-50%); width:max-content; max-width:150px; padding:3px 7px; color:#ddd; background:#19231dec; border:1px solid #4c7364; border-radius:5px; font-size:12px; pointer-events:none; }
+.battle-strategy__uses { position:absolute; z-index:2; left:50%; bottom:-8px; transform:translateX(-50%); min-width:24px; height:clamp(20px,calc(26 * var(--bu)),26px); display:grid; place-items:center; padding:0 7px; border-radius:14px; background:#282c29ed; color:#f5f7f2; font:700 clamp(14px,calc(21 * var(--bu)),21px)/1 Bender,var(--font-num); text-shadow:0 1px 3px #000; pointer-events:none; }
+.battle-strategy__portrait:has(.battle-strategy__uses) .battle-strategy__locked { bottom:-33px; }
+.battle-strategy__portrait img { pointer-events:none; user-select:none; -webkit-user-drag:none; }
+.battle-strategy__cost { position:absolute; top:-12px; left:50%; transform:translateX(-50%); pointer-events:none; }
+.battle-strategy__cost .hex { --hex-h:30px; --hex-slope:8px; min-width:36px; height:30px; padding:2px; color:#ffe200; background:linear-gradient(#ffdf21,#a98100); border:0; clip-path:polygon(24% 0,76% 0,100% 50%,76% 100%,24% 100%,0 50%); filter:drop-shadow(0 0 3px #ffba00); font-size:17px; }
+.battle-strategy__cost .hex__fill { width:100%; height:100%; padding:0 8px; background:#101609; clip-path:polygon(24% 0,76% 0,100% 50%,76% 100%,24% 100%,0 50%); }
+.gm .battle-strategy__notice { position:absolute; right:0; top:max(calc(8px - 218 * var(--bu)),-129px); width:min(420px,calc(100vw - 24px)); min-height:105px; padding:20px; display:flex; align-items:center; gap:20px; border:2px solid #989c90; border-left:4px solid #74b9ac; background:linear-gradient(100deg,#177c6deb,#242725f5 35%,#242725e8); box-shadow:0 4px 15px #0008; color:#eee; font-size:clamp(14px,1.5vw,23px); font-weight:700; text-align:left; pointer-events:none; }
+.battle-strategy__notice-icon { flex:none; width:60px; height:60px; color:#00b89f; }
+.strategy-aim { position:fixed; inset:0; z-index:30; cursor:crosshair; touch-action:none; }
+.strategy-aim__hint { position:absolute; transform:translateX(-50%); padding:8px 24px; border:2px solid #00d6b0; border-radius:28px; background:#002b23ed; box-shadow:0 0 18px #00d6b0; color:#d7fff4; font-size:clamp(14px,1.5vw,22px); font-weight:800; text-align:center; max-width:calc(100vw - 24px); pointer-events:none; }
+.strategy-aim__arrow { position:absolute; inset:0; width:100%; height:100%; overflow:visible; pointer-events:none; }
+.strategy-aim__arrow path { stroke-width:3; filter:drop-shadow(0 0 5px #00cbaa66); }
+.gm .battle-strategy__details { position:absolute; right:100%; top:50%; transform:translateY(-50%); width:min(calc(420 * var(--bu)),calc(100vw - 170 * var(--bu))); max-height:calc(100dvh - 32px); overflow:auto; padding:calc(12 * var(--bu)) calc(20 * var(--bu)); border:1px solid #92948b; background:#181a16d9; box-shadow:0 2px 5px #0009; text-align:left; cursor:default; }
+.battle-strategy__details h3 { margin:0 0 calc(14 * var(--bu)); color:#f2f2ed; font-size:max(15px,calc(23 * var(--bu))); line-height:1.15; font-weight:700; }
+.battle-strategy__desc { display:block; color:#bfc0ba; font-size:max(12px,calc(18 * var(--bu))); line-height:1.25; font-weight:600; white-space:normal; overflow-wrap:anywhere; }
+.battle-strategy__desc .rt-mint { color:#39b7a4; }
+.battle-strategy__desc .rt-vup { color:#00b7ed; }
+.gm .battle-strategy.is-viewing { top:calc(100dvh - var(--battle-cost-bottom) - var(--battle-cost-height) - max(42px,calc(92 * var(--bu))) - 30 * var(--bu)); }
+.battle-strategy.is-viewing .battle-strategy__portrait { cursor:pointer; touch-action:auto; }
+.battle-strategy.is-viewing .bandicon { border-color:#87948d; background:#4d625aaa; box-shadow:0 0 0 5px #83968b55; filter:saturate(.4); opacity:.8; }
+.battle-strategy.is-viewing .battle-strategy__cost,
+.battle-strategy.is-viewing .battle-strategy__uses,
+.battle-strategy.is-viewing .battle-strategy__locked { display:none; }
+.gm .battle-strategy.is-viewing .battle-strategy__details { top:auto; bottom:0; transform:none; max-height:60dvh; }
+@media(max-width:900px) {
+  .gm .battle-strategy__toggle > span { font-size:11px; padding:5px; }
+}
+.gm .gtop__utilities { position:static; flex-direction:row; }
+.ui-theme-friend-stack { display:flex; flex-direction:column; align-items:stretch; gap:6px; }
+.lobby-hub--official > .hub-topbar { z-index:4; }
+.lobby-hub--official .hub-topbar .topbar__tools { max-width:40vw; flex-wrap:wrap; }
+.gm .gm__bonds { left:2.4rem; right:2.4rem; max-width:none; transform:none; justify-content:center; }
+.gm__bond-list { min-width:0; max-width:100%; }
+.gm__bond-list[hidden] { display:none; }
+.gm .gm__bonds .bstrip { justify-content:safe center; }
+.gm__bonds .bonds-toggle { pointer-events:auto; flex:none; display:inline-flex; align-items:center; justify-content:center; width:28px; height:44px; padding:0; border:0; background:none; color:#eee; opacity:.55; cursor:pointer; }
+.bonds-toggle .icon { width:18px; height:18px; }
+.gm__bonds .bstrip--closure > .bslot > .bslot__count:not(.bslot__off) { display:none; }
+.gm.gm--combat .gm__corner, .gm.gm--settle .gm__corner { bottom:.24rem; }
+
+/* Combat keeps the branch's strategy and deployment-cost layout. */
+.gm .dpbox { top:auto; right:0; bottom:var(--battle-cost-bottom); transform:none; width:max(90px,calc(132 * var(--bu))); height:var(--battle-cost-height); padding:0 calc(12 * var(--bu)) 0 calc(4 * var(--bu)); display:flex; flex-direction:row; justify-content:space-between; align-items:center; gap:calc(8 * var(--bu)); border:1px solid #aaa99b88; border-right:0; background:#272824cc; box-shadow:0 2px 4px #0005; }
+.gm .dpbox__icon { flex:none; width:calc(42 * var(--bu)); height:100%; color:#fff; }
+.gm .dpbox b { font-family:Arial,sans-serif; font-size:max(30px,calc(52 * var(--bu))); font-weight:400; line-height:1; letter-spacing:-.04em; }
+.dpbox__rule { position:absolute; bottom:0; left:0; width:100%; height:max(3px,calc(5 * var(--bu))); background:#aaa99b66; }
+.dpbox__rule i { display:block; width:0; height:100%; background:#fff; }
+
+/* Compact the Closure decorations and tools without scaling the shop cards. */
+.gtop--closure .gtop__right { --cp:calc(1rem / 88.8889); }
+html[data-ac-terminal-theme] .gtop--closure .readywrap.creadywrap { width:max(100px,calc(142 * var(--cp))); }
+html[data-ac-terminal-theme] .gtop.gtop--closure .readybtn.cready { min-height:28px; }
+html[data-ac-terminal-theme] .gtop.gtop--closure .readybtn.cready .readybtn__label { font-size:max(11px,calc(17.5 * var(--cp))); }
+.cshop .cshop__tools { bottom:calc(220 * var(--cp)); scale:.75; transform-origin:100% 100%; }
+.cshop .cshop__tools .ctool { bottom:0; }
+.cshop .cshop__tools .ctool--frz { right:calc(178 * var(--cp)); }
+.cshop .ctool__txt { font-size:max(16px,calc(19.5 * var(--cp))); }
+@media(pointer:coarse), (max-height:500px) {
+  .cshop .cshop__tools { scale:calc(.75 / var(--cshop-k, 1)); }
+}
+
+/* The package has its own card branding; suppress the old card text layer. */
+html[data-ui-theme="initial"] .scard__protocol, html[data-ui-theme="closure"] .scard__protocol { display:none; }
+
+/* Keep the requested simulation controls anchored in the imported lobby. */
+.oh-layer > .hub-entries.hub-sim { position:absolute; right:calc(28 * var(--p)); bottom:calc(24 * var(--p)); width:min(740px,62vw); max-width:none; padding:0; transform-origin:bottom right; }
+@media(max-width:860px), (max-height:520px) {
+  .oh-layer > .hub-entries.hub-sim { width:740px; transform:scale(.6); }
+}
+@media(max-width:520px) {
+  .oh-layer > .hub-entries.hub-sim { transform:scale(.48); }
+}
+
+/* Centre the row within the HUD for both terminal profiles, including horizontally scrollable rosters. */
+html:is([data-ui-theme="initial"], [data-ui-theme="closure"]) .gm .gm__bonds { left:50%; right:auto; width:max-content; max-width:calc(100% - 4.8rem); transform:translateX(-50%); scale:1; top:calc(100 * var(--bu)); gap:0; }
+html:is([data-ui-theme="initial"], [data-ui-theme="closure"]) .gm .gm__bonds .gm__bond-list { flex:0 1 auto; min-width:0; max-width:100%; }
+html[data-ui-theme="closure"] .gm .gm__bonds .bonds-toggle { position:absolute; right:100%; top:0; }
+html[data-ui-theme="closure"] .gm .gm__bonds:has(.gm__bond-list[hidden]) { width:44px; }
+html[data-ui-theme="closure"] .gm .gm__bonds:has(.gm__bond-list[hidden]) .bonds-toggle { right:0; }
+.gm .gm__bonds .bstrip-scroll { width:max-content; max-width:100%; }
+/* Both terminal profiles show seven and a half slots when the viewport allows it. */
+.gm .gm__bonds .bstrip { max-width:min(100%, 9rem); scrollbar-width:none; }
+.gm:where(:not(.is-pen,.has-sp)) .gm__bonds .bstrip-scroll:is(.is-left,.is-right) .bstrip { pointer-events:auto; cursor:grab; }
+.gm .gm__bonds .bstrip.is-dragging { cursor:grabbing; }
+html[data-ui-theme="closure"] .gm .gm__bonds .bslot.is-open { background:linear-gradient(0deg,#8b5cf655,transparent 90%); border-bottom:calc(4 * var(--bu)) solid var(--ac-cyan, #59f3fe); box-shadow:0 calc(4 * var(--bu)) calc(8 * var(--bu)) #59f3fe44; }
+html[data-ui-theme="closure"] .gm .gm__bonds .bslot.is-open::before { content:none; }
+html[data-ui-theme="closure"] .gm {
+  --bond-panel-surface: #151725ed;
+  --bond-panel-accent: var(--ac-cyan, #59f3fe);
+  --bond-panel-effect: var(--ac-cyan-soft, #9be7ff);
+  --bond-panel-glow: #9575ff;
+  --bond-panel-ink: #f1f2ff;
+}
+
+/* Keep the native Closure ring, active sprite and cyan glyph palette. */
+html[data-ui-theme="closure"] .gm .gm__bonds .bstrip--closure .bond.has-board.is-active .bond__count { color:#fff !important; }
+html[data-ui-theme="closure"] .gm__bonds .cbond__beam { background:linear-gradient(90deg,transparent,rgba(89,243,254,.25) 30%,rgba(139,92,246,.65) 50%,rgba(89,243,254,.25) 70%,transparent); }
+html[data-ui-theme="closure"] .gm__bonds .cbond__flash { background:radial-gradient(circle,rgba(228,238,255,.12) 25%,rgba(139,92,246,.34) 46%,transparent 68%); }

@@ -91,7 +91,7 @@
 import { COLS, ROWS, MOVE_SCALE, FORCED_EXIT } from '../constants.js';
 import { absoluteRangeKeys, sortEnemyTargets, canTargetEnemy } from '../targeting.js';
 import { bodyOnTile, bodyInRange } from '../body.js';
-import { hasHp } from '../damage.js';
+import { hasHp } from '../attack.js';
 import { textCount } from '../../../shared/plugins/textNumber.js';
 import { genericKit } from './generic.js';
 import { bardRegen } from '../professions.js';
@@ -100,6 +100,11 @@ import { SKILL_SUMMON_START_DEPLOY } from '../../../shared/constants.js';
 import { hypot } from '../detmath.js';
 import { atPotential } from '../../../shared/potential.js';
 import { textFinite } from '../../../shared/plugins/textNumber.js';
+import { isOfficialId, isVersionData } from './support/index.js';
+
+// Re-exported for the kits, which never import an index module (test/content/kits_layout.test.js): the group lists that
+// grow on another version's build only (DESIGN §35.22.4).
+export { isVersionData };
 
 const num = (v, d = 0) => (typeof v === 'number' && Number.isFinite(v) ? v : (typeof v === 'string' && v.trim() !== '' && Number.isFinite(+v) ? +v : d));
 const GRID_3X3 = Object.freeze([[1, -1], [1, 0], [1, 1], [0, -1], [0, 0], [0, 1], [-1, -1], [-1, 0], [-1, 1]]);
@@ -195,6 +200,8 @@ const ownerOf = (u) => (u.ownerUnit && u.ownerUnit.side === 'ally' ? u.ownerUnit
  */
 const managed = (u) => !!(u.ownerUnit && u.ownerUnit.kit && u.ownerUnit.kit.generic !== true);
 const baseKey = (id) => String(id ?? '').replace(/_[ab]$/, '');
+/** 夕 (char_2015_dusk): her generic-kit fallback summons 小自在 at the first target (install). */
+const DUSK_CHAR = 'char_2015_dusk';
 
 function onDeploy(battle, unit, fn, priority = 0) {
   battle.on('deploy', (ctx) => { if (ctx.unit === unit) fn(ctx); }, { owner: unit, priority });
@@ -346,10 +353,14 @@ function dockSkillSummons(battle) {
     if (how === 'none') { u.deferDeploy = true; continue; }
     if (how !== 'skill') continue;
     u.mem.docked = true;
+    // The piece owns the dock (kits/README.md "the dock hooks are owned by the piece"): a kit that gives a placed skill
+    // summon its behaviour with battle._setupUnit(t, kit) (夜灯, 本能的召唤, 凯尔希's anchor) replaces `u.kit`, so the marker
+    // must not live on the kit — deployDocked re-read it after the takeover and refused to bring the piece back.
+    u.mem.dockManaged = true;
     u.mem.readyAt = -Infinity;
     if (!SKILL_SUMMON_START_DEPLOY) u.deferDeploy = true;
     battle.on('death', (ctx) => {
-      if (ctx.unit !== u || battle.finished) return;
+      if (ctx.unit !== u || battle.finished || !u.mem.dockManaged) return;
       u.removed = false;
       u.mem.readyAt = battle.time + Math.max(0, num(u.base.respawnTime, 0));
       deployDocked(battle, u);
@@ -367,6 +378,10 @@ function dockSkillSummons(battle) {
  * stays, and the piece deploys as soon as the owner is back (its `deploy` hook, dockSkillSummons).
  */
 function deployDocked(battle, u) {
+  // A piece whose behaviour a kit took over (battle._setupUnit(u, kit) — 白铁's 支援装置, 望's 棋子) is managed by that
+  // kit's own return and is not docked (dockSkillSummons never set the marker): the generic path must not keep a retry of
+  // its own. A docked skill summon keeps `mem.dockManaged` across a kit takeover (夜灯 / 本能的召唤 / the anchor).
+  if (!u.mem.dockManaged) return false;
   const stock = u.ownerUnit?.mem.summonStock;
   if (!stock || !(stock[u.defId] > 0) || u.alive || u.removed || battle.finished || !u.ownerUnit.alive) return false;
   const wait = u.mem.readyAt - battle.time;
@@ -1219,7 +1234,7 @@ function yanyouFallbackDef(battle) {
  *   * every damage it deals adds burn = ATK × 2.ep_damage_ratio (20 %: "自身造成伤害时，附加攻击力20%的灼燃损伤"; the
  *     official 下半 notice: "祛恶之焰附带的灼燃损伤调整为基于炎佑的攻击力") — normal attacks AND flame ticks;
  *   * 元素脆弱 aura: enemies within YANYOU_FRAGILE_RADIUS (1.5, PRTS "自身<固定半径>半径1.5范围内") take 元素伤害 (burst
- *     damage) × 2.damage_scale (1.2) — not the gauge fill (damage.js);
+ *     damage) × 2.damage_scale (1.2) — not the gauge fill (attack/element.js);
  *   * immune to element damage ("即将受到元素损伤前取消此元素损伤");
  *   * 祛恶之焰 [模式乙] (the 炎 bond's mode, Skill_2; cooldown / initCooldown 15, atk_scale 0.6, hit_duration 20,
  *     range_radius 1.0): "触发索敌和普通攻击相同：锁定1个目标持续施法，最多持续20秒，每秒对目标周围半径1.0范围内的所有
@@ -1254,7 +1269,8 @@ function yanyouKit(bb, raw) {
   const sk = skills.find((s) => s.prefabKey === 'Skill_2') ?? skills.find((s) => s.prefabKey === 'Skill') ?? skills[0] ?? {};
   const maxTargets = Math.max(1, Math.floor(num(tal['1.attack@max_target'], 1)));
   const epRatio = num(tal['2.ep_damage_ratio'], 0);
-  const fragMul = num(tal['2.damage_scale'], 1);
+  // V1_1 text promises 15% 元素脆弱; [ASSUMED] the older ep_damage_scale names the same HP-damage multiplier.
+  const fragMul = num(tal['2.damage_scale'] ?? tal['2.ep_damage_scale'], 1);
   const radius = num(raw?.stats?.rangeRadius, 0) > 0 ? num(raw.stats.rangeRadius, 0) : 2;
   const moveSpeed = num(raw?.stats?.moveSpeed, 1);
   const cd = num(sk.cooldown, 0);
@@ -1346,6 +1362,10 @@ function yanyouKit(bb, raw) {
             }
           }
         }
+        // 格子记录跟着它飞（Battle.trackTile）：它一离开出生格，那格立刻回到可用状态，而不是整场被一个已经飞走的
+        // 召唤物占着；被别的单位站着的那一格仍归对方（share 规则），等它飞开再接管。
+        const tr = Math.round(unit.y), tc = Math.round(unit.x);
+        if (tr !== unit.tileR || tc !== unit.tileC) battle.trackTile(unit, tr, tc);
         refreshKeys(unit);
         auraAcc += dt;
         if (fragMul > 1 && auraAcc >= YANYOU_AURA_EVERY - 1e-9) {
@@ -1364,7 +1384,8 @@ function yanyouKit(bb, raw) {
  * Touch of 外勤医疗, hidden until a player holds the strategy), as tile keys.
  */
 function mapCharKeys(battle) {
-  const list = battle.stage?.raw?.mapChars ?? battle.stage?.mapChars ?? [];
+  // the arena's own positions first (`stage.mapChars` is `shared/stageVariant.js`'s pick), the authored flat list second
+  const list = battle.stage?.mapChars ?? battle.stage?.raw?.mapChars ?? [];
   const out = new Set();
   for (const m of Array.isArray(list) ? list : []) if (m && Array.isArray(m.pos)) out.add(m.pos[0] * COLS + m.pos[1]);
   return out;
@@ -1575,7 +1596,8 @@ function touchKit(bb, raw, def) {
  * or null.
  */
 export function spawnMapChar(battle, playerId, tokenId, { alias = null, preBattleAggroSeq = null } = {}) {
-  const list = battle.stage?.raw?.mapChars ?? battle.stage?.mapChars ?? [];
+  // the arena's own positions first (`stage.mapChars` is `shared/stageVariant.js`'s pick), the authored flat list second
+  const list = battle.stage?.mapChars ?? battle.stage?.raw?.mapChars ?? [];
   const ps = battle.getPlayer(playerId);
   const multi = battle.players.length > 1;
   const cands = list.filter((m) => m && m.key === tokenId && Array.isArray(m.pos) && (alias == null || m.alias === alias)
@@ -1790,7 +1812,10 @@ export function install(battle) {
       }
     }
     if (!kitGeneric) continue;
-    if (toks.includes(TOKEN_IDS.duskDragon) && base === 'chess_char_5_12') {
+    // 夕: chess_char_5_12, or on another version's build by charId (上半 gives chess_char_5_12 to 林) and an official
+    // chess only (a plugin chess_x_ record keeps its own kit's behaviour)
+    const isDusk = isVersionData() ? owner.def?.charId === DUSK_CHAR && isOfficialId('chess', base) : base === 'chess_char_5_12';
+    if (toks.includes(TOKEN_IDS.duskDragon) && isDusk) {
       const life = num(owner.def?.talents?.find((t) => t.tokenKey === TOKEN_IDS.duskDragon)?.bb?.['attack@tokenduration'], 0);
       battle.on('deploy', (ctx) => { if (ctx.unit === owner) owner.mem.duskPending = true; }, { owner });
       battle.on('attack', (ctx) => {

@@ -15,11 +15,25 @@ import { getConfig, getMode } from '../data.js';
 import { isShopItem } from '../sim/simdata.js';
 import { mergeData } from '../../shared/plugins/dataUtils.js';
 import { standInRecord } from '../../shared/standIn.js';
+import { MAX_SEATS } from '../../shared/constants.js';
 import { MAX_OFFER_SLOTS } from './player/common.js';
+import { versionOfData, DEFAULT_VERSION } from '../../shared/versions.js';
+import { bondBanRule, operatorBondBanned } from '../../shared/bondBans.js';
 
 const own = (map, id) => (map && typeof map === 'object' && typeof id === 'string' && Object.hasOwn(map, id) && map[id] && typeof map[id] === 'object' ? map[id] : null);
 const numOr = (v, d) => (typeof v === 'number' && Number.isFinite(v) ? v : d);
 const posIntOr = (v, d) => (Number.isInteger(v) && v > 0 ? v : d);
+/**
+ * The merge count a 特质 text spells out — the official per-operator rule when a build's chess records carry no
+ * upgradeNum: 第三期 garrison_103_a/b「只需两名本干员即可合成精锐」(星极), 第二期 garrison_93_a/b「只需2个相同的本干员即可
+ * 合成精锐」(风丸). Anything else (云迹's「每次开启技能时…」) is not a rule and returns 0.
+ */
+const MERGE_RULE = /只需\s*([一二两三四五1-5])\s*(?:个相同的|名)本干员即可合成精锐/;
+const MERGE_NUMERALS = Object.freeze({ 一: 1, 二: 2, 两: 2, 三: 3, 四: 4, 五: 5, '1': 1, '2': 2, '3': 3, '4': 4, '5': 5 });
+export function mergeCountFromTrait(text) {
+  const m = MERGE_RULE.exec(String(text ?? ''));
+  return m ? MERGE_NUMERALS[m[1]] : 0;
+}
 
 export const DEFAULTS = Object.freeze({
   income: [0, 4, 5, 6, 7, 8, 9, 10, 11, 12, 12, 12, 12, 12, 12, 12],
@@ -85,8 +99,21 @@ export function bossPoolShareOf(modeScale, cfgScale, isSolo, aliveCount) {
   return pick('coop', 1) * (flag('aliveScaling', false) ? alive / full : 1);
 }
 
-/** Strip the _a/_b suffix of an item id (the registry key of an item family). */
-export const itemKey = (id) => (typeof id === 'string' ? id.replace(/_[ab]$/, '') : '');
+/**
+ * Strip the _a/_b suffix of an item id (the registry key of an item family).
+ * Memoized: the dispatcher asks for the same handful of item ids on every hook dispatch (all owned equipment), and
+ * the regular expression showed up in the dispatch profile.
+ */
+const itemKeyCache = new Map();
+export const itemKey = (id) => {
+  if (typeof id !== 'string') return '';
+  let key = itemKeyCache.get(id);
+  if (key === undefined) {
+    key = id.replace(/_[ab]$/, '');
+    if (itemKeyCache.size < 4096) itemKeyCache.set(id, key);
+  }
+  return key;
+};
 
 export class GameData {
   /**
@@ -105,6 +132,7 @@ export class GameData {
     const chess = this.raw.chess && typeof this.raw.chess === 'object' ? this.raw.chess : {};
     this._chess = chess;
     this._items = this.raw.items && typeof this.raw.items === 'object' ? this.raw.items : {};
+    this._equipmentComboProducts = new Set(Object.values(this._items).map(item => item?.comboResult).filter(Boolean));
     // Fixed operator gifts are unlimited outputs, but every produced normal/advanced item still occupies 1/2 copies
     // (card-pool experiment BV1eLXXBqEgF, maintainer-confirmed 2026-10-11). Random subset gifts are not exempt.
     this._fixedGiftItems = new Set(Object.values(this.raw.garrisons || {})
@@ -128,7 +156,8 @@ export class GameData {
     }
     for (const k of Object.keys(this.shopItemsByTier)) this.shopItemsByTier[k].sort();
     this.bondIds = Object.keys(this._bonds).sort((a, b) => (numOr(this._bonds[a].identifier, 99) - numOr(this._bonds[b].identifier, 99)) || (a < b ? -1 : 1));
-    this.modeInactiveBonds = new Set(Array.isArray(this.mode.inactiveBondIds) ? this.mode.inactiveBondIds : []);
+    // The mode's list is an operator acquisition filter in 规程 and an activation restriction in earlier seasons.
+    this.modeInactiveBonds = new Set(!this.regulationBondDraw && Array.isArray(this.mode.inactiveBondIds) ? this.mode.inactiveBondIds : []);
     /** bandBondIds memo */
     this._bandBonds = new Map();
     this.inactiveEnemies = new Set(Array.isArray(this.mode.inactiveEnemyKeys) ? this.mode.inactiveEnemyKeys : []);
@@ -136,6 +165,8 @@ export class GameData {
     this.tuning = this.raw.tuning && typeof this.raw.tuning === 'object' ? this.raw.tuning : {};
     /** standIn memo: chess id → composed 补位 record | null */
     this._standIns = new Map();
+    /** traitMergeCount memo: chess id → merge count a 特质 text declares | 0 */
+    this._traitMerges = new Map();
   }
 
   /**
@@ -161,7 +192,9 @@ export class GameData {
   bossPoolHp(bossId, aliveCount) {
     const boss = this.boss(bossId);
     const diff = this.difficulty;
-    let base = boss && boss.bloodPoint && Number.isFinite(boss.bloodPoint[diff]) ? boss.bloodPoint[diff] : null;
+    const perMode = boss?.bloodByMode?.[this.modeId] ?? boss?.bloodPointByMode?.[this.modeId];
+    let base = Number.isFinite(perMode) ? perMode
+      : boss && boss.bloodPoint && Number.isFinite(boss.bloodPoint[diff]) ? boss.bloodPoint[diff] : null;
     if (base == null && boss && boss.bloodPoint) base = Object.values(boss.bloodPoint).find((v) => Number.isFinite(v)) ?? null;
     if (base == null) base = 500000;
     return Math.max(1, Math.round(base * this.bossPoolShare(aliveCount)));
@@ -328,24 +361,59 @@ export class GameData {
     return base * multiplier;
   }
 
-  /** Normal equipment copies in the shared pool; effect-only items have no shop stock limit. */
+  /** Normal equipment copies in the shared pool. In 规程 a pool-only drop also has stock. */
   itemPoolCopies(id) {
     const base = this.baseIdOf(id), rec = this.item(base);
-    if (!rec || !isShopItem(rec)) return null;
+    const counted = this.economy.regulationEquipmentStock === true
+      ? rec?.itemType === 'EQUIP' && !this._equipmentComboProducts.has(base)
+      : isShopItem(rec);
+    if (!counted) return null;
     const count = this.economy.itemPoolCopiesOverrides?.[base] ?? this.economy.itemPoolCopies?.[rec.tier];
     return Number.isInteger(count) && count >= 0 ? count : null;
   }
 
   /** Whether a fixed trait gift may be produced beyond stock (including the advanced version of that item). */
-  isUnlimitedGiftItem(id) { return this._fixedGiftItems.has(this.baseIdOf(id)); }
+  isUnlimitedGiftItem(id) {
+    return this.economy.regulationEquipmentStock !== true && this._fixedGiftItems.has(this.baseIdOf(id));
+  }
+
+  /**
+   * The merge count one of the chess's 特质 texts spells out (0 = none). Read from THIS data set (never the
+   * process-level gameData()), so a version host and a test data set each decide with the season they loaded — 第三期
+   * 星极's garrison_103_a「只需两名本干员即可合成精锐」. The third-season import writes no per-chess upgradeNum (the
+   * frozen build has no charChessDataDict to read it from), so this text is the only place its rule lives.
+   */
+  traitMergeCount(id) {
+    if (this._traitMerges.has(id)) return this._traitMerges.get(id);
+    const c = this.chess(id);
+    let n = 0;
+    for (const gid of Array.isArray(c?.garrisonIds) ? c.garrisonIds : []) {
+      n = mergeCountFromTrait(this.garrison(gid)?.desc);
+      if (n > 1) break;
+    }
+    this._traitMerges.set(id, n);
+    return n;
+  }
 
   /** Copies needed to merge (0 = never merges: golden chess). */
   mergeCount(id) {
     const c = this.chess(id);
     if (!c || c.isGolden) return 0;
     if (Number.isInteger(c.upgradeNum) && c.upgradeNum > 0) return c.upgradeNum;
-    const ov = this.economy.mergeCountOverrides;
-    if (ov && Number.isInteger(ov[id])) return ov[id];
+    // config.economy.mergeCountOverrides is a chessId-keyed table written for the DEFAULT build it ships with
+    // (data/config.json: 风丸 chess_char_2_11_a → 2; docs/DATA.md "config"). A version build re-imports a season whose
+    // chess ids are reassigned — 第三期's chess_char_2_11_a is 云迹, whose official text declares no such rule — and the
+    // frozen third-season build never regenerates the table (no charChessDataDict), so on version data the season's own
+    // records decide. Every 第一/第二期 record the table names carries upgradeNum 2 above, so nothing depended on it there.
+    if (versionOfData(this.raw) === DEFAULT_VERSION) {
+      const ov = this.economy.mergeCountOverrides;
+      if (ov && Number.isInteger(ov[id])) return ov[id];
+      return posIntOr(this.economy.mergeCount, DEFAULTS.mergeCount);
+    }
+    // 版本数据（第一/二/三期）：本期特质文案写明的「只需N名/N个相同的本干员即可合成精锐」最权威 —— 冻结的第三期构建
+    // 没有 charChessDataDict，这张按 chessId 的表也随赛季重排而失真。
+    const declared = this.traitMergeCount(id);
+    if (declared > 1) return declared;
     return posIntOr(this.economy.mergeCount, DEFAULTS.mergeCount);
   }
 
@@ -435,19 +503,21 @@ export class GameData {
   }
 
   /**
-   * Official enemy multipliers of round r (config enemyScale: the PRTS table + 终极 speed ×1.15 from R3). `supplyHpMul`
-   * (only when ≠ 1: co-op 终极 R5–R15) = the share of hpMul from 补给线 / 补给线II (config `supplyHp`), effects whose
-   * `enemy_exclude` leaves out the 14 器物 hit-count keys — they take hpMul / supplyHpMul (archetypes.js `times`).
+   * Enemy multipliers and additive attack speed from the version's enemyScale table.
+   * `supplyHpMul` is the share of HP from effects with an extended exclusion list.
    */
   baseEnemyScale(r) {
     const e = this.mode.enemyScale && this.mode.enemyScale[String(r)];
     if (!e || typeof e !== 'object') return { hpMul: 1, atkMul: 1, speedMul: 1 };
     const supply = numOr(e.supplyHp, 1);
+    const aspdAdd = numOr(e.aspdAdd, 0);
     return {
       hpMul: Math.max(0.01, numOr(e.hp, 1)),
       atkMul: Math.max(0, numOr(e.atk, 1)),
       speedMul: Math.max(0.01, numOr(e.speed, 1)),
       ...(supply > 0 && supply !== 1 ? { supplyHpMul: supply } : {}),
+      ...(aspdAdd ? { aspdAdd } : {}),
+      ...(typeof e.excludeEffect === 'string' ? { roundEnemyExcludeEffect: e.excludeEffect } : {}),
     };
   }
 
@@ -504,6 +574,24 @@ export class GameData {
       difficulties: Array.isArray(h.difficulties) ? h.difficulties : DEFAULTS.hiddenCore.difficulties,
     };
   }
+  /**
+   * The version's match-opening bond-ban rule (第三期 规程 "核心盟约两组选一"), or null for 第一、二期, whose counts stay
+   * in config.bans. The counts themselves are read in pool.js drawDisabledBonds (config.bans); this getter only exposes
+   * the rule so every ban path agrees (shared/bondBans.js) — 0.4.0 上游的 `regulationBondDraw` 同一开关。
+   */
+  get bondBanRule() {
+    if (this._bondBanRule === undefined) this._bondBanRule = bondBanRule(this.config);
+    return this._bondBanRule;
+  }
+
+  /** 规程抽签（0.4.0 上游同名）：单人两组选一、同盟按难度禁核心、干员按核心优先剔除。 */
+  get regulationBondDraw() { return !!this.bondBanRule; }
+
+  /** 规程的干员剔除：有核心盟约的只看核心（任一核心被禁即离开），没有核心的才要求全部附加被禁。 */
+  bondsExclude(rec, off) {
+    return operatorBondBanned(rec?.bonds, off, this.bondBanRule, (b) => !!this.bond(b)?.isCore);
+  }
+
   bans(difficulty) {
     const b = this.config.bans && this.config.bans[difficulty];
     const d = DEFAULTS.bans[difficulty] || { core: 0, addon: 0 };

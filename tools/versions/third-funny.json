@@ -1,0 +1,215 @@
+{
+ "modeId": "mode_single_funny",
+ "name": "极速模拟",
+ "code": "AC-TB-1",
+ "sortId": 10,
+ "backgroundId": "background_normal",
+ "desc": "时长较短的模拟训练",
+ "modeDifficulty": "FUNNY",
+ "difficultyEnum": 1,
+ "coef": 1.0,
+ "reward": "0",
+ "difficultyLabel": null,
+ "eventIds": [
+  "mode_event_1"
+ ],
+ "unlockText": null,
+ "loadingPicId": "loading_AC_normal",
+ "modeType": "SINGLE",
+ "modeTypeEnum": 1,
+ "tier": 5,
+ "iconId": "mode_fast_icon",
+ "color": "e85a1a",
+ "specialPhaseTime": 150,
+ "activeBondIds": [
+  "yanShip",
+  "sargonShip",
+  "victoriaShip",
+  "kjeragShip",
+  "siracusaShip",
+  "ursusShip",
+  "iberiaShip",
+  "lethaniaShip",
+  "preciShip",
+  "swiftShip",
+  "steadShip",
+  "deputShip",
+  "visiShip",
+  "indomShip",
+  "maniShip",
+  "emptyShip",
+  "docShip",
+  "arcaneShip"
+ ],
+ "inactiveBondIds": [
+  "egirShip",
+  "kazimierzShip",
+  "skillfulShip",
+  "miraShip",
+  "investShip",
+  "raidShip",
+  "soloShip",
+  "suntShip"
+ ],
+ "inactiveEnemyKeys": [
+  "enemy_1112_emppnt",
+  "enemy_1207_sfji",
+  "enemy_1275_dwlock_2",
+  "enemy_1234_dsubrl_2",
+  "enemy_10122_uacann_2",
+  "enemy_1272_nhtank_2",
+  "enemy_9008_acbunn",
+  "enemy_1174_duholy_2",
+  "enemy_1355_mrfly_2",
+  "enemy_1197_sfshu_2",
+  "enemy_10067_ftsjc",
+  "enemy_1270_nhstlk_2",
+  "enemy_1283_sgkill",
+  "enemy_1175_dushdo_2",
+  "enemy_1254_lypa_2",
+  "enemy_1425_lrcmra_2",
+  "enemy_1329_cbshld_2",
+  "enemy_1072_dlancer"
+ ],
+ "startTime": 1794124800,
+ "preposedMode": null,
+ "rounds": [
+  {
+   "round": 1,
+   "levels": [
+    "level_act3autochess_01"
+   ],
+   "prepTime": 300
+  },
+  {
+   "round": 2,
+   "levels": [
+    "level_act3autochess_02"
+   ],
+   "prepTime": 300
+  },
+  {
+   "round": 3,
+   "levels": [
+    "level_act3autochess_03"
+   ],
+   "prepTime": 300
+  },
+  {
+   "round": 4,
+   "levels": [
+    "level_act3autochess_04"
+   ],
+   "prepTime": 300
+  },
+  {
+   "round": 5,
+   "levels": [
+    "level_act3autochess_05"
+   ],
+   "prepTime": 300
+  },
+  {
+   "round": 6,
+   "levels": [
+    "level_act3autochess_06"
+   ],
+   "prepTime": 300
+  },
+  {
+   "round": 7,
+   "levels": [
+    "level_act3autochess_07"
+   ],
+   "prepTime": 300
+  },
+  {
+   "round": 8,
+   "levels": [
+    "level_act3autochess_h01"
+   ],
+   "prepTime": 300
+  },
+  {
+   "round": 9,
+   "levels": [
+    "level_act3autochess_h07_01_S",
+    "level_act3autochess_h07_02_S",
+    "level_act3autochess_h07_03_S",
+    "level_act3autochess_h07_04_S",
+    "level_act3autochess_h07_06_S",
+    "level_act3autochess_h07_07_S",
+    "level_act3autochess_h07_08_S",
+    "level_act3autochess_h07_09_S",
+    "level_act3autochess_h07_10_S",
+    "level_act3autochess_h07_11_S"
+   ],
+   "prepTime": 300
+  }
+ ],
+ "derivedEnemyScale": {
+  "1": {
+   "atk": 0.7,
+   "hp": 0.75,
+   "speed": 1,
+   "kAtk": 0,
+   "kHp": 0
+  },
+  "2": {
+   "atk": 0.7,
+   "hp": 0.75,
+   "speed": 1,
+   "kAtk": 0,
+   "kHp": 0
+  },
+  "3": {
+   "atk": 0.7,
+   "hp": 0.75,
+   "speed": 1,
+   "kAtk": 0,
+   "kHp": 0
+  },
+  "4": {
+   "atk": 0.7,
+   "hp": 0.75,
+   "speed": 1,
+   "kAtk": 0,
+   "kHp": 0
+  },
+  "5": {
+   "atk": 0.7,
+   "hp": 0.75,
+   "speed": 1,
+   "kAtk": 0,
+   "kHp": 0
+  },
+  "6": {
+   "atk": 0.7,
+   "hp": 0.75,
+   "speed": 1,
+   "kAtk": 0,
+   "kHp": 0
+  },
+  "7": {
+   "atk": 0.7,
+   "hp": 0.75,
+   "speed": 1,
+   "kAtk": 0,
+   "kHp": 0
+  },
+  "8": {
+   "atk": 0.7,
+   "hp": 0.75,
+   "speed": 1,
+   "kAtk": 0,
+   "kHp": 0
+  },
+  "9": {
+   "atk": 0.7,
+   "hp": 0.75,
+   "speed": 1,
+   "kAtk": 0,
+   "kHp": 0
+  }
+ }
+}

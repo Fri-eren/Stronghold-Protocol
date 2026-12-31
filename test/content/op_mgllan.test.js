@@ -138,16 +138,14 @@ test('T1 支援无人机·龙腾: her skill\'s drone is her piece (the others ar
   assert.deepEqual([tokOf(F, 6, true, 0, SUMY).stats.maxHp, tokOf(F, 6, true, 0, SUMY).stats.def, tokOf(L, 6, true, 1, SUMY).stats.atk, tokOf(A, 6, true, 2, SUMY).stats.atk, tokOf(A, 6, true, 2, SUMY).stats.aspd], [2100, 250, 515, 749, 103]);
 });
 
-test('the deck: a knocked-out drone comes back on its tile its redeploy time (10 s) later, paying its cost and using one held; with none held it stays off; the drones leave with her and come back after her next deployment (+5 held)', () => {
+test('the deck: a knocked-out drone comes back on its tile at once (立即, the data redeploy time is not waited for), paying its cost and using one held; with none held it stays off; the drones leave with her and come back after her next deployment (+5 held)', () => {
   const { h, u, ds, deck } = field({ tier: 6, elite: true, mod: SUMX, skill: 2, drones: [[A, 11, 6], [A, 9, 6]] });
   const [d1, d2] = ds;
   const p = h.b.players[0];
   h.b.kill(d1, null);
   assert.deepEqual([d1.alive, d1.removed], [false, false], 'the piece stays');
-  h.run(9.5);
-  assert.equal(d1.alive, false, 'not before 10 s');
   const dp0 = p.dp;
-  assert.ok(h.runUntil(() => d1.alive, 1), 'back after 10 s');
+  assert.ok(h.runUntil(() => d1.alive, 1), 'back at once (立即)');
   assert.deepEqual([d1.tileR, d1.tileC, deck.held], [11, 6, 4], 'on its tile, one held used');
   approx(dp0 - p.dp, d1.base.cost, 'its cost paid');
   // none held: it stays off

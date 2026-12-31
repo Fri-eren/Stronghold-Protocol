@@ -17,12 +17,15 @@ them (with `node_modules/`, which keeps each package's own licence file).
 | [Preact](https://github.com/preactjs/preact) | 10.29.8 | MIT | UI — `public/vendor/preact.module.js`, `hooks.module.js` | no (npm) | yes |
 | [htm](https://github.com/developit/htm) | 3.1.1 | Apache-2.0 | UI templates — `public/vendor/htm.module.js` | no (npm) | yes |
 | [three.js](https://github.com/mrdoob/three.js) | 0.186.1 | MIT | official 3D board — `public/vendor/three.core.js`, `three.module.js` | no (npm) | yes |
+| [zip.js](https://github.com/gildas-lormeau/zip.js) | 2.23.0 | BSD-3-Clause | validated resource ZIP import/export — `public/vendor/zip.module.js` | no (npm) | yes |
 | [SES](https://github.com/endojs/endo/tree/master/packages/ses) | 2.3.0 | Apache-2.0 (full text below, shared with htm) | script plugin compartments in isolated Workers/children — `public/vendor/ses.umd.js`; dependencies @endo/cache-map 1.1.0, @endo/env-options 1.1.11, @endo/immutable-arraybuffer 2.0.0, also Apache-2.0 | no (npm) | yes |
 | [Acorn](https://github.com/acornjs/acorn) | 8.18.0 | MIT | parsed sandbox module adapter — `public/vendor/acorn.mjs`, server | no (npm) | yes |
 | [@pixi/unsafe-eval](https://github.com/pixijs/pixijs/tree/v7.4.2/packages/unsafe-eval/src) | 7.4.2 | MIT (PixiJS notice below) | CSP-compatible shader uniform uploads; upstream syncUniforms transpiled, install adapted to lazy global PIXI | **yes**, `public/js/render/app/pixiNoEval.js` | yes |
 | [ws](https://github.com/websockets/ws) | 8.22.0 | MIT | WebSocket server (`server/`) | no (npm) | yes (`node_modules/`) |
+| [maxmind](https://github.com/runk/node-maxmind), [mmdb-lib](https://github.com/runk/mmdb-lib), [tiny-lru](https://github.com/avoidwork/tiny-lru) | 5.0.7 / 3.0.3 / 13.0.0 | MIT / MIT / BSD-3-Clause | optional local country lookup for server AI quotas; licences retained in npm packages | no (npm) | yes (`node_modules/`) |
 | [Node.js](https://nodejs.org/) | v22.23.3 (pinned in `scripts/make-windows-bundle.mjs`) | MIT | the portable `node\node.exe` (**Windows portable package only** — the integration bundle in [Releases](../../releases/latest) ships no `node.exe`) | no (downloaded from nodejs.org at package time, sha256 verified) | **Windows portable package only** (`node\node.exe`, with `node\LICENSE-node.txt`) |
 | [puppeteer-core](https://github.com/puppeteer/puppeteer) | 25.12.0 | Apache-2.0 | optional browser tests (dev dependency) | no (npm) | no |
+| [Vite](https://github.com/vitejs/vite) | 6.4.4 | MIT | production client build (dev dependency); its dependency licences remain in npm packages | no (npm) | no (build tool only) |
 | [Ark-Unpacker](https://github.com/isHarryh/Ark-Unpacker) LZ4AK decoder | — | BSD-3-Clause | `tools/local-extract/aklz4.py` (optional local extraction) | **yes** — keeps its notice; full text also in `tools/local-extract/LICENSE-Ark-Unpacker.txt` | yes |
 | [UnityPy](https://github.com/K0lb3/UnityPy) (via MooncellWiki/UnityPy), [lz4](https://github.com/python-lz4/python-lz4), [Pillow](https://github.com/python-pillow/Pillow) | see `tools/local-extract/requirements.txt` | MIT / BSD-3-Clause / MIT-CMU | optional local extraction; installed by pip into `.venv-extract` only when the host opts in | no | no |
 
@@ -57,6 +60,19 @@ source) and [Kengxxiao/ArknightsGameData_YoStar](https://github.com/Kengxxiao/Ar
 `--source yostar`); same terms as the rest of the game data.
 Quotations of PRTS Wiki, BWIKI, NGA, 巴哈姆特 and other community pages in `docs/` stay under the terms of their
 sources (the wikis' texts are CC BY-NC-SA).
+
+## GeoIP data
+
+`geoip/GeoLite2-Country.mmdb` is a copy of the [MaxMind](https://www.maxmind.com/) **GeoLite2 Country** database
+(release 2026.10.13, 3410978 bytes, sha256 `635078e412c4443a2950c2e3f775ccdc400e0a1fea5ffd32e5489e5401a9e51d`),
+taken from the community mirror [P3TERX/GeoLite.mmdb](https://github.com/P3TERX/GeoLite.mmdb). MaxMind publishes
+GeoLite2 under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/); downloading it from MaxMind itself
+additionally requires an account and acceptance of the GeoLite2 end-user licence, whose terms restrict redistribution —
+verify them before redistributing this repository, or point `SP_GEOLITE_COUNTRY_DB` at a redistributable database
+instead (for example [DB-IP Lite](https://db-ip.com/db/download/ip-to-country-lite), CC BY 4.0). The server loads the
+file from disk at start-up only; it is never sent to a browser. See [geoip/README.md](geoip/README.md).
+
+> This product includes GeoLite2 data created by MaxMind, available from <https://www.maxmind.com>.
 
 ## Translations
 
@@ -504,6 +520,45 @@ SOFTWARE.
    limitations under the License.
 ```
 
+## zip.js — BSD-3-Clause
+
+```text
+BSD 3-Clause License
+
+Copyright (c) 2023, Gildas Lormeau
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+1. Redistributions of source code must retain the above copyright notice, this
+   list of conditions and the following disclaimer.
+
+2. Redistributions in binary form must reproduce the above copyright notice,
+   this list of conditions and the following disclaimer in the documentation
+   and/or other materials provided with the distribution.
+
+3. Neither the name of the copyright holder nor the names of its
+   contributors may be used to endorse or promote products derived from
+   this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
+FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+```
+
+## Sensitive-lexicon（服务端昵称审核词库）
+
+来源：[konsheng/Sensitive-lexicon](https://github.com/konsheng/Sensitive-lexicon)，固定提交 `d967c30b053fa40b06c5a0dddf0be493f2dfae46`，MIT License，Copyright (c) 2024~2099 Konsheng。
+
+上游 17 份 `Vocabulary/*.txt` 与本站补充词经归一化、长度筛选、普通词豁免和去重，合并为服务端唯一词表 `server/moderation/lexicon/words.txt`。完整许可证见同目录 `LICENSE`，上游版本、原始文件 SHA-256、筛选记录和合并文件摘要见 `SOURCE.json`。不再保存散落的原词表，运行时只读取合并文件，不向浏览器分发词表。
 
 ### Acorn — MIT
 
@@ -536,3 +591,10 @@ THE SOFTWARE.
 The Apache-2.0 licence text reproduced above applies to SES and its listed Endo dependencies as well.
 Their package licence files remain in the release bundle. Copyright and source notices are also retained
 in the vendored SES bundle.
+
+### GeoLite2 (MaxMind) — CC BY-SA 4.0
+
+The database at `geoip/GeoLite2-Country.mmdb` is distributed under the Creative Commons Attribution-ShareAlike 4.0
+International licence; the full text is at <https://creativecommons.org/licenses/by-sa/4.0/legalcode> (attribution:
+"This product includes GeoLite2 data created by MaxMind, available from <https://www.maxmind.com>"). Copyright
+© MaxMind, Inc. — <https://www.maxmind.com/>.

@@ -1,4 +1,4 @@
-// Host test console (DESIGN §34.8 phase 2). Shown only when m.public.test is true and the viewer is the
+// Host test console (DESIGN §54.8 phase 2). Shown only when m.public.test is true and the viewer is the
 // room host. Commands go out as g.test; the server applies them. The studio battle sandbox is a different
 // page and does not touch this match.
 //
@@ -121,7 +121,10 @@ export function TestConsole() {
         const host = document.querySelector('.gm') || dock.current;
         if (host) metrics = dockMetricsFromStyle(getComputedStyle(host));
       } catch { metrics = DOCK_REM; }
-      const home = dockHome({ width: vw, height: vh }, metrics);
+      // the real layout root (界面大小's --sp-ui and the 异形屏适配 box included), as fieldHost.js / settle.js read it
+      let rem;
+      try { rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 0; } catch { rem = 0; }
+      const home = dockHome({ width: vw, height: vh, rem }, metrics);
       if (home.sheet) { setSheet(true); setBox(null); return; }
       setSheet(false);
       const stored = readDockPos(globalThis.localStorage);

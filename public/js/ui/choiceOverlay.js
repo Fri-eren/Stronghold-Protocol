@@ -1,4 +1,4 @@
-// 机变 draft overlay (research 06 §4.4 / §11.5): family title | description over "倒计时结束后仍未选定将自动分配",
+// 机变 draft overlay (research 06 §4.4 / §11.5): family title | description over "倒计时结束仍未选定将自动分配",
 // whose turn ("当前轮到你决策" / name over "正在决策…") with countdown — the pick order as ✓ / ••• on the team panel's
 // portraits (spMarks) — and a 3×2 grid (solo: 3 cards) of cards in the official layout (the official 悬赏 / 机密商店 / 战术 screenshots): a
 // framed icon at the top-left with the bold name beside it (tags under the name), the effect text across the card under
@@ -9,22 +9,28 @@
 // playtest #6 item 6: at 756×366 it used to sit below a large centred icon, clipped away). Picking takes two taps, like
 // buying in the shop (user playtest #4 item 2 — extra enemies, items and tactics were picked by a slip of the finger;
 // research 09 §5 EventOnFirstClick → EventOnConfirm): the first tap on an available card selects it (it lifts with a
-// white frame and a ☑ 确认选择 · 再次点击 strip; the header shows 确认选择), a second tap on the same card — or 确认选择 —
+// gold frame and a 确认选择 · 再次点击 strip; the header shows 确认选择), a second tap on the same card — or 确认选择 —
 // sends g.choice; a tap on another card moves the selection, a tap elsewhere or Esc drops it. Cards are buttons (Tab /
 // Enter work the same way). While the pick is in flight the card shows a "选择中" strip with a sweeping bar (never a
 // spinner over its text — user playtest #3 item 9), dropped as soon as the pick shows in m.public (spBusy itself resets
 // when the request settles, ≤ 8 s, or the phase moves on). Untimed drafts (solo, a single-human match: sp.untimed) show
-// no countdown and say so. The selected card's frame and its ☑ 确认选择 strip are white, as in the event's video (10:16).
+// no countdown and say so. When the pick order comes round to the player, 轮到你选 drops in over the cards (the event's
+// video 10:08, ui/matchPlates.js TurnPopup); the selected card's frame and 确认选择 strip are white, as in the video.
 
-import { useEffect, useState } from '../../vendor/hooks.module.js';
+import { useEffect, useRef, useState } from '../../vendor/hooks.module.js';
 import { html, Icon, TierChip, Countdown, Button } from './components.js';
+import { TurnPopup } from './matchPlates.js';
 import { Img, RichText, PlayerAvatar, GIcon } from './gameComponents.js';
-import { itemIconUrl, enemyIconUrl, uiUrl } from './assetUrls.js';
+import { INITIAL_THEME_ART } from './initialThemeArt.js';
+import { itemIconUrl, enemyIconUrl, bandIconUrl, uiUrl } from './assetUrls.js';
 import { richTextPlain } from './richText.js';
-import { sortedPlayers } from './gameLogic.js';
+import { sortedPlayers, normalizeSp } from './gameLogic.js';
 import { data } from '../data.js';
 import { t, tName } from '../../../shared/i18n.js';
 import { sentText } from './lang.js';
+import { isClosureUI, hasTerminalTheme, getUITheme } from './uiThemes.js';
+import { UrsusBanner } from './matchPopups.js';
+import { ClosureTv } from './acClosureTv.js';
 
 const cx = (...p) => p.flat().filter(Boolean).join(' ');
 
@@ -50,6 +56,11 @@ export function cardText(card, rich, rawRich = rich) {
  * @param {string|null} family 'bounty'|'supply'|'shop'|'tactic'
  */
 export function resolveSpCard(card, family) {
+  if (card.kind === 'command') {
+    const band = data.lookup('bands', card.id);
+    return { kind: 'command', name: band?.effectName || card.name, desc: band?.descRaw || band?.desc || card.descRaw || card.desc,
+      icon: bandIconUrl(data.get('assets'), card.id), tier: null, team: false, coin: null };
+  }
   const choices = data.get('choices');
   const byEffect = (list, id) => (Array.isArray(list) && id ? list.find((x) => x && x.effectId === id) : null);
   const effectId = card.effectId || (!card.itemId && typeof card.id === 'string' && data.lookup('effects', card.id) ? card.id : null);
@@ -94,9 +105,9 @@ export function pickBusy(busyIdx, card, mine) {
  * @param {any} sp normalizeSp(...) @param {{ idx: number, takenBy?: string|null, soldOut?: boolean } | null | undefined} card
  * @param {{ myId: string, solo: boolean, busyIdx?: number|null }} o
  */
-export function cardPickable(sp, card, { myId, solo, busyIdx = null }) {
+export function cardPickable(sp, card, { myId, solo, busyIdx = null, readOnly = false }) {
   if (!sp || !card) return false;
-  const myTurn = solo || sp.turnPid === myId;
+  const myTurn = !readOnly && (solo || sp.turnPid === myId);
   return myTurn && sp.pickOf.get(myId) == null && !card.takenBy && !card.soldOut && busyIdx == null;
 }
 
@@ -127,12 +138,20 @@ export function armedCard(armed, sp, o) {
 
 /**
  * The overlay: keeps the two-tap selection and renders ChoiceView. `onPick(idx)` sends the confirmed card (g.choice).
- * @param {{ pub:any, sp:any, myId:string, solo:boolean, personal?:boolean, onPick:(idx:number)=>void, busyIdx?:number|null, total?:number|null }} props
+ * @param {{ pub:any, sp:any, myId:string, solo:boolean, personal?:boolean, onPick:(idx:number)=>void, busyIdx?:number|null, total?:number|null, collapsed?:boolean, onToggle?:()=>void }} props
  */
 export function ChoiceOverlay(props) {
-  const { sp, myId, solo, busyIdx = null, onPick } = props;
+  const { sp, pub, myId, solo, personal = false, busyIdx = null, onPick } = props;
   const [sel, setSel] = useState(null);
-  const armed = armedCard(sel, sp, { myId, solo, busyIdx });
+  const [viewGroupId, setViewGroupId] = useState(null);
+  const groups = Array.isArray(sp?.groups) ? sp.groups : [];
+  const ownGroupId = sp?.groupId ?? null;
+  const viewed = groups.length > 1 && viewGroupId != null ? groups.find((g) => g.id === viewGroupId) : null;
+  const readOnly = !!viewed && viewed.id !== ownGroupId;
+  const viewSp = readOnly ? normalizeSp({ ...viewed, groups: [viewed] }, sortedPlayers(pub), myId) : sp;
+  useEffect(() => { setSel(null); }, [viewGroupId, sp?.id]);
+  useEffect(() => { setViewGroupId(null); }, [sp?.id]);
+  const armed = armedCard(sel, viewSp, { myId, solo, busyIdx, readOnly });
   // a selection whose card cannot be picked any more (taken, the turn moved on, a pick in flight) is dropped
   useEffect(() => { if (sel != null && armed == null) setSel(null); }, [sel, armed]);
   useEffect(() => {
@@ -141,15 +160,48 @@ export function ChoiceOverlay(props) {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [armed]);
-  if (!sp) return null;
+  // 轮到你选 (the event's video 10:08): the disc drops in each time the pick order comes round to the player
+  const [turnPop, setTurnPop] = useState(0);
+  const turnNow = turnPopupDue(sp, { myId, solo, personal });
+  const turnSeen = useRef(false);
+  useEffect(() => {
+    if (turnNow && !turnSeen.current) setTurnPop((k) => k + 1);
+    turnSeen.current = turnNow;
+  }, [turnNow]);
+  if (!viewSp) return null;
+  if (props.collapsed) return html`
+    <${DecisionToggle} collapsed=${true} onToggle=${props.onToggle} />
+    <div class="spov__folded-status" role="status">${t('正在决策…')}</div>`;
   const tap = (idx) => {
-    const card = sp.cards.find((c) => c && c.idx === idx);
-    const r = spTap(armed, idx, cardPickable(sp, card, { myId, solo, busyIdx }));
+    const card = viewSp.cards.find((c) => c && c.idx === idx);
+    const r = spTap(armed, idx, cardPickable(viewSp, card, { myId, solo, busyIdx, readOnly }));
     setSel(r.armed);
     if (r.pick != null) onPick(r.pick);
   };
-  return html`<${ChoiceView} ...${props} armed=${armed} onTap=${tap}
-    onConfirm=${() => { if (armed != null) tap(armed); }} onDisarm=${() => setSel(null)} />`;
+  return html`<${ChoiceView} ...${props} sp=${viewSp} armed=${armed} readOnly=${readOnly}
+    groups=${groups} groupId=${viewSp.groupId} ownGroupId=${ownGroupId} onGroup=${(id) => setViewGroupId(id === ownGroupId ? null : id)} onTap=${tap}
+    onConfirm=${() => { if (armed != null) tap(armed); }} onDisarm=${() => setSel(null)} />
+    ${turnPop ? html`<${TurnPopup} key=${turnPop} onDone=${() => setTurnPop(0)} />` : null}`;
+}
+
+function DecisionToggle({ collapsed = false, onToggle }) {
+  const art = collapsed ? INITIAL_THEME_ART.btn_open : INITIAL_THEME_ART.btn_close;
+  return html`<${Button} class=${`spov__decision-control ${collapsed ? 'spov__reopen' : 'spov__fold'}`}
+    aria-expanded=${String(!collapsed)} onPointerDown=${e => e.stopPropagation()} onClick=${onToggle}>
+    <${Img} src=${art} class="spov__control-art" loading="eager"
+      fallback=${html`<${Icon} name=${collapsed ? 'expand' : 'collapse'} class="btn__icon" />`} />
+    <span class="spov__control-text">${collapsed ? t('回到决策') : t('收起')}</span>
+  <//>`;
+}
+
+/**
+ * Whether the 轮到你选 popup is due for a shared draft or an Ursus solo draft.
+ * @param {any} sp normalizeSp(...) @param {{ myId: string, solo: boolean, personal?: boolean, theme?: string }} o
+ */
+export function turnPopupDue(sp, { myId, solo, personal = false, theme = getUITheme() }) {
+  if (!sp || personal) return false;
+  if (solo) return theme === 'ursus' && !sp.pickOf.has(myId);
+  return sp.turnPid === myId && sp.pickOf.get(myId) == null;
 }
 
 /**
@@ -171,9 +223,9 @@ export function spMarks(sp, { solo }) {
 /**
  * The overlay's view (pure: no hooks — test/ui renders it as a function).
  * @param {{ pub:any, sp:any, myId:string, solo:boolean, personal?:boolean, busyIdx?:number|null, total?:number|null, armed?:number|null,
- *   onTap?:(idx:number)=>void, onConfirm?:()=>void, onDisarm?:()=>void }} props
+ *   onTap?:(idx:number)=>void, onConfirm?:()=>void, onDisarm?:()=>void, onToggle?:()=>void }} props
  */
-export function ChoiceView({ pub, sp, myId, solo, personal = false, busyIdx = null, total = null, armed = null, onTap = () => {}, onConfirm = () => {}, onDisarm = () => {} }) {
+export function ChoiceView({ pub, sp, myId, solo, personal = false, busyIdx = null, total = null, armed = null, readOnly = false, groups = [], groupId = null, ownGroupId = null, onGroup = () => {}, onTap = () => {}, onConfirm = () => {}, onDisarm = () => {}, onToggle }) {
   if (!sp) return null;
   const fam = data.get('choices')?.families?.[sp.family] || null;
   const rawFam = data.getRaw('choices')?.families?.[sp.family] || null;
@@ -183,6 +235,12 @@ export function ChoiceView({ pub, sp, myId, solo, personal = false, busyIdx = nu
   const turnName = players.get(sp.turnPid)?.name || t('队友');
   const special = /_s$/.test(String(sp.family || ''));
   const timed = personal ? pub?.deadline > 0 : !solo && !sp.untimed;
+  const deadline = personal ? pub?.deadline : (Number(sp.turnDeadline) > 0 ? Number(sp.turnDeadline) : pub?.deadline);
+  const closure = isClosureUI();
+  const ursus = getUITheme() === 'ursus';
+  const initial = hasTerminalTheme();
+  const bountyDraft = !personal && sp.family === 'bounty';
+  const decision = bountyDraft || sp.family === 'supply' || sp.replacingCommand;
   const armedCardRec = armed != null ? sp.cards.find((c) => c && c.idx === armed) : null;
   const armedName = armedCardRec ? resolveSpCard(armedCardRec, sp.family).name : null;
   // a press anywhere but a card or the confirm button drops the selection
@@ -195,30 +253,44 @@ export function ChoiceView({ pub, sp, myId, solo, personal = false, busyIdx = nu
   // the official header (the event's 悬赏决策, video 9:59): 「悬赏决策 |」 with the description and the timing line stacked
   // beside the bar; on the right the player deciding (name over 正在决策…, an hourglass) or 当前轮到你决策, then the
   // countdown. The pick order lives on the team panel (✓ / ••• on the portraits, ui/teamPanel.js spMarks).
-  return html`<div class=${cx('spov', armed != null && 'has-armed', personal && 'spov--personal')} role="dialog" aria-label=${personal ? t('教鞭选择') : t('机变阶段')} onPointerDown=${onDown}>
+  return html`<div class=${cx('spov', armed != null && 'has-armed', personal && 'spov--personal', decision && 'spov--decision', bountyDraft && 'spov--bounty-draft', sp.family === 'command' && (sp.replacingCommand ? 'spov--replace-command' : 'spov--command'), sp.family === 'supply' && 'spov--supply', closure && 'spov--closure')} role="dialog" aria-label=${sp.family === 'command' || sp.family === 'supply' ? sp.name || fam?.name : personal ? t('教鞭选择') : bountyDraft ? t('悬赏决策') : t('机变阶段')} onPointerDown=${onDown}>
     <div class="spov__veil" aria-hidden="true"></div>
+    ${timed && closure ? html`<${ClosureTv} phase=${pub?.phase} deadline=${deadline} total=${total ?? undefined} />` : null}
     <div class="spov__inner">
+      ${groups.length > 1 ? html`<div class="draft-groups spov__groups" role="tablist" aria-label=${t('卡池组')}>
+        ${groups.map((g, i) => {
+          const label = String.fromCharCode(65 + i);
+          const active = (groupId ?? ownGroupId) === g.id;
+          const picked = Object.keys(g.picks || {}).length;
+          return html`<button key=${g.id} type="button" role="tab" aria-selected=${active ? 'true' : 'false'}
+            class=${cx('draft-groups__tab', `draft-groups__tab--${i % 5}`, active && 'is-on', g.id === ownGroupId && 'is-mine')}
+            title=${g.id === ownGroupId ? t('我的卡池组 {g}', { g: label }) : t('查看卡池组 {g}', { g: label })}
+            onClick=${() => onGroup(g.id)}><b>${label}</b><span>${picked}/${g.order.length}</span></button>`;
+        })}
+      </div>` : null}
+      ${readOnly ? html`<p class="draft-groups__note"><${Icon} name="eye" />${t('只读：其他组的轮选不影响本组')}</p>` : null}
       <header class="spov__head">
         <div class="spov__titles">
-          <i class="spov__deco" aria-hidden="true"></i>
           <h2 class=${cx('spov__title', special && 'is-special')}><span class="spov__name">${sentText(sp.name, rawFam?.name, fam?.name) || fam?.name || t('机变')}</span><span class="spov__bar">|</span><span class="spov__desc"><${RichText} text=${sentText(sp.desc, rawFam?.desc, fam?.desc) || fam?.desc || t('选择一项')} /></span></h2>
           <p class="spov__sub">${timed ? (personal ? t('休整期结束时未选择将自动选定') : t('倒计时结束后仍未选定将自动分配')) : t('选择一项（无时间限制）')}${mine == null && myTurn ? t(' · 点击卡牌选中，再次点击确认') : ''}</p>
         </div>
         <div class="spov__turn">
-          ${personal ? html`<span class="spov__turntxt is-mine">${t('从候选中选择一项战术特训')}</span>`
+          ${sp.replacingCommand ? null : personal ? html`<span class="spov__turntxt is-mine">${sp.family === 'command' ? t('选择一项') : t('从候选中选择一项战术特训')}</span>`
             : mine != null ? html`<span class="spov__turntxt is-done"><${Icon} name="check" />${t('已完成选择')}</span>`
             : myTurn ? html`<span class="spov__turntxt is-mine">${t('当前轮到你决策')}</span>`
             : html`<span class="spov__turntxt is-other"><span class="spov__tw"><b>${turnName}</b><small>${t('正在决策…')}</small></span><${Icon} name="hourglass" /></span>`}
-          ${armed != null ? html`<${Button} variant="primary" size="lg" icon="check" class="spov__confirm" data-testid="sp-confirm"
+          ${armed != null && !sp.replacingCommand ? html`<${Button} variant="primary" size="lg" icon="check" class="spov__confirm" data-testid="sp-confirm"
               title=${armedName ? t('确认选择「{armedName}」（再次点击卡牌亦可）', { armedName }) : t('确认选择')} onClick=${onConfirm}>${t('确认选择')}<//>` : null}
-          ${timed ? html`<${Countdown} deadline=${pub?.deadline} total=${total ?? undefined} size="md" />` : null}
+          ${timed && ursus ? html`<${UrsusBanner} kind="ChoiceCounter" deadline=${deadline} total=${total} />`
+            : timed && !closure ? html`<${Countdown} deadline=${deadline} total=${total ?? undefined} size="md"
+              glyphs=${initial ? 'numfont' : 'seg'} gaugeBars=${initial ? 6 : undefined} />` : null}
         </div>
       </header>
       <div class=${cx('spov__grid', sp.cards.length <= 3 && 'spov__grid--3')}>
         ${sp.cards.map((card) => {
           const r = resolveSpCard(card, sp.family);
           const taker = card.takenBy ? players.get(card.takenBy) : null;
-          const can = cardPickable(sp, card, { myId, solo, busyIdx });
+          const can = cardPickable(sp, card, { myId, solo, busyIdx, readOnly });
           const busy = pickBusy(busyIdx, card, mine);
           const isArmed = can && armed === card.idx;
           const takerName = taker ? (card.takenBy === myId ? t('你') : taker.name) : null;
@@ -240,11 +312,12 @@ export function ChoiceView({ pub, sp, myId, solo, personal = false, busyIdx = nu
             ${card.soldOut && !taker ? html`<span class="spcard__busy" role="status">${t('库存不足')}</span>` : null}
             ${r.tier ? html`<${TierChip} tier=${r.tier} size="md" class="spcard__tier" />` : null}
             ${taker ? html`<span class="spcard__taker" title=${t('{name} 已选择', { name: taker.name })}><${PlayerAvatar} player=${taker} size="sm" /></span>` : null}
-            ${isArmed ? html`<span class="spcard__confirm" role="status"><span class="spcard__cbox"><${Icon} name="check" /></span><b>${t('确认选择')}</b><small>${t('再次点击')}</small></span>` : null}
+            ${isArmed ? html`<span class="spcard__confirm" role="status">${sp.replacingCommand ? html`<${Icon} name="check" />` : null}<b>${t('确认选择')}</b>${sp.replacingCommand ? null : html`<small>${t('再次点击')}</small>`}</span>` : null}
             ${busy ? html`<span class="spcard__busy" role="status">${t('选择中')}</span>` : null}
           </button>`;
         })}
       </div>
     </div>
+    ${onToggle && decision ? html`<${DecisionToggle} onToggle=${onToggle} />` : null}
   </div>`;
 }

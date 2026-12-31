@@ -10,6 +10,8 @@
 //     frozen at the pause moment (`frozenNow`).
 
 import { PHASE } from '../../../shared/constants.js';
+import { t } from '../../../shared/i18n.js';
+import { RANDOM_MODE, RANDOM_MODE_NAME } from '../../../shared/randomMode.js';
 
 const isObj = (v) => !!v && typeof v === 'object';
 const BOSS_PHASES = new Set([PHASE.FINAL_ASSAULT, PHASE.HIDDEN_CORE]);
@@ -105,4 +107,24 @@ export function frozenNow(pub, now, seenAt = null) {
 export function remainAt(deadline, now) {
   if (!(Number.isFinite(deadline) && deadline > 0) || !Number.isFinite(now)) return null;
   return Math.max(0, Math.ceil((deadline - now) / 1000));
+}
+
+export function speedVoteTip({ on, want, mine, n, needed }) {
+  const undo = mine ? t('，再点撤回同意') : '';
+  if (on) return want
+    ? t('战斗 2 倍速已开启（{n}/{needed} 人同意）{undo}', { n, needed, undo })
+    : t('同意人数不足，下一回合起恢复正常速度（{n}/{needed}）', { n, needed });
+  return want
+    ? t('已达成 {n}/{needed}，下一回合的战斗起 2 倍速', { n, needed })
+    : t('投票开启战斗 2 倍速：{needed} 人同意后生效（当前 {n}/{needed}）{undo}', { n, needed, undo });
+}
+
+export function firepowerTip(pub) {
+  const { firepower, shop, multipliers, finalLevel } = RANDOM_MODE;
+  return t('{mode} · {variant}：{rounds} 回合 · 干员生命/攻击/防御 ×{allyAtk} · 技力恢复加速 {sp}%（原生技能轴） · 再部署时间减少 {redeploy}% · 部署上限 9 人 · 盲盒 {choices} 选 1、{level} 级商店、{funds} 资金开局 · 随机悬赏 BOSS 与复合怪潮 · 阶段质变三选一 · 盟约无上限叠层 · 每回合随机效果 · 终局领袖关卡 {seconds} 秒限时', {
+    mode: t(RANDOM_MODE_NAME), variant: pub.variant === 'endurance' ? t('持久鏖战') : t('快速突袭'),
+    rounds: pub.lastRound, allyAtk: multipliers.allyAtk,
+    sp: Math.round((firepower.spRecoveryMul - 1) * 100), redeploy: Math.round((1 - firepower.redeployMul) * 100),
+    choices: shop.revealChoices, level: shop.startLevel, funds: shop.startFunds, seconds: finalLevel.seconds,
+  });
 }

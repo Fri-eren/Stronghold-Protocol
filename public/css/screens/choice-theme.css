@@ -1,0 +1,12 @@
+/* The followers' two-card layout is independent of the dice's three-card layout. */
+.gm.has-spdraft .spov--command .spov__grid { flex:1; width:100%; margin:0; padding:8px; gap:20px; grid-template-columns:repeat(2,minmax(0,1fr)); grid-template-rows:minmax(0,1fr); align-content:stretch; }
+.gm.has-spdraft .spov--command .spcard { min-height:0; padding:14px; gap:12px; }
+.gm.has-spdraft .spov--command .spcard__head { height:auto; margin:0; gap:12px; }
+.gm.has-spdraft .spov--command .spcard__icon { width:52px; height:52px; }
+.gm.has-spdraft .spov--command .spcard__name { font-size:18px; }
+.gm.has-spdraft .spov--command .spcard__desc { flex:1; min-height:0; margin:0; display:block; overflow-y:auto; font-size:clamp(13px,1.2vw,18px); line-height:1.5; -webkit-line-clamp:unset; }
+.gm .spov--command .spov__desc { max-width:36em; font-size:clamp(11px,1.3vw,18px); }
+
+html[data-ui-profile="closure"] .spov--replace-command { --command-choice-accent: #59f3fe; }
+html[data-ui-profile="ursus"] .spov--replace-command { --command-choice-accent: var(--iron-accent, #cd7870); }
+

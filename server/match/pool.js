@@ -21,32 +21,98 @@
 // the promotion reward and random grants pass diyStockEntries (the roll's own tier, DESIGN §30.23). Weighted by its
 // copies like any chess, drawn by that player only.
 
+import { poolGroupSizes, poolCopyScale } from '../../shared/playerCapacity.js';
+import { operatorBondBanned } from '../../shared/bondBans.js';
+
+/** Groups are assigned by occupied seat order at match start and never reshuffled after eliminations. */
+export function createPoolGroups(gd, players, opts = {}) {
+  const sorted = players.slice().sort((a, b) => a.seat - b.seat);
+  const sharedEquipment = gd.economy.regulationEquipmentStock === true ? new SharedItemPool(gd, () => sorted) : null;
+  let offset = 0;
+  return poolGroupSizes(sorted.length).map((size, i) => {
+    const members = sorted.slice(offset, offset + size);
+    const playerIds = members.map((p) => p.playerId);
+    offset += size;
+    const scale = poolCopyScale(size);
+    const operatorScale = gd.economy.fixedOperatorPoolSize === true ? 1 : scale;
+    return { id: i + 1, playerIds, scale, pool: new SharedPool(gd, { ...opts, scale: operatorScale }),
+      itemPool: sharedEquipment || new SharedItemPool(gd, () => members, { scale }) };
+  });
+}
+
+/**
+ * Assign the occupied seat numbers of a new match at random (4-player-and-up rooms, `Match` seat shuffle): the draft
+ * order, the pool groups of 6+ and the boss pairing follow the seats, so no table can choose them by clicking a seat
+ * first. `rng` is the match seed's `seats` stream; a restore keeps the seats its checkpoint carries.
+ * @param {{ seat: number }[]} seats @param {{ shuffle?: (a: any[]) => any[] } | null} rng
+ */
+export function shuffleSeats(seats, rng) {
+  if (!Array.isArray(seats) || seats.length < 2 || !rng || typeof rng.shuffle !== 'function') return seats;
+  const nums = rng.shuffle(seats.map((s) => s.seat));
+  seats.forEach((s, i) => { s.seat = nums[i]; });
+  return seats;
+}
+
 /**
  * Per-match disabled bond set D and banned chess (research 01 A2): D = uniform sample of `core` core bonds and `addon`
  * add-on bonds among weight > 0 bonds that are active in the mode. A visible chess is banned iff every one of its
  * bonds is in D ∪ mode.inactiveBondIds.
+ *
+ * 第三期 replaces both halves of that rule (config.bondBans, shared/bondBans.js): the core bonds are the official two
+ * groups with one cancelled (half of the eligible core bonds, rounded up — 10 → 5, 标准/极速 8 → 4), the add-on count
+ * comes from the rule (5, [ASSUMED]: community measurement; the client mode tables carry no number), and an operator
+ * leaves by the "core first" rule — a greyed core bond removes every operator of it, and only an operator without a
+ * core bond falls back to "all of its add-on bonds greyed".
  * @param {import('./gamedata.js').GameData} gd
  * @param {Function} rng seeded rng (createRng)
  * @returns {{ drawn: string[], staticOff: string[], banned: string[] }}
  */
 export function drawDisabledBonds(gd, rng) {
-  const { core: nCore, addon: nAddon } = gd.bans(gd.difficulty);
-  const staticOff = [...gd.modeInactiveBonds].filter((b) => gd.bond(b)).sort();
+  const staticOff = (Array.isArray(gd.mode.inactiveBondIds) ? gd.mode.inactiveBondIds : []).filter((b) => gd.bond(b)).sort();
+  const staticSet = new Set(staticOff);
   const eligible = gd.bondIds.filter((b) => {
     const bond = gd.bond(b);
-    return bond && Number(bond.weight) > 0 && !gd.modeInactiveBonds.has(b);
+    return bond && Number(bond.weight) > 0 && !staticSet.has(b);
   });
-  const core = eligible.filter((b) => gd.bond(b).isCore);
-  const addon = eligible.filter((b) => !gd.bond(b).isCore);
-  const drawn = [...sample(core, nCore, rng), ...sample(addon, nAddon, rng)].sort();
+  const isCore = (b) => !!gd.bond(b)?.isCore;
+  const core = eligible.filter(isCore);
+  const addon = eligible.filter((b) => !isCore(b));
+  const { core: nCore, addon: nAddon } = gd.bans(gd.difficulty);
+  let drawn;
+  let choice = null;
+  if (gd.regulationBondDraw) {
+    // 规程（0.4.0 上游同一实现）：单人把可用核心随机分成两组（各 floor(n/2)，奇数余数保持激活），由玩家选一组；
+    // 同盟按 config.bans 的核心数禁掉（标准 0/8、险境以上 5/10）；附加盟约两边都按 config.bans 抽（2 或 5）。
+    const half = Math.floor(core.length / 2);
+    const shuffled = sample(core, core.length, rng);
+    if (gd.isSolo) {
+      choice = { groups: [shuffled.slice(0, half), shuffled.slice(half, half * 2)], picked: null };
+      drawn = sample(addon, nAddon, rng).sort();
+    } else {
+      drawn = [...shuffled.slice(0, nCore), ...sample(addon, nAddon, rng)].sort();
+    }
+  } else {
+    drawn = [...sample(core, nCore, rng), ...sample(addon, nAddon, rng)].sort();
+  }
   const off = new Set([...drawn, ...staticOff]);
+  return { drawn, staticOff, banned: bannedChessFor(gd, off), ...(choice ? { choice } : {}) };
+}
+
+/**
+ * The visible chess a match removes from every pool under the disabled-bond set `off` (shared/bondBans.js
+ * operatorBondBanned: "all bonds" for 第一、二期, "core first" for 第三期).
+ * @param {import('./gamedata.js').GameData} gd
+ * @param {Set<string>} off disabled bond ids (drawn + the mode's static list)
+ * @returns {string[]}
+ */
+export function bannedChessFor(gd, off) {
+  const rule = gd.bondBanRule;
+  const isCore = (b) => !!gd.bond(b)?.isCore;
   const banned = [];
   for (const id of gd.visibleChess) {
-    const c = gd.chess(id);
-    const bonds = Array.isArray(c.bonds) ? c.bonds : [];
-    if (bonds.length > 0 && bonds.every((b) => off.has(b))) banned.push(id);
+    if (operatorBondBanned(gd.chess(id)?.bonds, off, rule, isCore)) banned.push(id);
   }
-  return { drawn, staticOff, banned };
+  return banned;
 }
 
 function sample(arr, n, rng) {
@@ -58,20 +124,29 @@ function sample(arr, n, rng) {
 export class SharedPool {
   /**
    * @param {import('./gamedata.js').GameData} gd
-   * @param {{ banned?: Iterable<string> }} [opts]
+   * @param {{ banned?: Iterable<string>, scale?: number }} [opts]
    */
-  constructor(gd, { banned = [] } = {}) {
+  constructor(gd, { banned = [], scale = 1 } = {}) {
     this.gd = gd;
+    this.scale = Number.isFinite(scale) && scale > 0 ? scale : 1;
     const ban = new Set(banned);
     /** @type {Map<string, { cap: number, left: number, tier: number }>} */
     this.entries = new Map();
     for (const id of gd.visibleChess) {
       if (ban.has(id)) continue;
-      const cap = gd.poolCopies(id);
+      const tier = gd.tierOf(id);
+      const scaled = gd.poolCopies(id) * this.scale;
+      // Preserve the five-player tier III floor rule against the current co-op baseline (36 * 1.25 = 45).
+      const cap = Math.max(0, this.scale === poolCopyScale(5) && tier === 3 ? Math.floor(scaled) : Math.ceil(scaled));
       if (cap <= 0) continue;
-      this.entries.set(id, { cap, left: cap, tier: gd.tierOf(id) });
+      this.entries.set(id, { cap, left: cap, tier });
     }
     this.banned = [...ban].sort();
+    /**
+     * Moves whenever a `left` count moves. The counts are persisted (snapshot.js `doc.poolLeft`), so the persistence
+     * version reads this instead of walking the entries (perf/state-sync priority 3).
+     */
+    this.revision = 0;
   }
 
   /** Whether a base chess is part of this match's pool (visible, not banned). */
@@ -84,7 +159,7 @@ export class SharedPool {
     const e = this.entries.get(baseId);
     if (!e || !(n > 0)) return 0;
     const k = overdraw ? Math.floor(n) : Math.min(Math.max(0, e.left), Math.floor(n));
-    e.left -= k;
+    if (k > 0) { e.left -= k; this.revision++; }
     return k;
   }
 
@@ -93,7 +168,7 @@ export class SharedPool {
     const e = this.entries.get(baseId);
     if (!e || !(n > 0)) return 0;
     const k = Math.min(e.cap - e.left, Math.floor(n));
-    e.left += k;
+    if (k > 0) { e.left += k; this.revision++; }
     return k;
   }
 
@@ -149,11 +224,8 @@ export class SharedPool {
   /**
    * Item roll for the shop's item slot: tier by the chess tier shares at this level, uniform item within the tier,
    * falling back to lower tiers when a tier has no item. Returns an item id or null.
-   * `bias` (shopBias bondBias): a Set of active bond ids. A tier is drawn from items whose giveBondId is in that set
-   * when any remain after the stock gate; an empty filtered tier falls back to the official list of that tier.
-   * null or an empty Set keeps today's rng (one draw for the tier, one for the pick). Bias never grants an item.
    */
-  rollItem(rng, maxTier, stock = null, bias = null) {
+  rollItem(rng, maxTier, stock = null) {
     const shares = this.tierShares(maxTier);
     const tiers = Object.keys(shares).map(Number).sort((a, b) => a - b);
     let tier = null;
@@ -164,26 +236,13 @@ export class SharedPool {
     } else {
       tier = 1 + Math.floor(rng() * Math.max(1, maxTier));
     }
-    const useBias = bias instanceof Set && bias.size > 0;
-    const gated = (t) => (this.gd.shopItemsByTier[t] || []).filter((id) => !stock || stock.canGain(id));
-    const pick = (list) => (stock ? stock.pick(rng, list) : list[Math.floor(rng() * list.length)]);
-    const choose = (t) => {
-      const list = gated(t);
-      if (!list.length) return null;
-      if (!useBias) return pick(list);
-      const biased = list.filter((id) => {
-        const rec = this.gd.item(id);
-        return !!(rec && typeof rec.giveBondId === 'string' && bias.has(rec.giveBondId));
-      });
-      return pick(biased.length ? biased : list);
-    };
     for (let t = tier; t >= 1; t--) {
-      const id = choose(t);
-      if (id) return id;
+      const list = (this.gd.shopItemsByTier[t] || []).filter(id => !stock || stock.canGain(id));
+      if (list.length) return stock ? stock.pick(rng, list) : list[Math.floor(rng() * list.length)];
     }
     for (let t = tier + 1; t <= 6; t++) {
-      const id = choose(t);
-      if (id) return id;
+      const list = (this.gd.shopItemsByTier[t] || []).filter(id => !stock || stock.canGain(id));
+      if (list.length) return stock ? stock.pick(rng, list) : list[Math.floor(rng() * list.length)];
     }
     return null;
   }
@@ -212,21 +271,31 @@ export class SharedPool {
  * 2026-10-14 (#624). [ASSUMED] An item that is consumed, destroyed or removed by elimination no longer occupies
  * stock, consistently with the video's ownership model; this is not a per-match purchase limit. */
 export class SharedItemPool {
-  constructor(gd, players) {
+  constructor(gd, players, { scale = 1 } = {}) {
     this.gd = gd;
     this.players = players;
+    this.scale = Number.isFinite(scale) && scale > 0 ? scale : 1;
     /** @type {Map<string, number>} base id → copies taken past the cap by an already-displayed card */
     this.debt = new Map();
   }
-  cap(id) { return this.gd.itemPoolCopies(id); }
+  cap(id) {
+    const cap = this.gd.itemPoolCopies(id);
+    return cap == null ? null : Math.ceil(cap * this.scale);
+  }
   need(id) { return this.gd.isGolden(id) ? 2 : 1; }
+  /** Server-owned provenance (acquireItem `fromPool:false`): a console or passive grant holds zero copies. Old records
+   *  without it keep the original 1/2-copy occupancy. */
+  occupied(piece) {
+    const full = this.need(piece.id), copies = piece.itemPoolCopies;
+    return Number.isInteger(copies) && copies >= 0 && copies <= full ? copies : full;
+  }
   held(id) {
     const base = this.gd.baseIdOf(id);
     let count = 0;
     const see = p => {
       if (!p) return;
-      if (p.kind === 'item' && this.gd.baseIdOf(p.id) === base) count += this.need(p.id);
-      for (const item of p.items || []) if (this.gd.baseIdOf(item.id) === base) count += this.need(item.id);
+      if (p.kind === 'item' && this.gd.baseIdOf(p.id) === base) count += this.occupied(p);
+      for (const item of p.items || []) if (this.gd.baseIdOf(item.id) === base) count += this.occupied(item);
     };
     for (const ps of this.players()) {
       for (const p of ps.hand) see(p);
@@ -261,8 +330,9 @@ export class SharedItemPool {
   }
   /** Stock gates eligibility, not probability: retain the existing uniform item draw or explicit data weights.
    * The measured stock table alone does not establish shop probabilities. */
-  pick(rng, ids, weights = null) {
-    const list = [...new Set(ids)].filter(id => this.canGain(id));
+  pick(rng, ids, weights = null, { ignoreStock = false } = {}) {
+    // A garrison passive's own roll may draw an item whose shared stock is exhausted (it holds no copies when granted).
+    const list = [...new Set(ids)].filter(id => ignoreStock || this.canGain(id));
     const pairs = list.map(id => [id, weights ? Math.max(0, Number(weights.get(id)) || 0) : 1]);
     const total = pairs.reduce((n, p) => n + Math.max(0, p[1]), 0);
     if (!(total > 0)) return null;

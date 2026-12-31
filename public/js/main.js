@@ -16,6 +16,21 @@
 // A `welcome` with a NEW playerId (the server restarted / the session expired) while a room or match was on screen:
 // toast 「服务器会话已重置，上一局模拟已结束」 (store.js sessionResetNotice) and return to the lobby with nothing stale.
 //
+// CDN 配置由服务端在请求时生成（/js/asset-cdn.js，取 SP_ASSETS_CDN / SP_DATA_CDN）。这里先把它挂到
+// globalThis.__spAssetCdn 上，resourceUrl / 资源预载 / 渲染层再读；构建时该模块由 vite external 保持外部同源 URL。
+import('/js/asset-cdn.js').then((m) => {
+  if (globalThis.__spAssetCdn) return;
+  const base = String(m.ASSETS_CDN || '').replace(/\/+$/, '');
+  const dataBase = String(m.DATA_CDN || '').replace(/\/+$/, '');
+  // 每文件指纹清单（服务端给的 `?v=<tag>`）：落地后 resourceUrl 会给每个素材补 `?v=<哈希>`，
+  // 内容不变 URL 不变，CDN 与浏览器都按文件缓存。取不到就一直用不带版本的同源地址。
+  const manifest = String(m.ASSETS_MANIFEST || '');
+  if (base || dataBase || manifest) globalThis.__spAssetCdn = { base, dataBase, version: globalThis.__spAssetVersion || '', manifest };
+  if (manifest && !globalThis.__spManifestReady) {
+    globalThis.__spManifestReady = fetch(manifest).then((r) => (r.ok ? r.json() : null), () => null);
+  }
+}).catch(() => { /* 没有该模块（静态托管）时保持同源路径 */ });
+
 // Shared modules are imported relatively ('../../shared/…' resolves to /shared/… in the browser).
 // Multi-device support (ui/device.js + css/devices.css): feature classes on <html>, no page zoom, safe areas, rotation
 // re-layout; ui/compat.js polyfills are imported before anything else.
@@ -31,9 +46,15 @@
 // Cosmetic plugins (DESIGN §32 P1a): installContent (content.js) lays the room's visual set and the player's personal
 // plugins over the art manifest every screen reads. Gameplay plugins (§32.6): installContentSet (content.js) downloads and
 // checks a room's content set and makes it the data every screen and the battle runner read.
+// Official versions (DESIGN §35.23, versions.js): welcome.versions turns the lobby's version switch on; installContentSet
+// also loads and checks the version the page shows (the lobby's choice, a room's version). A room whose version changes
+// while a result is on screen drops that result (the server dropped the room's replay: its chess ids are the old
+// version's), and a result that arrives after the room is gone keeps the version its frames name (m.result / m.public
+// `version`, versions.js matchFrameVersion), also on a freshly loaded page that never saw the room.
 
 // Polyfills first (older Safari / Firefox ESR): every module evaluated after this one sees them.
 import './ui/compat.js';
+import { startUITheme } from './ui/uiThemes.js';
 import { render } from '../vendor/preact.module.js';
 import { useErrorBoundary } from '../vendor/hooks.module.js';
 import { html, UiHosts, Button, MicroLabel, closeAllDialogs } from './ui/components.js';
@@ -41,28 +62,45 @@ import { ConnectionBanner } from './ui/connBanner.js';
 import { ToastHost, toast, toastError, describeError } from './ui/toasts.js';
 import { net, identity, NetError } from './net.js';
 import { store, useStore, emptyMatch, selectRoute, sessionResetNotice, isSpectating } from './store.js';
-import { data } from './data.js';
+import { data, getChess } from './data.js';
+import { assets } from './assets.js';
+import { bindResourceCombat } from './resources/combat.js';
+import { matchResourceUrls } from './resources/schedule.js';
 import { GAME_FILES } from './ui/gameComponents.js';
-import { TitleScreen, sanitizeName } from './screens/title.js';
-import { LobbyScreen, rememberRoom, parseRoomParam, joinKnown } from './screens/lobby.js';
+import { TitleScreen, sanitizeName, isValidName } from './screens/title.js';
+import { startAccounts, refreshAccount } from './ui/accounts.js';
+import { startCloudStats, scheduleUpload } from './ui/cloudStats.js';
+import { subscribeStats } from './ui/stats.js';
+import { LobbyScreen, rememberRoom, parseRoomParam } from './screens/lobby.js';
 import { RoomScreen, TrustedNotice } from './screens/room.js';
+import { setSoloStartPreparation } from './ui/soloStart.js';
 import { GameScreen } from './screens/game.js';
+import { preloadBootArt } from './ui/protocolBoot.js';
 import { audio, installAudio } from './audio.js';
-import { settingsStore } from './ui/settings.js';
+import { settingsStore, useSettings, updateSettings } from './ui/settings.js';
+import { installLobbyMedia } from './ui/lobbyMedia.js';
 import { GuideHost } from './ui/guide.js';
-import { installDeviceSupport } from './ui/device.js';
-import { registerImportedAssetWorker } from './assetCache.js';
+import { installDeviceSupport, FullscreenPrompt, useFullscreen, useScreenWakeLock } from './ui/device.js';
+import { isCombatPhase } from './ui/gameLogic/phases.js';
 import { LoadoutHost } from './screens/loadout.js';
-import { StatsHost } from './screens/stats.js';
+import { StatsHost, useStatsOpen } from './screens/stats.js';
+import { CoveredVersionVote } from './ui/versionVote.js';
 import { installRehearsal } from './battle/rehearsal.js';
+import { startFriends } from './ui/friends.js';
 import { recordResult, installStatsRecorder } from './ui/stats.js';
-import { installLoadoutSync, installOwnershipSync, installDiySync, installSkinsSync } from './ui/loadoutSync.js';
+import { installLoadoutSync, installOwnershipSync, installDiySync, installCardSync, installSettingsViews, loadoutStore } from './ui/loadoutSync.js';
+import { equippedSkinKeys, installSkinsSync, loadEquippedSkinKeys, skinsStore } from './ui/skins.js';
 import { startBuildGuard } from './ui/buildGuard.js';
+import { AnnouncementBanner } from './ui/announcement.js';
+import { ResourceHost } from './ui/resourcePanel.js';
+import { ResourceNotice, maybeOpenResourceNotice } from './ui/resourceNotice.js';
+import { ERR, MAX_SEATS } from '../../shared/constants.js';
 import { initLang, useLang, tickerText } from './ui/lang.js';
 import { t, N_, translateWire } from '../../shared/i18n.js';
 import { recordError, installTrafficMeter } from './diag.js';
 import { installContent, installContentSet } from './content.js';
 import { cosmetics } from './cosmetics.js';
+import { sanitizeVersions, roomVersion, isDefaultVersion, matchFrameVersion } from './versions.js';
 
 const RESTORE_GRACE_MS = 1500;
 const JOIN_DELAY_MS = 350;
@@ -117,7 +155,7 @@ function schedulePendingJoin() {
     }
     joinInFlight = true;
     try {
-      await joinKnown('room.join', code);
+      await net.request('room.join', { code });
     } catch (err) {
       toastError(err);
     } finally {
@@ -149,7 +187,7 @@ function backToLobby() {
   clearTimeout(restoreTimer);
   const s = store.get();
   if (s.room || s.match.public) closeAllDialogs();
-  store.set({ room: null, match: emptyMatch(), ticker: [], emotes: [] });
+  store.set({ room: null, matchmaking: null, match: emptyMatch(), ticker: [], emotes: [], chat: { ...store.get().chat, messages: [] } });
   store.patch('ui', { restoring: false });
 }
 
@@ -157,6 +195,7 @@ function backToLobby() {
 const pluginCount = (content) => (content && Number.isInteger(content.plugins) && content.plugins > 0 ? content.plugins : 0);
 
 function onWelcome(msg) {
+  store.patch('chat', { enabled: msg.chatEnabled === true });
   identity.saveToken(msg.token);
   identity.rememberMatch(null);
   const prev = store.get();
@@ -171,10 +210,16 @@ function onWelcome(msg) {
     installedPlugins: pluginCount(msg.content),
     installedNotices: msg.content?.notices === true,
     testMode: msg.testMode === true,
+    // the official versions the server enables (protocol §2; absent: the switch is off — versions.js)
+    versions: sanitizeVersions(msg.versions),
+    // 大厅交流: the server-wide chat lines a welcome replays (ui/serverChat.js)
+    lobbyChat: { messages: Array.isArray(msg.lobbyChat) ? msg.lobbyChat : [] },
   });
   welcomeAt = Date.now();
 
-  if (prevId != null && prevId !== msg.playerId) {
+  if (msg.takeoverFrom === prevId && prevId != null) {
+    toast(t('你已接管AI席位，资金、阵容与席位已保留'), 'info');
+  } else if (prevId != null && prevId !== msg.playerId) {
     // A brand-new server session (the server restarted — crashed / killed, so no room.closed arrived — or this session
     // expired on it): whatever we showed before is gone — back to the lobby cleanly and say why.
     const notice = sessionResetNotice(prev, msg.playerId);
@@ -208,12 +253,16 @@ function onRoomState(msg) {
     return;
   }
   const prevRoom = store.get().room;
-  // A (new) match starts: forget the previous match's state so stale results never show.
+  // A (new) match starts: forget the previous match's state so stale results never show. The chat is NOT cleared: the
+  // room chat and the match chat are one stream (房间交流同步到对局交流), and its history rides m.chatState.
   if (room.inMatch && !(prevRoom && prevRoom.inMatch && prevRoom.code === room.code)) store.set({ match: emptyMatch() });
-  store.set({ room });
+  // The room switched its version (DESIGN §35.23): a result still on screen (a settlement, a spectator's view) names the old
+  // version's chess ids, and the server dropped the room's replay — it closes, back to the room.
+  else if (prevRoom && prevRoom.code === room.code && !room.inMatch && roomVersion(prevRoom) !== roomVersion(room) && store.get().match.public) store.set({ match: emptyMatch() });
+  store.set({ room, matchmaking: room.matchmaking ? store.get().matchmaking : null });
   identity.rememberMatch(room.inMatch && seats.some((seat) => seat?.playerId === myId)
     ? { name: store.get().me.name, code: room.code || '' } : null);
-  if (room.mode === 'coop' && typeof room.code === 'string') rememberRoom(room.code, room.test === true);
+  if (room.mode === 'coop' && typeof room.code === 'string') rememberRoom(room.code);
   maybeFinishRestore();
 }
 
@@ -221,27 +270,52 @@ const CLOSE_REASON = {
   // 'timeout' = this player was removed after staying disconnected past the lobby grace (server/lobby.js)
   host_left: N_('创建者已离开，同盟已解散'), timeout: N_('由于长时间断开连接，你已离开同盟'), empty: N_('同盟已解散'),
   kicked: N_('你已被移出同盟'), ended: N_('模拟已结束'), expired: N_('同盟已过期'), shutdown: N_('服务器维护中，同盟已关闭'),
+  admin: N_('管理员已关闭该同盟'), matchmaking_failed: N_('匹配未能启动，已返回大厅'),
+  capacity: N_('服务器房间容量紧张，离线同盟已被回收，请重新创建或加入同盟'),
 };
 
 function wireNet() {
   net.on('status', (snap) => {
+    if (snap.status !== 'online') store.set({ matchmaking: null });
     const cur = store.get().connection;
     store.set({
       connection: {
         status: snap.status, ping: snap.ping, attempt: snap.attempt, retryAt: snap.retryAt,
-        lastError: snap.lastError, everOnline: cur.everOnline || snap.status === 'online',
+        lastError: snap.lastError, gateRequired: snap.gateRequired, everOnline: cur.everOnline || snap.status === 'online',
       },
     });
   });
   net.on('clock', (c) => store.set({ clock: { offset: c.offset, rtt: c.rtt, synced: c.synced } }));
   net.on('welcome', onWelcome);
   net.on('helloError', (err) => {
+    if (err.code === ERR.NICKNAME_SENSITIVE) {
+      identity.setEntered(false);
+      store.set((s) => ({ session: { ...s.session, entered: false } }));
+    }
     if (err.code === 'SESSION_IN_USE') identity.rejectToken();
+    // An operator ended this session (ban / password reset / deletion): the cookie names nobody on the server now, so
+    // drop the local account too — otherwise the title and the seat cards keep showing an identity nobody honours.
+    if (err.code === ERR.ACCOUNT_BANNED || err.code === ERR.ACCOUNT_SESSION_ENDED) refreshAccount().catch(() => {});
     toastError(err);
   });
   net.on('replaced', () => toast(t('该身份已在其他页面登录，本页已断开'), 'warn', { ttl: 6000 }));
   net.on('unhandledError', (err) => toastError(err));
   net.on('room.state', onRoomState);
+  // 0.3.1 alliance queue (server/matchmaking.js): `queue.state` is a complete ticket snapshot, never a delta.
+  // The hub screens read one shape — { status: 'searching', players, target, joinedAt } — so the mapping lives here:
+  // `waitingCount` is the pool the ticket waits in (its own party included) and `required` is that pool's capacity.
+  // An offer rides the same shape plus { offerId, accepted }: 确认入场 answers queue.accept.
+  net.on('queue.state', (msg) => {
+    // 出价时池里已经没有等待人数（waitingCount 只在 queued 帧上），用 required 报「一组已凑满」。
+    const queue = { ...payload(msg), status: 'searching',
+      players: msg.waitingCount ?? (msg.state === 'offered' ? msg.required : null) ?? msg.partySize ?? 1,
+      target: msg.required || MAX_SEATS };
+    if (msg.state === 'queued' || msg.state === 'offered') { store.set({ matchmaking: queue }); return; }
+    store.set({ matchmaking: null });
+    // allocation_failed / allocation_timeout: the group was formed but the room could not be committed; the
+    // original party (if any) is intact and the player is back in the lobby — say so instead of dropping silently.
+    if (msg.reason === 'allocation_failed' || msg.reason === 'allocation_timeout') toast(t('匹配未能启动，已返回大厅'), 'warn');
+  });
   net.on('room.closed', (msg) => {
     backToLobby();
     const known = Object.hasOwn(CLOSE_REASON, String(msg.reason)) ? CLOSE_REASON[msg.reason] : null;
@@ -255,13 +329,23 @@ function wireNet() {
   });
   net.on('m.field', (msg) => store.patch('match', { field: payload(msg) }));
   net.on('m.result', (msg) => {
-    const res = payload(msg);
-    store.patch('match', { result: res });
+    const result = payload(msg);
+    store.patch('match', { result });
     // 本机统计 (PR #323): every arrival, including the lobby's result replay after a reconnect / reload —
     // replays dedupe by content id inside recordResult (spectator seats' copies build no record at all)
     // (`vs`: the room's cosmetic plugins, recorded — such a match still counts as the original game: ui/stats.js)
     // (`content`: the room's content set when it played gameplay plugins — such a match is unofficial: ui/stats.js)
-    if (store.get().room?.test !== true && store.get().match.public?.test !== true) recordResult(res, { myId: store.get().me.playerId, roomMode: store.get().room?.mode ?? null, vs: store.get().room?.content?.vs ?? null, content: store.get().room?.content ?? null, now: Date.now() });
+    // (`version`: the official version the match played, DESIGN §35.23 — the room's, or the result's own `version` when
+    // it arrives after the room is gone, also to a freshly loaded page; only a non-default one is written)
+    const s = store.get();
+    const version = s.room ? roomVersion(s.room) : matchFrameVersion({ result, public: s.match.public });
+    recordResult(result, { myId: s.me.playerId, roomMode: s.room?.mode ?? null, vs: s.room?.content?.vs ?? null, content: s.room?.content ?? null, version: isDefaultVersion(version) ? null : version, now: Date.now() });
+  });
+  // 投票移出 / 挂机移出 (server/match/match/kickVote.js): this seat left the match; the page returns to the lobby
+  net.on('m.removed', async (msg) => {
+    const rounds = Number.isInteger(msg.rounds) && msg.rounds > 0 ? msg.rounds : 2;
+    try { await net.request('room.leave', {}); } catch { /* already out of the room */ }
+    toast(msg.reason === 'kicked' ? t('你掉线期间被队友投票移出了对局') : t('连续 {n} 回合没有任何操作，你已被移出对局', { n: rounds }), 'warn', { ttl: 10000 });
   });
   net.on('m.toast', (msg) => {
     const kind = ['info', 'success', 'warn', 'error'].includes(msg.kind) ? msg.kind : 'info';
@@ -274,13 +358,42 @@ function wireNet() {
     // type, player + the round it came in: a BOSS_HIT line is dropped once its boss round is over and superseded by the
     // same player's next one (ui/ticker.js tickerLineLive / tickerSupersedes)
     const type = typeof msg.type === 'string' ? msg.type : null;
+    const damageRank = type === 'BOSS_HIT' ? Number(/^comment_boss_hit_([123])$/.exec(msg.id)?.[1]) || 0 : 0;
     const playerId = typeof msg.playerId === 'string' ? msg.playerId : null;
     // its broadcast priority: the strip plays the highest first (ui/ticker.js enqueueTickerLines)
     const priority = Number.isFinite(msg.priority) ? msg.priority : 0;
-    store.set((s) => ({ ticker: [...s.ticker.slice(-(TICKER_KEEP - 1)), { id: ++seq, text, at: Date.now(), type, playerId, round: s.match?.public?.round ?? null, priority }] }));
+    store.set((s) => ({ ticker: [...s.ticker.slice(-(TICKER_KEEP - 1)), { id: ++seq, text, at: Date.now(), damageRank, type, playerId, round: s.match?.public?.round ?? null, priority }] }));
+  });
+  net.on('m.chatState', (msg) => {
+    const remaining = Math.max(0, Number(msg.mutedUntil) - Number(msg.serverTime));
+    store.patch('chat', { enabled: msg.enabled === true, mutedUntil: Number(msg.mutedUntil) || 0,
+      deadline: performance.now() + (Number.isFinite(remaining) ? remaining : 0),
+      ...(Array.isArray(msg.messages) ? { messages: msg.messages.slice(-50) } : {}) });
+  });
+  net.on('m.chat', (msg) => {
+    // a text line or a recorded emote (房间交流 remembers emotes too; both are chat history entries)
+    const isText = typeof msg.text === 'string';
+    const isEmote = typeof msg.emote === 'string' && !!msg.emote;
+    if ((!isText && !isEmote) || typeof msg.name !== 'string') return;
+    store.set((s) => ({
+      chat: { ...s.chat, messages: [...s.chat.messages.filter(m => m.id !== msg.id).slice(-49), payload(msg)] },
+      // Only live text broadcasts become avatar bubbles. Resynced history must never pop up again.
+      ...(isText && !s.chat.messages.some(m => m.id === msg.id) ? {
+        emotes: [...s.emotes.slice(-(EMOTE_KEEP - 1)), { seq: ++seq, playerId: msg.playerId, text: msg.text, at: Date.now() }],
+      } : {}),
+    }));
   });
   net.on('m.emote', (msg) => {
     store.set((s) => ({ emotes: [...s.emotes.slice(-(EMOTE_KEEP - 1)), { seq: ++seq, playerId: msg.playerId, id: msg.id, at: Date.now() }] }));
+  });
+
+  // 大厅交流 (server-wide lobby chat): one line from any connected player of this server.
+  net.on('m.lobbyChat', (msg) => {
+    store.set((s) => {
+      const list = Array.isArray(s.lobbyChat?.messages) ? s.lobbyChat.messages : [];
+      if (list.some((m) => m && m.id === msg.id && m.playerId === msg.playerId)) return {};
+      return { lobbyChat: { messages: [...list.slice(-49), payload(msg)] } };
+    });
   });
 
   // Entering (title → lobby) while already online also needs the deep-link join.
@@ -296,14 +409,35 @@ function wireNet() {
 
 /**
  * Download every data file of the match UI (gameComponents GAME_FILES: operators, skills, bonds, items, enemies, 特质 …)
- * in the background once the player is in a room — a match is near (the lobby alone never downloads them). The game's
+ * and the pre-game sprites in the background once the player is in a room — a match is near (the lobby alone never
+ * downloads them). The game's
  * texts are static data loaded once per page — never fetched during a match — and the match screen waits for these
  * files, so with them warmed it opens at once and no text ever appears late (user playtest #3 item 9). Idempotent (the
  * data store shares each file's promise).
  */
+let battleLibsAsked = false;
+/** Prefetch PIXI + pixi-spine once (idle, after load; ui/render/app/pixi.js prefetchPixi). */
+function warmBattleLibs() {
+  if (battleLibsAsked) return;
+  battleLibsAsked = true;
+  const go = () => { void import('./render/app/pixi.js').then((m) => m.prefetchPixi()).catch(() => {}); };
+  if (typeof requestIdleCallback === 'function') requestIdleCallback(go, { timeout: 6000 });
+  else setTimeout(go, 2500);
+}
+
 function warmGameData() {
-  // a room with gameplay plugins: content.js downloads its content set's files instead (DESIGN §32.6)
-  const go = () => { if (store.get().room?.content?.vanilla === false) return; data.loadAll(GAME_FILES).catch(() => {}); };
+  warmBattleLibs();
+  // a room with gameplay plugins: content.js downloads its content set's files instead (DESIGN §32.6). With the art list
+  // in, the pre-game sprites (协议启动！ and the 请选择策略 band, ui/protocolBoot.js) start too: a solo player who starts
+  // at once and skips through the briefing meets the band draft's first turn with them at hand (§35.18's leftover)
+  // Another official version's room (DESIGN §35.23): its version set brings those files (content.js) — the server's
+  // default ones would race it; only the art list the sprites need is fetched.
+  const go = () => {
+    const room = store.get().room;
+    if (room?.content?.vanilla === false) return;
+    if (typeof room?.version === 'string') { data.load('assets').then(() => preloadBootArt(), () => {}); return; }
+    data.loadAll(GAME_FILES).then(() => preloadBootArt(), () => {});
+  };
   if (typeof globalThis.requestIdleCallback === 'function') globalThis.requestIdleCallback(go, { timeout: 2500 });
   else setTimeout(go, 600);
 }
@@ -321,8 +455,30 @@ function ScreenCrashed({ error, reset }) {
   </div>`;
 }
 
+function ResourceManagerHost() {
+  const settings = useSettings();
+  // 干员皮肤 is two switches (custom_docs/SKINS.md): the master follows whatever 干员调配 has equipped — the choice list lives
+  // there, not here — and 「全部皮肤」 widens that to every outfit the manifest offers. 官方特效 has one switch of its
+  // own (docs/ASSETS.md): ~185 MiB of effect prefabs, textures and meshes, never implied by 额外资源.
+  return html`<${ResourceHost} enabled=${settings.preload} optional=${settings.preloadOptional} voices=${settings.preloadVoices} allVoices=${settings.preloadAllVoices}
+    voiceLang=${settings.voiceLang} onVoiceLang=${(v) => updateSettings({ voiceLang: v })} skinPreload=${settings.preloadSkins}
+    skinPreloadAll=${settings.preloadSkinsAll}
+    fxPreload=${settings.preloadFx}
+    onChange=${(v) => updateSettings({ preload: v })} onOptional=${(v) => updateSettings({ preloadOptional: v })}
+    onFxPreload=${(v) => updateSettings({ preloadFx: v })}
+    onVoices=${(v) => updateSettings({ preloadVoices: v })} onPreset=${updateSettings}
+    onAllVoices=${(v) => updateSettings({ preloadAllVoices: v })}
+    onSkinPreload=${(v) => updateSettings({ preloadSkins: v })}
+    onSkinPreloadAll=${(v) => updateSettings({ preloadSkinsAll: v })} />`;
+}
+
 function App() {
   const route = useStore(selectRoute);
+  const combatActive = useStore((s) => selectRoute(s) === 'game' && s.room?.inMatch === true
+    && !s.match?.result && isCombatPhase(s.match?.public?.phase));
+  const fullscreenWakeLock = useStore((s) => s.fullscreenWakeLock, Object.is, settingsStore);
+  const fullscreenActive = useFullscreen();
+  useScreenWakeLock(combatActive || (fullscreenWakeLock && fullscreenActive));
   useLang(); // a language switch re-renders the whole tree in place
   const [error, resetError] = useErrorBoundary((err) => console.error('[ui] screen crashed', err));
   const Screen = SCREENS[route] || LobbyScreen;
@@ -331,12 +487,24 @@ function App() {
     ${error ? html`<${ScreenCrashed} error=${error} reset=${resetError} />` : html`<${Screen} key=${route} />`}
     <${TrustedNotice} />
     <${ConnectionBanner} />
+    <${AnnouncementBanner} />
     <${ToastHost} />
     <${UiHosts} />
     <${GuideHost} />
     <${LoadoutHost} />
+    <${ResourceManagerHost} />
+    <${ResourceNotice} />
     <${StatsHost} />
+    <${FullscreenPrompt} />
+    <${VoteOverOverlays} />
   </div>`;
+}
+
+/** The room's version vote above 干员调配 / 统计数据 while one covers the room (ui/versionVote.js CoveredVersionVote). */
+function VoteOverOverlays() {
+  const lo = useStore((s) => !!s.open, Object.is, loadoutStore);
+  const st = useStatsOpen();
+  return html`<${CoveredVersionVote} covered=${lo || st} />`;
 }
 
 // ---- boot -----------------------------------------------------------------------------------------
@@ -372,21 +540,24 @@ function installGlobalErrorHandlers() {
 }
 
 async function boot() {
+  // Load the selected profile alongside the connection before mounting the first screen.
+  const themeReady = startUITheme().catch((err) => { console.warn('[theme] failed to start', err); });
   installGlobalErrorHandlers();
   // what this page downloads, by category, for the 问题反馈 report's traffic line (diag.js; nothing is sent anywhere)
   installTrafficMeter();
   // touch / hover / fullscreen classes, zoom-gesture blocking, rotation re-layout (ui/device.js, css/devices.css)
   installDeviceSupport();
-  // Hashed art a player imported. HTTPS or localhost only; a failure here must not stop boot.
-  void registerImportedAssetWorker();
-  // A page restored from the back/forward cache has a dead socket and a stale token choice: start over.
-  window.addEventListener('pageshow', (ev) => { if (ev.persisted) location.reload(); });
+  const protectMatch = () => {
+    const state = store.get();
+    return !!(state.room?.inMatch || state.ui.restoring || state.ui.soloStarting || selectRoute(state) === 'game');
+  };
+  net.canReloadForGate = () => !protectMatch();
   // Pick this tab's reconnect token (asks other live tabs; ≤150 ms) while fonts load.
   const identityReady = identity.init();
 
   const pendingJoin = parseRoomParam(location.search);
   const savedName = sanitizeName(identity.loadName());
-  const entered = identity.wasEntered() && !!savedName;
+  const entered = identity.wasEntered() && isValidName(savedName);
   store.set((s) => ({
     me: { ...s.me, name: savedName },
     session: { entered },
@@ -395,12 +566,25 @@ async function boot() {
 
   wireNet();
   installStatsRecorder(store); // follows the match on screen, so a 放弃模拟 can be recorded (ui/stats.js)
-  installLoadoutSync({ net });
-  installOwnershipSync({ net });
-  installDiySync({ net });
-  // 干员皮肤 (docs/SKINS.md): keeps the server's copy of this browser's chosen appearances current (room.skins), from
-  // ui/skins.js' own store — its 皮肤 section is rendered by screens/loadout.js.
+  // the loadout / 干员持有 / 自选 settings by operator, shown for the data on screen (DESIGN §35.23; a v1 store migrates)
+  installSettingsViews();
+  const soloSettingsSync = [installLoadoutSync({ net }), installOwnershipSync({ net }), installDiySync({ net })];
+  setSoloStartPreparation(async () => {
+    const end = Date.now() + 12000;
+    do {
+      for (const sync of soloSettingsSync) await sync.flush();
+      if (['sync', 'ownSync', 'diySync'].every(key => loadoutStore.get()[key] === 'synced')) return;
+      await new Promise(resolve => setTimeout(resolve, 40));
+    } while (Date.now() < end);
+    throw new Error('Solo settings sync failed');
+  });
+  // 干员皮肤 (custom_docs/SKINS.md): keeps the server's copy of this browser's 战斗模型 choices current (PUBLIC — teammates
+  // see them) and reloads the asset manifest when anyone on this server installs a skin. The section itself is
+  // rendered by screens/loadout.js through ui/skinPicker.js; the 商店立绘 choice stays local and needs no sync.
   installSkinsSync({ net });
+  // 名片干员 (PR #643 split 6): the operator on this browser's seat card (room.card, ui/seatArt.js cardStore) — after every
+  // welcome, pick and content change, with the engine's retries (the room screen only reads and sets the pick)
+  installCardSync({ net });
   // the room's cosmetic plugins and the player's own over the art manifest (content.js; nothing is fetched without them)
   installContent({ toast });
   // a room with gameplay plugins: its content set downloaded, checked and shown (content.js — DESIGN §32.6)
@@ -410,6 +594,7 @@ async function boot() {
   // browser that cannot run one answers `error` and the server rehearses itself. Nothing happens while the server
   // does not delegate. A gameplay-plugin room is never offered (the server keeps that rehearsal).
   rehearsal = installRehearsal({ net });
+  startFriends();   // 好友邀请轮询 (ui/friends.js): silent when logged out
   net.attachBrowserHooks();
   // Audio: unlock on first gesture, BGM follows the route / match phase (js/audio.js).
   // a cosmetic plugin's sound that will not load falls back like its art (content.js, DESIGN §32 P1a)
@@ -417,11 +602,31 @@ async function boot() {
     onFailed: (url) => cosmetics.fail(url) });
   // …and the music follows the art: the screen's track again when the cosmetic layers change its URLs
   cosmetics.subscribe(() => audio.refreshBgm());
+  // 自定义大厅背景与音乐 (ui/lobbyMedia.js): the player's own files of this browser, the music from the title on
+  installLobbyMedia();
   data.load('assets').catch(() => {});
+  // who this browser is logged in as (QQ accounts, ui/accounts.js): the lobby chip and the #编号 read the cached copy
+  startAccounts();
+  // Sync account history and likes only when the server enables online history.
+  startCloudStats();
+  // 战绩上传不抢在一局结束时：排到 60 秒后（多次触发合并），大批记录再按每批 3 条摊开（维护者 2026-10-30）。
+  subscribeStats(() => { scheduleUpload(); });
   // Warm the data cache in the background (missing files are tolerated).
   data.loadAll('config').catch(() => {});
   // Optional local-client art manifest (emotes, tutorial pages, official UI sprites; DESIGN §13).
   data.load('local').catch(() => {});
+  // 本地渲染保障: warm the 3D board pack while the player is still in the lobby, so the first battle builds the
+  // official board from Cache Storage instead of waiting on the network (render/board3d/prefetch.js + localArt.js).
+  // Idle only, and the import stays lazy: a lobby that never fights pays nothing for it.
+  {
+    const warm = () => {
+      void import('./render/board3d/prefetch.js')
+        .then(({ warmBoardArt }) => warmBoardArt(assets))
+        .catch(() => {});
+    };
+    if (typeof requestIdleCallback === 'function') requestIdleCallback(warm, { timeout: 15000 });
+    else setTimeout(warm, 4000);
+  }
 
   const connectWhenReady = identityReady.then(() => {
     if (entered) net.setName(savedName);
@@ -429,33 +634,96 @@ async function boot() {
   });
   // the language (and its UI translations) before the first render: no Chinese flash for an English player
   const langReady = initLang().catch((err) => console.warn('[app] language setup failed', err));
-  await Promise.all([waitForFonts(1200), connectWhenReady, langReady]);
+  await Promise.all([themeReady, connectWhenReady, langReady]);
   const root = document.getElementById('app');
   render(html`<${App} />`, root);
+  // the theme keeps loading (the picker, the overlays and a non-default profile's CSS land when ready)
+  void themeReady;
+  // The web fonts (Google-hosted CJK/display faces) are optional and must not hold the first render: on a throttled 4G
+  // profile waiting for them cost up to ~3 s, the woff2 files competing with the app's own JS. Render in the local
+  // fallback faces and let webFonts.js switch the stylesheet on after load, then warm the faces in the background.
+  void waitForFonts(4000);
 
   const splash = document.getElementById('boot');
   if (splash) {
     splash.classList.add('is-done');
     setTimeout(() => splash.remove(), 300);
   }
-  globalThis.__SP__ = { store, net, data, version: 1 };
+  installResourcePreload();
+  const entryFilm = import('./ui/entryFilm.js')
+    .then(({ playEntryFilm }) => playEntryFilm({
+      skip: () => Boolean(pendingJoin || store.get().ui.restoring),
+    }))
+    .catch((err) => console.warn('[app] entry film unavailable', err));
+  // The theme pack walk (verify + fill the Cache Storage pack, ui/uiThemePreload.js) starts with the entry film, not in
+  // front of it: it is an optimisation for later entries, and 71 MB of pack downloads on the splash screen is exactly
+  // the wait the film exists to cover.
+  void entryFilm.then(() => { window.__spUI?.startPackWalk?.(); });
+  globalThis.__SP__ = { store, net, data, entryFilm, version: 1 };
   // A page keeps the modules it imported at load time for its whole lifetime, so a deploy cannot reach an open tab
   // (ui/buildGuard.js): watch `/healthz.build`. Outside a match the page reloads itself; during a match the guard says
   // so instead (the connection banner offers 刷新页面) and reloads once the match — settlement screen included — is over,
   // so a running game is never thrown away.
   try {
     startBuildGuard({
-      inMatch: () => selectRoute(store.get()) === 'game',
+      inMatch: protectMatch,
       onStale: ({ waiting }) => { if (waiting) store.patch('ui', { buildStale: true }); },
+      // A refused /healthz whose ungated probe still answers is a lapsed browser-gate cookie, not a dead server
+      // (ui/buildGuard.js): outside a match the guard reloads the page into the proof page by itself, during a match it
+      // says so here and the connection banner offers 刷新页面 — the same "never throw a running game away" rule.
+      onGateLost: () => store.patch('ui', { gateLost: true }),
+      onGateRecovered: () => { if (store.get().ui.gateLost) store.patch('ui', { gateLost: false }); },
       // the same /healthz names how many plugins the server has: the title screen shows it before any hello
       onHealth: (h) => {
-        const n = pluginCount(h.content), notices = h.content?.notices === true;
-        if (n !== store.get().installedPlugins || notices !== store.get().installedNotices) store.set({ installedPlugins: n, installedNotices: notices });
+        const n = pluginCount(h.content);
+        if (n !== store.get().installedPlugins) store.set({ installedPlugins: n });
+        // An essential-only deployment announces the full-package source once per browser/server (ui/resourceNotice.js).
+        maybeOpenResourceNotice(h.resources?.restricted === true);
       },
     });
   } catch (err) {
     console.warn('[app] build guard failed to start', err);
   }
+}
+
+function installResourcePreload() {
+  // Resume only when the player enabled preload; a saved pause survives page reloads.
+  import('./resources/index.js').then((r) => {
+    // 干员皮肤: with `preloadSkins` on, the preload follows the outfits equipped in this browser — picking one in
+    // 干员调配 is what starts its download (custom_docs/SKINS.md) — and `preloadSkinsAll` replaces that scope with every outfit
+    // in the manifest. The chess table resolves chessId → charId, so an equipped choice has no manifest key to follow
+    // until it is in; that one load re-applies the scope below.
+    const apply = (s) => {
+      const keys = s.preloadSkins ? equippedSkinKeys() : [];
+      const all = !!(s.preloadSkins && s.preloadSkinsAll);
+      // 官方特效 rides its own switch: it is not part of `preloadOptional` in either direction.
+      r.syncResources(s.preload, s.preloadOptional, s.voiceLang, s.preloadAllVoices, { keys, all, fx: s.preloadFx, voices: s.preloadVoices })
+        .catch((err) => console.warn('[resources] sync failed', err));
+      // 全部皮肤 wants every outfit, so an empty equipped list is the expected state, not a missing one.
+      if (s.preloadSkins && !all && !keys.length) {
+        void loadEquippedSkinKeys().then((loaded) => { if (loaded.length) apply(settingsStore.get()); });
+      }
+    };
+    // Installed before the enabled settings sync: a page restored straight into a fight must not briefly
+    // start bulk downloads (public/js/resources/combat.js).
+    bindResourceCombat(store, r, (err) => console.warn('[resources] combat gate failed', err));
+    apply(settingsStore.get());
+    settingsStore.subscribe(apply);
+    // Equipping a different skin changes what the preload wants, with no settings change to announce it.
+    skinsStore.subscribe(() => apply(settingsStore.get()));
+    let timer;
+    const priority = () => {
+      const s = store.get();
+      r.updateResourcePriority({ active: selectRoute(s) === 'game',
+        urls: matchResourceUrls(s.match, data.get('assets'), getChess, data.get('local')) });
+    };
+    const schedule = () => { timer ??= setTimeout(() => { timer = null; priority(); }, 300); };
+    store.subscribe((s, prev) => {
+      if (s.match.public !== prev.match.public || s.match.private !== prev.match.private || s.match.field !== prev.match.field) schedule();
+    });
+    data.subscribe((name) => { if (['assets', 'local', 'chess'].includes(name)) schedule(); });
+    priority();
+  }).catch((err) => console.warn('[resources] unavailable', err));
 }
 
 boot().catch((err) => {

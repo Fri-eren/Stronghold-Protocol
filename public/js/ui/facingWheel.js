@@ -115,6 +115,28 @@ export function holdPiece(view, uid, tile) {
   }
 }
 
+/**
+ * The server answered a plain drag-and-drop (g.move / g.equip on a board tile or a bench slot): the state that shows
+ * the piece there was written to this socket before the reply, so its hold (render/app.js settlePending) ends within
+ * graceMs — a state that never shows that slot (the server placed the piece elsewhere) settles it too.
+ */
+export function settleDrop(view, uid, sentAt, graceMs) {
+  const raw = rawOf(view);
+  if (!raw || !Number.isInteger(uid)) return;
+  try { if (typeof raw.settlePending === 'function') raw.settlePending(uid, sentAt, graceMs); } catch { /* cosmetic only */ }
+}
+
+/**
+ * The drop failed (error reply): the piece returns at once instead of holding the drop target to the end. `sentAt`
+ * (performance.now() when the intent went out) keeps a later drop of the same piece from being cancelled by an earlier
+ * intent's failure.
+ */
+export function cancelDrop(view, uid, sentAt) {
+  const raw = rawOf(view);
+  if (!raw || !Number.isInteger(uid)) return;
+  try { if (typeof raw.cancelPending === 'function') raw.cancelPending(uid, sentAt); } catch { /* cosmetic only */ }
+}
+
 /** Show a piece facing `dir` (live wheel preview, or the stored m.private `dir`). */
 export function setPieceDir(view, uid, dir) {
   const raw = rawOf(view);

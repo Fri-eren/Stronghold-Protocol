@@ -10,10 +10,12 @@ import { net, CLIENT_ERR_TEXT } from '../net.js';
 import { useStore, shallowEqual } from '../store.js';
 import { useDocClass } from './device.js';
 import { t } from '../../../shared/i18n.js';
+import { ERR } from '../../../shared/constants.js';
 
 /** Whether the banner shows for this connection state (mirrors the early returns below). */
-export function bannerVisible(conn, entered, restoring, buildStale = false) {
+export function bannerVisible(conn, entered, restoring, buildStale = false, gateLost = false) {
   if (!entered || !conn) return false;
+  if (gateLost) return true;
   if (conn.status === 'online') return !!restoring || !!buildStale;
   if (!conn.everOnline && (conn.status === 'connecting' || conn.status === 'handshaking' || conn.status === 'idle')) return false;
   return true;
@@ -24,9 +26,20 @@ export function ConnectionBanner() {
   const entered = useStore((s) => s.session.entered);
   const restoring = useStore((s) => s.ui.restoring);
   const buildStale = useStore((s) => !!s.ui.buildStale);
+  const guardGateLost = useStore((s) => !!s.ui.gateLost);
+  const gateLost = guardGateLost || conn.gateRequired || (conn.status === 'closed' && conn.lastError?.code === 'GATE_REQUIRED');
   useTicker(conn.status === 'reconnecting' ? 500 : 0);
-  useDocClass('sp-conn', bannerVisible(conn, entered, restoring, buildStale));
+  useDocClass('sp-conn', bannerVisible(conn, entered, restoring, buildStale, gateLost));
   if (!entered) return null;
+  if (gateLost) {
+    // the browser gate stopped admitting this page (ui/buildGuard.js): the cookie lapsed and only a navigation — i.e. a
+    // reload, which gets the proof page — can mint a new one. The guard does this by itself outside a match.
+    return html`<div class="conn-banner" role="alert">
+      <${Icon} name="refresh" />
+      <span>${t('浏览器验证已失效，需要刷新页面')}</span>
+      <${Button} size="sm" variant="secondary" icon="refresh" onClick=${() => location.reload()}>${t('刷新页面')}<//>
+    </div>`;
+  }
   if (conn.status === 'online' && !restoring && !buildStale) return null;
   if (conn.status === 'online' && restoring) {
     return html`<div class="conn-banner" role="status"><${Icon} name="refresh" /><span>${t('正在同步同盟状态…')}</span></div>`;
@@ -43,6 +56,11 @@ export function ConnectionBanner() {
   if (!conn.everOnline && (conn.status === 'connecting' || conn.status === 'handshaking' || conn.status === 'idle')) return null;
   const secs = conn.retryAt ? Math.max(0, Math.ceil((conn.retryAt - Date.now()) / 1000)) : 0;
   const replaced = conn.status === 'closed' && conn.lastError?.code === 'REPLACED';
+  const foreignBlocked = conn.status === 'closed' && conn.lastError?.code === ERR.FOREIGN_CONNECTIONS_DISABLED;
+  // An operator ended this session (ban / password reset / deletion): the cookie is dead, so reconnecting cannot help —
+  // the banner only explains and offers the reload that gets back to the title screen.
+  const revoked = conn.status === 'closed'
+    && (conn.lastError?.code === ERR.ACCOUNT_BANNED || conn.lastError?.code === ERR.ACCOUNT_SESSION_ENDED);
   const rejected = conn.status === 'connected' && !!conn.lastError; // hello refused (version, server full…)
   const versionMismatch = rejected && conn.lastError.text === CLIENT_ERR_TEXT.VERSION;
   // Short transitional states (a rename re-sends hello on the live socket) only show if they linger.
@@ -50,10 +68,11 @@ export function ConnectionBanner() {
   const text = conn.status === 'reconnecting'
     ? t('与服务器的连接已中断，正在重连')
     : replaced ? t('该身份已在其他页面登录')
-      : conn.status === 'closed' ? t('连接已关闭')
+      : foreignBlocked || revoked ? t(conn.lastError.text) : conn.status === 'closed' ? t('连接已关闭')
         : rejected ? t(conn.lastError.text) : t('正在连接服务器');
   const action = conn.status === 'reconnecting' ? { label: t('立即重连'), run: () => net.retryNow() }
-    : conn.status === 'closed' ? { label: replaced ? t('在此页面继续') : t('重新连接'), run: () => net.connect() }
+    : revoked ? { label: t('刷新页面'), run: () => location.reload() }
+      : conn.status === 'closed' ? { label: replaced ? t('在此页面继续') : t('重新连接'), run: () => net.connect() }
       : versionMismatch ? { label: t('刷新页面'), run: () => location.reload() }
         : rejected ? { label: t('重试'), run: () => net.reconnectNow() } : null;
   return html`<div class=${`conn-banner${transient ? ' conn-banner--soft' : ''}`} role="alert">

@@ -1,3 +1,4 @@
+// Docs live in two trees: docs/ is upstream's, custom_docs/ is this fork's (see docs/README.md).
 // The newcomer docs name only paths that exist: every repository path in docs/ARCHITECTURE.md and CONTRIBUTING.md
 // (inline code, the diagrams and commands in fenced blocks) and every relative Markdown link. A path with a
 // placeholder (`<codename>`, `{a,b}`) or a glob (`*`) is checked up to its last fixed directory; a path ending in `/`
@@ -16,13 +17,13 @@ import { PLAYER_MARKDOWN, rewritePlayerDoc, selectTracked, trackedFiles } from '
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 /** Each document with the least number of paths it names (a guard against an extraction that finds nothing). */
-const DOCS = [['docs/ARCHITECTURE.md', 100], ['CONTRIBUTING.md', 15]];
+const DOCS = [['docs/ARCHITECTURE.md', 100], ['CONTRIBUTING.md', 15], ['docs/README.md', 0]];
 /** A repository path starts with one of these top-level directories … */
-const TOP = /^(?:server|shared|public|data|tools|test|docs|types|scripts|\.github)\//;
+const TOP = /^(?:server|shared|public|data|tools|test|docs|custom_docs|types|scripts|\.github)\//;
 /** … or is one of these root files (README.md is left out: a bare `README.md` often means a folder's own). */
 const ROOT_FILES = new Set(['package.json', 'eslint.config.js', 'jsconfig.json', 'CHANGELOG.md', 'CONTRIBUTING.md']);
 /** Git-ignored or made at install time. */
-const EXEMPT = ['public/assets/', 'public/fonts/', 'public/vendor/', 'data/local-assets.json'];
+const EXEMPT = ['public/assets/', 'public/fonts/', 'public/vendor/', 'public/build/', 'data/local-assets.json'];
 
 /** Repository paths named in a Markdown text (inline code and fenced blocks), without duplicates. */
 function namedPaths(md) {
@@ -81,6 +82,34 @@ for (const [docPath, least] of DOCS) {
   });
 }
 
+/**
+ * Markdown with fenced blocks and inline code taken out: a doc may quote link syntax as an example
+ * (custom_docs/development/MERGE_0.3.0.md quotes DESIGN.md's index row), and that is not a link.
+ */
+const proseOf = (md) => md.replace(/^```[\s\S]*?^```/gm, '').replace(/`[^`\n]*`/g, '');
+
+/** Every .md under a directory tree, as posix paths from the root. */
+const markdownFiles = (dir) => readdirSync(join(ROOT, dir), { recursive: true }).map((p) => `${dir}/${String(p).split('\\').join('/')}`.replace(/\/+/g, '/'))
+  .filter((p) => p.endsWith('.md'));
+
+test('docs/ and custom_docs/: every relative Markdown link resolves', () => {
+  const bad = [];
+  for (const dir of ['docs', 'custom_docs']) {
+    for (const file of markdownFiles(dir)) {
+      const md = readFileSync(join(ROOT, file), 'utf8');
+      for (const m of proseOf(md).matchAll(/\]\(([^)\s]+)\)/g)) {
+        const target = m[1];
+        if (/^(?:[a-z][a-z0-9+.-]*:|#|\/)/i.test(target)) continue;
+        const raw = target.replace(/#.*$/, '');
+        if (!raw || /[<>{}*]/.test(raw)) continue;
+        const resolved = normalize(join(dirname(file), raw));
+        if (!existsSync(join(ROOT, resolved))) bad.push(`${file} → ${target}`);
+      }
+    }
+  }
+  assert.deepEqual(bad, [], 'a relative link points at nothing');
+});
+
 test('the path extraction: placeholders, globs, directories and the exemptions', () => {
   const md = 'a `server/sim/content/kits/ops/op-<codename>.js` b `data/*.json` c `node tools/golden.mjs --update`\n'
     + '```\nnpm test → test/golden.test.js; public/assets/ README.md\n```\n';
@@ -99,13 +128,16 @@ test('the path extraction: placeholders, globs, directories and the exemptions',
 const sectionsOf = (md) => [...md.matchAll(/^## (\d+)\./gm)].map((m) => Number(m[1]));
 
 test('DESIGN: every section is a `## N.` heading exactly once in docs/design/ or docs/history/, and the index names its file', () => {
-  const index = readFileSync(join(ROOT, 'docs/DESIGN.md'), 'utf8');
+  const indexPath = 'docs/DESIGN.md';
+  const index = readFileSync(join(ROOT, indexPath), 'utf8');
   const where = new Map();                                    // § → the file that holds it
   for (const dir of DESIGN_DIRS) {
     for (const f of readdirSync(join(ROOT, dir)).filter((x) => x.endsWith('.md')).sort()) {
       const file = `${dir}/${f}`;
       const md = readFileSync(join(ROOT, file), 'utf8');
-      assert.match(md, /^# DESIGN §\d+(?:, §\d+)* — .+\n\nPart of \[DESIGN\.md\]\(\.\.\/DESIGN\.md\)/, `${file}: its title and the pointer to the index`);
+      const pointer = md.match(/^# DESIGN §\d+(?:, §\d+)* — .+\n\nPart of \[DESIGN\.md\]\(([^)]+)\)/);
+      assert.ok(pointer, `${file}: its title and the pointer to the index`);
+      assert.equal(normalize(join(dirname(file), pointer[1])).replaceAll('\\', '/'), indexPath, `${file}: the pointer resolves to the index`);
       for (const n of sectionsOf(md)) {
         assert.ok(!where.has(n), `§${n} is in ${where.get(n)} and in ${file}`);
         where.set(n, file);
@@ -119,8 +151,8 @@ test('DESIGN: every section is a `## N.` heading exactly once in docs/design/ or
   // the index's table: one row per file, naming exactly the sections that file holds, with a link that resolves
   const listed = new Map();
   for (const [, secs, text, href] of index.matchAll(/^\| ((?:§\d+(?:, )?)+) \| \[([^\]]+)\]\(([^)]+)\) \|/gm)) {
-    const file = `docs/${href}`;
-    assert.equal(text, href, `${file}: the link text is its path`);
+    const file = normalize(join(dirname(indexPath), href)).replaceAll('\\', '/');
+    assert.equal(text, file.slice('docs/'.length), `${file}: the link text is its path under docs/`);
     assert.ok(existsSync(join(ROOT, file)), `${file} exists`);
     const ns = secs.split(', ').map((x) => Number(x.slice(1)));
     const held = [...where].filter(([, f]) => f === file).map(([n]) => n).sort((a, b) => a - b);

@@ -29,7 +29,7 @@ Out of scope v1: matchmaking queue, training/tutorial, DIY (甄选) slots (the 4
 - **Server-authoritative simulation.** Clients send *intents*; the server validates, mutates state and pushes state/snapshots.
 - **Client:** static files, native ES modules. Vendored libs in `public/vendor/`: `pixi.min.js` (PixiJS **7.4.2** UMD, global `PIXI`), `pixi-spine.js` (**4.0.6** UMD, `PIXI.spine`), `preact.module.js` + `hooks.module.js` + `htm.module.js` (Preact 10 + htm, no build step). No CDN at runtime (LAN play must work offline).
 - **Shared code** in `shared/` is imported by both server and browser (pure ESM, no Node APIs).
-- Tests: `npm test` (`node --test` over `test/**/*.test.js`). Browser E2E: `puppeteer-core` driving the system Chrome (dev dependency, optional; puppeteer-core 25 is ESM-only and needs Node ≥ 22.12, so the suites load it with `await import`).
+- Tests: `node --test` (`test/**/*.test.js`). Browser E2E: `puppeteer-core` driving the system Chrome (dev dependency, optional; puppeteer-core 25 is ESM-only and needs Node ≥ 22.12, so the suites load it with `await import`).
 
 Run: `npm install && npm run assets && npm start` → `http://localhost:3000`. Friends on LAN use `http://<host-ip>:3000`. Internet play: a tunnel (e.g. `cloudflared tunnel --url http://localhost:3000`) or any Node host (Dockerfile provided).
 
@@ -45,17 +45,19 @@ server/
     websocket.js           session wiring (SessionRegistry → Lobby → Network), WebSocket upgrade at /ws (64 KB frames,
                            permessage-deflate from 1 KB)
     static.js              mounts / → public, /data/, /shared/, /sim/ (.js only), the /data.js browser stand-in, path guards,
-                           the ~<hash> segment of /assets/ /fonts/ /media/ URLs stripped (immutable when it names the file)
+                           the /_v/<tag>/ release prefix of asset/code URLs stripped and validated (immutable; a changed byte behind it answers 503)
     media.js               /media/… extension-less audio → public/assets/audio
-    files.js               one file → response: MIME, brotli q5 / gzip (.skel/.atlas/.json/.js/.css …), ETag (content hash when known) / 304,
+    files.js               one file → response: MIME, brotli q5 / gzip (.skel/.atlas/.json/.js/.css …), ETag (size + mtime, and the release tag of a transformed body) / 304,
                            cache policy, ranges; serveBuffer for the served manifests
-    buildTag.js            build tag of the served browser runtime (/healthz build, public/js/ui/buildGuard.js)
-    routes.js              request listener: 414 / 400 / 405 guards, GET /healthz (?traffic=1: the counters), then static files
+    buildTag.js            the legacy build-tag helper (the served build is the release tag, static.jsersion)
+    routes.js              request listener: 414 / 400 / 405 guards, GET /healthz (public), GET /metrics (?traffic=1: the counters) — the latter two loopback / private only — then static files
     traffic.js             traffic counters: HTTP body bytes by category (assets / audio / code / data), WebSocket wire / payload
-    assetIndex.js          content hashes (SHA-256, 16 hex) of public/assets + public/fonts, background build, .cache/asset-hashes.json
-    assetViews.js          the served /data/assets.json + /data/local-assets.json: art URLs as /assets/~<hash>/… (immutable when it matches)
     common.js              security headers, URL split, error page, JSON replies, bare 400 for unparseable requests
     boot.js                boot banner (Local / LAN / tunnel URLs), port-in-use hint, graceful SIGINT / SIGTERM
+  assetVersion.js          the release namespace: /_v/<artTag|runtimeTag>/… (SHA-256 over the art / code trees), validated per request (a
+                           changed byte behind a validated path answers 503); the served manifests and HTML/CSS/JSON carry its URLs
+  ../shared/assetCdn.js     when SP_ASSETS_CDN is set: art/model/audio URLs become <base>/assets/…?v=<file hash> (per-file cache busting;
+                           the API and /ws never leave the game host) — custom_docs/operations/CDN.md
   net.js                   session registry, send helpers, per-connection rate limit, message validation (uses shared/protocol.js)
   lobby.js                 rooms (4-letter codes), seats, host, AI seats, ready/start, reconnect tokens, room→Match wiring
   data.js                  loads data/*.json once, builds indexes (getChess, getBond, …); frozen objects
@@ -88,7 +90,7 @@ server/
     grid.js                field grid, tile queries, passability, official 4-direction SPFA flow field + line-of-sight smoothing, road-over-floor preference only where it crosses fewer floor tiles (§21.15); DEPLOY_REFUSED_TILES (深水区, §21.3)
     units.js               Unit / Operator / Enemy / Token classes, stat aggregation
     buffs.js               Buff model, status catalogue (stun, freeze, cold, sleep, slow, fragile, stealth, …)
-    damage.js              damage & heal pipeline, element gauges
+    attack.js              settlement API: damage, HP loss, element damage, healing (attack/: the ordered pipeline, element gauges)
     targeting.js           target selection helpers, range tests, priorities
     body.js                hit areas of huge enemies: the one helper behind every range test on enemies (§3, §19.4)
     projectiles.js         projectile flight/impact
@@ -141,9 +143,16 @@ tools/
   fetch-assets.mjs         downloads/optimizes assets → public/assets + data/assets.json
   vendor.mjs               copies vendor libs from node_modules → public/vendor
 test/                      node:test suites; test/e2e/ browser + bot tests
-docs/                      DESIGN.md (the index of this document: the rules in design/, the per-release revisions in
-                           history/), ARCHITECTURE.md, DATA.md, SIM.md, META.md, I18N.md, ASSETS.md, BALANCE.md,
-                           DEPLOY.md, PLAYING.md, WINDOWS.md, research/
+docs/                      README.md (documentation navigation)
+  guides/                  player guides, content packs, match history and matchmaking
+  operations/              deployment, Windows bundles, CDN and persistence
+  development/             DESIGN.md (this document's index), ARCHITECTURE.md, SIM.md, META.md, data and tooling references
+  design/                  current design rules; indexed by DESIGN.md
+  history/                 per-release design revisions; site/CHANGELOG.md holds this fork's site changes
+  research/                research notes and JSON tables (some read at runtime)
+  img/                     documentation images
+.cache/                    ignored local downloads, scratch scripts, logs and reports
+.state/                    ignored live match checkpoints
                            (the wire protocol is normative in shared/protocol.js itself)
 LICENSE                    GPL-3.0-or-later (the project's code); NOTICE.md: scope, non-commercial game assets, the Spine
                            Runtimes linking permission; THIRD-PARTY-NOTICES.md: libraries, fonts, data sources

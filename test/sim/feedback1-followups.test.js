@@ -102,3 +102,6 @@ test('奥术法阵 on the field: 炎佑\'s damage silences its target (PRTS 盟�
     checkInvariants(h.b);
   }
 });
+
+// 琳琅诗怀雅 S3 的金币结算（前方 2-4 分币、径向推开、满币自动关闭）在 0.3.1 被上游撤回 —— 那个用例连同它的断言一起删掉了，
+// 现在她 S3 的行为见 test/sim/feedback3-swire-s3.test.js。

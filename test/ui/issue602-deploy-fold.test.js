@@ -2,9 +2,10 @@
 // zooms the own prep board while a piece is picked up for 部署干员 / 装备 (and while a legal drop's direction wheel is
 // open), then gives the player's own 收起/展开 state back. The clone kept the shop open through the drag, so the board
 // was small and easy to mis-drop on phones. The rule reuses issue #5's shop-collapsed camera:
-//   gameLogic deployFoldsShop (the choice), screens/game.js deployFold / barCollapsed (derived wiring only — the
-//   player's collapsed state is never written), the camera effect's deployFold branch (zoom on pickup, restore on
-//   drop), the ShopBar / layout consumers taking the displayed barCollapsed state.
+//   gameLogic deployFoldsShop (the choice, on by default; only an explicit false disables it), deployZoomStep /
+//   deployZoomRemember / prepDeployCamera (turning it off mid-drag releases the zoom once, even through the enemy pen),
+//   screens/game.js deployFold / barCollapsed (derived wiring only — the player's collapsed state is never written),
+//   the camera effect (zoom on pickup, restore on drop), the ShopBar / layout consumers taking barCollapsed.
 
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
@@ -16,7 +17,9 @@ import { GEO } from '../../shared/constants.js';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const read = (p) => readFileSync(path.join(ROOT, p), 'utf8');
 
-const { deployFoldsShop, prepCameraFor, deployZoomStep, deployZoomRemember, prepDeployCamera } = await import('../../public/js/ui/gameLogic.js');
+const {
+  deployFoldsShop, deployZoomStep, deployZoomRemember, prepDeployCamera, prepCameraFor, DEFAULT_SETTINGS, sanitizeSettings,
+} = await import('../../public/js/ui/gameLogic.js');
 const { hudBands } = await import('../../public/js/ui/fieldHost.js');
 const { presetCamera } = await import('../../public/js/render/projection.js');
 const { FOLD_CAMERA_MS, CAMERA_MS } = await import('../../public/js/render/app/tune.js');
@@ -25,6 +28,22 @@ const { FOLD_CAMERA_MS, CAMERA_MS } = await import('../../public/js/render/app/t
 
 describe('deployFoldsShop: the deploy interaction temporarily folds the shop', () => {
   const own = { ownPrep: true, editable: true, pen: false };
+
+  test('the fold is on by default; only an explicit false turns it off', () => {
+    assert.equal(DEFAULT_SETTINGS.prepDeployFold, true);
+    for (const raw of [null, {}, { bgm: 0.4 }, { prepDeployFold: 'true' }, { prepDeployFold: 1 }, { prepDeployFold: null },
+      { prepDeployZoom: false }]) {
+      assert.equal(sanitizeSettings(raw).prepDeployFold, true, 'a missing or junk value stays on');
+    }
+    const saved = JSON.parse(JSON.stringify(sanitizeSettings({ prepDeployFold: false })));
+    assert.equal(sanitizeSettings(saved).prepDeployFold, false);
+    for (const enabled of [undefined, true, 'true', 1, null]) {
+      assert.equal(deployFoldsShop({ ...own, enabled, drag: true }), true, 'only false disables it');
+      assert.equal(deployFoldsShop({ ...own, enabled, facing: true }), true, 'only false disables it');
+    }
+    assert.equal(deployFoldsShop({ ...own, enabled: false, drag: true }), false, 'off: no fold on pickup');
+    assert.equal(deployFoldsShop({ ...own, enabled: false, facing: true }), false, 'off: no fold in the wheel');
+  });
 
   test('a dragged piece or the open direction wheel on the editable own prep board folds it', () => {
     assert.equal(deployFoldsShop({ ...own, drag: true }), true, 'piece picked up (operator / equipment / summon)');
@@ -46,14 +65,6 @@ describe('deployFoldsShop: the deploy interaction temporarily folds the shop', (
     assert.equal(deployFoldsShop(null), false);
   });
 
-  test('设置「部署时收起商店」 off: no fold; omitted or true stays the 0.3.0 behaviour', () => {
-    assert.equal(deployFoldsShop({ ...own, drag: true, enabled: false }), false, 'drag start / tap-to-pick / keyboard');
-    assert.equal(deployFoldsShop({ ...own, facing: true, enabled: false }), false, 'the facing step after a drop');
-    assert.equal(deployFoldsShop({ ...own, drag: true, facing: true, enabled: false }), false);
-    assert.equal(deployFoldsShop({ ...own, drag: true, enabled: true }), true);
-    assert.equal(deployFoldsShop({ ...own, drag: true }), true, 'enabled omitted stays on');
-  });
-
   test('the zoom it causes is exactly issue #5\'s folded-shop camera, on the boss prep half too', () => {
     const pl = (id, seat) => ({ playerId: id, seat, alive: true });
     const pub = { round: 6, bossRound: 14, hiddenRound: 15, players: [pl('a', 0), pl('b', 1)] };
@@ -61,160 +72,39 @@ describe('deployFoldsShop: the deploy interaction temporarily folds the shop', (
     const boss = { ...pub, round: 14 };
     assert.deepEqual(prepCameraFor(boss, 'b', true), { kind: 'bossPrep', opts: { side: 'R', shop: false } });
   });
-});
 
-// ---- the setting off: no zoom, and turning it off mid-drag gives the player's camera back ------------------------
-
-describe('prepDeployCamera: the deploy fold off does not zoom, and a mid-drag toggle restores', () => {
-  const pl = (id, seat) => ({ playerId: id, seat, alive: true });
-  const pub = { round: 6, bossRound: 14, hiddenRound: 15, players: [pl('a', 0), pl('b', 1)] };
-  const open = prepCameraFor(pub, 'a', false);
-  const zoomed = prepCameraFor(pub, 'a', true);
-  const frame = (extra) => ({ pub, myId: 'a', ownPrep: true, pen: false, folded: false, current: open, ...extra });
-
-  test('picking up while the setting is on zooms even though the drag is busy', () => {
-    const step = deployZoomStep(false, true);
-    assert.equal(step.release, false);
-    assert.equal(step.zoomed, true);
-    assert.deepEqual(prepDeployCamera(frame({ deployFold: true, busy: true, releaseDeploy: step.release })), zoomed);
-    assert.equal(prepDeployCamera(frame({ deployFold: true, busy: true, current: zoomed, releaseDeploy: false })), null, 'already zoomed');
+  test('deployZoomStep releases an applied zoom on the one frame the setting turns off', () => {
+    assert.deepEqual(deployZoomStep(false, true), { release: false, zoomed: true }, 'pickup: zoom now');
+    assert.deepEqual(deployZoomStep(true, true), { release: false, zoomed: true }, 'held: stay zoomed');
+    assert.deepEqual(deployZoomStep(true, false), { release: true, zoomed: false }, 'off mid-drag: release once');
+    assert.deepEqual(deployZoomStep(false, false), { release: false, zoomed: false }, 'off, not zoomed');
   });
 
-  test('the setting off from the start: no zoom, and a hand-made fold during the drag still waits', () => {
-    const step = deployZoomStep(false, false);
-    assert.deepEqual(step, { release: false, zoomed: false });
-    assert.equal(prepDeployCamera(frame({ deployFold: false, busy: true, releaseDeploy: step.release })), null);
-    assert.equal(prepDeployCamera(frame({ deployFold: false, busy: true, releaseDeploy: false, folded: true })), null, 'hand-made 收起 still deferred');
-    assert.deepEqual(prepDeployCamera(frame({ deployFold: false, busy: false, releaseDeploy: false, folded: true, current: open })), zoomed, 'applied once the drag ends');
+  test('deployZoomRemember keeps the release owed only while the enemy pen is open', () => {
+    assert.equal(deployZoomRemember({ release: false, zoomed: true }), true, 'the pickup zoom is owed');
+    assert.equal(deployZoomRemember({ release: true, zoomed: false }, { next: null, pen: true }), true,
+      'the pen hides the release frame: keep it owed');
+    assert.equal(deployZoomRemember({ release: true, zoomed: false }, { next: null, pen: false }), false,
+      'the camera already matches the player fold: spent');
+    assert.equal(deployZoomRemember({ release: true, zoomed: false }, { next: { kind: 'prep' }, pen: true }), false,
+      'a release request was actually made: spent');
+    assert.equal(deployZoomRemember({ release: false, zoomed: false }, { next: null, pen: true }), false);
   });
 
-  test('turning the setting off mid-drag restores the player\'s shop camera on that frame, and not again', () => {
-    const release = deployZoomStep(true, false);
-    assert.equal(release.release, true);
-    assert.equal(release.zoomed, false);
-    assert.deepEqual(
-      prepDeployCamera(frame({ deployFold: false, busy: true, releaseDeploy: release.release, current: zoomed, folded: false })),
-      open,
-      'busy does not keep the deploy zoom',
-    );
-    const later = deployZoomStep(false, false);
-    assert.equal(later.release, false);
-    assert.equal(prepDeployCamera(frame({ deployFold: false, busy: true, releaseDeploy: later.release, current: open, folded: true })), null,
-      'a 收起 made after the restore still waits');
-    assert.equal(
-      prepDeployCamera(frame({ deployFold: false, busy: true, releaseDeploy: true, current: zoomed, folded: true })),
-      null,
-      'a shop the player had already folded stays folded',
-    );
-  });
-
-  test('opening the pen mid-drag keeps the restore owed until the pen closes', () => {
-    // the cases above keep pen false. A second pointer can open 敌方情报 while the piece is held
-    // (render/drag.js takes one pointer). That frame's camera request is null.
-    let collapsed = false;
-    let setting = true;
-    let drag = true;
-    let pen = false;
-    let penCollapsed = false;
-    let zoomRef = false;
-    let cam = open;
-    const tick = () => {
-      const deployFold = deployFoldsShop({
-        ownPrep: true, editable: true, pen, drag, facing: false, enabled: setting,
-      });
-      const shopFolded = pen ? penCollapsed : (collapsed || deployFold);
-      const bar = !!(collapsed || deployFold);
-      const step = deployZoomStep(zoomRef, deployFold);
-      const next = prepDeployCamera({
-        pub, myId: 'a', deployFold, releaseDeploy: step.release, folded: shopFolded,
-        ownPrep: true, pen, busy: drag, current: cam,
-      });
-      zoomRef = deployZoomRemember(step, { next, pen });
-      if (next) cam = next;
-      return { bar, cam, zoomRef, release: step.release, next };
-    };
-
-    const picked = tick();
-    assert.equal(picked.zoomRef, true);
-    assert.deepEqual(picked.cam, zoomed);
-
-    penCollapsed = collapsed;
-    collapsed = true;
-    pen = true;
-    const opened = tick();
-    assert.equal(opened.next, null);
-    assert.equal(opened.release, true);
-    assert.equal(opened.zoomRef, true, 'the pen does not spend the one-shot restore');
-    assert.deepEqual(opened.cam, zoomed);
-
-    setting = false;
-    const off = tick();
-    assert.equal(off.next, null);
-    assert.equal(off.zoomRef, true, 'turning the setting off under the pen still owes the restore');
-
-    collapsed = penCollapsed;
-    pen = false;
-    const closed = tick();
-    assert.deepEqual(
-      { bar: closed.bar, cam: `${closed.cam.kind} side=${closed.cam.opts.side} shop=${closed.cam.opts.shop !== false}`, zoomRef: closed.zoomRef, release: closed.release },
-      { bar: false, cam: 'prep side=L shop=true', zoomRef: false, release: true },
-      'leaving the pen asks for the open shop while the piece is still held',
-    );
-
-    collapsed = true;
-    const handmade = tick();
-    assert.equal(handmade.release, false);
-    assert.equal(handmade.next, null);
-    assert.deepEqual(handmade.cam, open, 'a 收起 made after that restore still waits');
-  });
-
-  test('a null release spends the zoom only when the camera already matches the player fold', () => {
-    let collapsed = true;
-    let setting = true;
-    let drag = true;
-    let pen = false;
-    let penCollapsed = false;
-    let zoomRef = false;
-    let cam = zoomed;
-    const tick = () => {
-      const deployFold = deployFoldsShop({
-        ownPrep: true, editable: true, pen, drag, facing: false, enabled: setting,
-      });
-      const shopFolded = pen ? penCollapsed : (collapsed || deployFold);
-      const step = deployZoomStep(zoomRef, deployFold);
-      const next = prepDeployCamera({
-        pub, myId: 'a', deployFold, releaseDeploy: step.release, folded: shopFolded,
-        ownPrep: true, pen, busy: drag, current: cam,
-      });
-      zoomRef = deployZoomRemember(step, { next, pen });
-      if (next) cam = next;
-      return { bar: !!(collapsed || deployFold), cam, zoomRef, release: step.release, next };
-    };
-
-    tick();
-    penCollapsed = collapsed;
-    collapsed = true;
-    pen = true;
-    assert.equal(tick().zoomRef, true);
-    setting = false;
-    assert.equal(tick().zoomRef, true);
-    collapsed = penCollapsed;
-    pen = false;
-    const closed = tick();
-    assert.equal(closed.next, null);
-    assert.equal(closed.release, true);
-    assert.equal(closed.zoomRef, false, 'the matching folded camera spends the owed zoom');
-    assert.equal(closed.bar, true);
-    assert.deepEqual(closed.cam, zoomed);
-
-    collapsed = false;
-    const unfolded = tick();
-    assert.equal(unfolded.release, false);
-    assert.equal(unfolded.next, null);
-    assert.deepEqual(unfolded.cam, zoomed, 'unfolding during the rest of the drag still waits');
-    assert.equal(deployZoomRemember(null, null), false);
-    assert.equal(deployZoomRemember({ release: true, zoomed: false }, { next: null, pen: false }), false);
-    assert.equal(deployZoomRemember({ release: true, zoomed: false }, { next: null, pen: true }), true);
+  test('prepDeployCamera zooms when folded, releases despite the drag, and still defers an off hand-made fold', () => {
+    const pl = (id, seat) => ({ playerId: id, seat, alive: true });
+    const pub = { round: 6, bossRound: 14, hiddenRound: 15, players: [pl('a', 0), pl('b', 1)] };
+    const open = { kind: 'prep', opts: { rect: { ...GEO.NORMAL_RECT }, side: 'L', shop: true } };
+    const folded = { kind: 'prep', opts: { rect: { ...GEO.NORMAL_RECT }, side: 'L', shop: false } };
+    const base = { pub, myId: 'a', folded: false, ownPrep: true, pen: false, busy: true };
+    assert.deepEqual(prepDeployCamera({ ...base, deployFold: true, current: open }), folded, 'pickup zooms to the folded camera');
+    assert.equal(prepDeployCamera({ ...base, deployFold: true, current: folded }), null, 'already zoomed');
+    assert.deepEqual(prepDeployCamera({ ...base, releaseDeploy: true, current: folded }), open,
+      'off mid-drag: the shop camera is requested now even while the piece is held');
+    assert.equal(prepDeployCamera({ ...base, current: folded }), null,
+      'an ordinary hand-made fold still waits while dragging');
+    assert.equal(prepDeployCamera({ ...base, releaseDeploy: true, pen: true, current: folded }), null,
+      'the pen keeps the owed release for later');
   });
 });
 
@@ -224,22 +114,26 @@ describe('game.js wiring', () => {
   const game = read('public/js/screens/game.js');
 
   test('deployFold is derived from the interaction state on the own editable prep board, never written into `collapsed`', () => {
-    assert.match(game, /const deployFold = deployFoldsShop\(\{\n\s+ownPrep: !!view && viewModeRef\.current === 'prep' && showPrep, editable, pen, drag: !!drag, facing: !!facing,\n\s+enabled: playerSettings\.prepDeployFold !== false,\n\s+\}\);/);
-    // the player's own state feeds the camera state only ORed with the temporary fold (pen behavior untouched)
-    assert.match(game, /const shopFolded = showShop && \(pen \? penRef\.current\.collapsed : \(collapsed \|\| deployFold\)\);/);
-    assert.match(game, /const barCollapsed = collapsed \|\| deployFold;/);
+    assert.match(game, /const deployFold = deployFoldsShop\(\{\n\s+ownPrep: !!view && viewModeRef\.current === 'prep' && showPrep, editable, pen, drag: !!drag, facing: !!facing,\n\s+enabled: settings\.prepDeployFold !== false,\n\s+\}\);/);
+    // Temporary deploy and inspection folds affect the displayed state.
+    assert.match(game, /const shopFolded = showShop && \(pen \? penRef\.current\.collapsed : barCollapsed\);/);
+    assert.match(game, /const barCollapsed = collapsed \|\| deployFold \|\| operatorFocusUid != null;/);
+    assert.match(game, /const operatorFocusUid = focusOperatorOnInspect \? inspectedPrepUid : null;/);
     // nothing ever persists the temporary fold as the player's 收起/展开 state
     assert.doesNotMatch(game, /setCollapsed\(\s*(?:deployFold|barCollapsed)\b/);
   });
 
-  test('the camera effect zooms on pickup and restores through prepDeployCamera, on the short flight', () => {
-    assert.match(game, /const step = deployZoomStep\(deployZoomedRef\.current, deployFold\);\n\s+const next = prepDeployCamera\(\{\n\s+pub, myId, deployFold, releaseDeploy: step\.release, folded: shopFolded,\n\s+ownPrep: !!view && viewModeRef\.current === 'prep' && showPrep,\n\s+pen, busy: !!drag \|\| !!facing, current: camRef\.current,\n\s+\}\);\n\s+\/\/ a null release because the pen is open stays owed; a null only because the camera already\n\s+\/\/ matches the player's fold spends it\. \[ASSUMED\]\n\s+deployZoomedRef\.current = deployZoomRemember\(step, \{ next, pen \}\);/);
-    assert.doesNotMatch(game, /deployZoomedRef\.current = step\.zoomed/);
-    const call = game.indexOf('const next = prepDeployCamera({');
-    const effectEnd = game.indexOf('}, [view, deployFold, shopFolded, showPrep, pen, !!drag, !!facing, prepCamKey]);', call);
-    assert.ok(call > 0 && effectEnd > call, 'deployFold stays in the effect deps');
+  test('the camera effect releases the deploy zoom through prepDeployCamera and remembers a pen-hidden release', () => {
+    const effect = game.indexOf('const step = deployZoomStep(deployZoomedRef.current, deployFold);');
+    assert.ok(effect > 0, 'the deploy zoom step exists');
+    const block = game.slice(effect);
+    assert.match(block, /const next = prepDeployCamera\(\{[\s\S]*?releaseDeploy: step\.release,[\s\S]*?busy: !!drag \|\| !!facing, current: camRef\.current,/);
+    assert.match(block, /deployZoomedRef\.current = deployZoomRemember\(step, \{ next, pen \}\);/);
+    const effectEnd = game.indexOf('}, [view, deployFold, shopFolded, showPrep, pen, !!drag, !!facing, prepCamKey]);', effect);
+    assert.ok(effectEnd > effect, 'deployFold is in the effect deps');
+    // the zoom and the restore both fly with the short duration, never a generic 750 ms one
     assert.equal(FOLD_CAMERA_MS < CAMERA_MS, true, `${FOLD_CAMERA_MS} ms is shorter than the ${CAMERA_MS} ms camera flight`);
-    assert.equal((game.match(/ms: FOLD_CAMERA_MS/g) || []).length, 1, 'the pickup zoom and the fold / unfold restore share one flight');
+    assert.equal((game.match(/ms: FOLD_CAMERA_MS/g) || []).length, 1, 'the deploy zoom / restore flight');
     assert.match(game, /import \{ FOLD_CAMERA_MS \} from '\.\.\/render\/app\/tune\.js';/);
   });
 
@@ -248,8 +142,8 @@ describe('game.js wiring', () => {
     assert.match(game, /drag && 'is-dragging', barCollapsed && 'is-collapsed',/, 'the screen\'s folded-shop layout');
     assert.match(game, /<\$\{ShopBar\}[^\n]*collapsed=\$\{barCollapsed\}/, 'the shop bar renders folded (its 展开商店 tab)');
     assert.match(game, /<\$\{RewardOverlay\} priv=\$\{priv\} minimized=\$\{rewardMin \|\| barCollapsed\}/, 'the reward overlay stays minimized');
-    // the toggle the tab calls is still the player's own state only
-    assert.match(game, /<\$\{ShopBar\}[^\n]*onCollapse=\$\{setCollapsed\}/);
+    // The expand button exits inspection before applying the player's chosen fold.
+    assert.match(game, /<\$\{ShopBar\}[^\n]*onCollapse=\$\{\(v\) => \{\s+if \(!v && operatorFocusUid != null\) \{ setDetail\(null\); setSel\(null\); \}\s+setCollapsed\(v\);/);
   });
 });
 

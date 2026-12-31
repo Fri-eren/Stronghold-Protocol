@@ -7,10 +7,10 @@
 //   prep_finish_char_bond_add_layer {layer}            华法琳   prep end: per distinct board tier, 1 random op → its bonds +layer (无需激活)
 //   band_first_self_refresh_present_char {count,bond}  杜遥夜   first 2 manual refreshes/round: ≥count <bond> chess (tier ≤ shop level)
 //   band_shop_refresh_copy_max_lv_char {count}         梓兰     every manual refresh: highest-tier shop chess copied into another slot, copy frozen
-//   preparation_start_gain_chess_from_round {round}    梓兰/小贾斯汀/昆图斯/马克维茨/变形者集群/Pith/夕/杰西卡/缪尔赛思/芬  round start of `round`: bbStr.chess
-//   preparation_start_gain_chess_every_n_round {round} 杜宾     every `round` rounds (round % n = 0): bbStr.chess
+//   preparation_start_gain_chess_from_round {round}    梓兰/小贾斯汀/昆图斯/马克维茨/变形者集群/Pith/夕/杰西卡/缪尔赛思/芬  prep start of `round`: bbStr.chess
+//   preparation_start_gain_chess_every_n_round {round} 杜宾     prep start, every `round` rounds (round % n = 0): bbStr.chess
 //   give_coin_in_round {round,coin}                    老鲤     income of round `round` = coin (R1/R2 0, R3 15)
-//   prep_start_gain_chess_from_pool_in_round {round}   老鲤     round start of `round`: 1 chess of pool
+//   prep_start_gain_chess_from_pool_in_round {round}   老鲤     prep start of `round`: 1 chess of pool
 //   band_coin_cost_gain_random_char_by_shop_level      绮良     every coin_cnt funds spent → count random chess ≤ shop level
 //   up_shop_next_refresh_must_present_bond_char        佩佩     level-up to a level of lvlist → the next manual refresh (its usual
 //                                                               price) prefers <bond>
@@ -27,16 +27,25 @@
 //                                                                pair field): 0–2 ground enemies → enemylist
 //   round_start_activate_char_chess_effect_in_board    铃兰     round start: 获得时 traits of the right-most (then bottom-most) board op with one
 //   first_sell_char_chess_exchange_char_chess_in_shop  巫恋     first sale of a normal op per round: swapped with a random shop chess (no funds)
-//   round_start_gain_char_chess_in_shop_every_n_round  松桐     round % n = 0: a random shop chess for free (its slot empties)
+//   round_start_gain_char_chess_in_shop_every_n_round  松桐     prep start, round % n = 0: a random shop chess for free (its slot empties)
 //   round_start_gain_coin_by_bond_char_chess_buy       玛恩纳   each <bond> chess bought → +count funds next round (≤ max_count / round)
 //   refresh_shop_count_gain_coin_bond_char_chess       贾维     every refresh_count manual refreshes (match total) → <bond> chess ≤ shop level (≤ max_count / round)
-//   preparation_start_add_special_goods_every_n_round  娜仁图亚 round % n = 0: pick choice_cnt of refresh_cnt items of pool (free)
-// "进入休整期时" / "回合开始时" = onRoundStart (research 01 §5 step 6).
+//   preparation_start_add_special_goods_every_n_round  娜仁图亚 prep start, round % n = 0: pick choice_cnt of refresh_cnt items of pool (free)
+// "进入休整期时" / "休整期开始时" = onPrepStart: after the round's 机变 phase (research 01 §4.1: the 机变 choice is step 4, the
+// 「进入休整期时」 effects step 6; official 「进入此阶段时，触发<进入休整期时>的效果」 of the 休整期). The five keys above whose text or key
+// says so (老鲤 「第3回合进入休整期时」, 松桐 「偶数回合的休整期开始时」, 娜仁图亚 / 小贾斯汀 / 杰西卡 「进入休整期时」, the
+// preparation_start_* keys of the rest) run there — GitHub #851: 老鲤's R3 operators showed before the R3 draft. The whole key
+// moves, so 缪尔赛思's 「在第1回合开始时」 and the texts with no time (「第3回合获得」, 「每5回合获得」) follow their key [ASSUMED]. A
+// 机变 round (config spRounds) meets 老鲤 / 昆图斯 at R3 and the even-round ones (杜宾, 松桐, 娜仁图亚) at R6 of NORMAL; elsewhere
+// only the order around the round start changes. "回合开始时" (余, 铃兰) and 哈洛德's gain_bond_char_per_round stay onRoundStart.
+// The operators' 「<进入休整期时>」 traits (SERVER_PREP_START garrisons) run on onPrepStart too (effectsMeta.js GARRISON_HOOK,
+// DESIGN §35.53), after the strategy's grants of that dispatch (global → band → bonds → garrisons).
 
 import { GEO } from '../../../../shared/constants.js';
 import { bbCap } from '../../../../shared/plugins/officialBounds.js';
 import { burstLimit } from '../../../../shared/plugins/steps.js';
-import { buffsOf, num, bandRecord, bandEffectId, gameData } from '../support/index.js';
+import { createRng } from '../../rng.js';
+import { buffsOf, num, bandRecord, bandEffectId, gameData, mutationCellIds } from '../support/index.js';
 import { metaBonds } from '../support/meta.js';
 import * as garrisons from '../garrisons.js';
 
@@ -64,23 +73,17 @@ function grant(ctx, id, opts = {}) {
 /** Indices of unsold chess slots of the shop. */
 const chessSlots = (ctx) => ctx.shopSlots().map((s, i) => (s && s.kind === 'chess' && !s.sold ? i : -1)).filter((i) => i >= 0);
 
-/** Up to `n` distinct item ids of an equip pool. */
+/**
+ * Up to `n` distinct item ids of an equip pool. The excluded ids and the ones already drawn go into the pool's own
+ * `exclude`, so they are never candidates: they consume no random draw (tests count the draws) and the loop stops at
+ * exhaustion instead of retrying a fixed number of times.
+ */
 function rollItems(ctx, poolId, n, exclude = []) {
   const out = [];
-  if (exclude.length) {
-    // [ASSUMED] After Cathy's allowance is used, sample eligible items without replacement, up to count (official
-    // aceffect_band_26). Filter before drawing so forbidden/repeated ids cannot underfill a fresh offer.
-    for (let k = 0; k < n; k++) {
-      const r = ctx.rollPool(poolId, { exclude: [...exclude, ...out] });
-      if (!r || r.kind !== 'item') break;
-      out.push(r.id);
-    }
-    return out;
-  }
-  for (let k = 0; k < n * 6 && out.length < n; k++) {
-    const r = ctx.rollPool(poolId);
+  for (let k = 0; k < n; k++) {
+    const r = ctx.rollPool(poolId, { exclude: [...exclude, ...out] });
     if (!r || r.kind !== 'item') break;
-    if (!out.includes(r.id)) out.push(r.id);
+    out.push(r.id);
   }
   return out;
 }
@@ -95,9 +98,46 @@ function rollBond(ctx, bond, { anyTier = false } = {}) {
 
 const K = {};
 
-K.prep_finish_char_bond_add_layer = (ps) => ({
+/**
+ * 第三期把同一策略效果拆成「-1级 / -2级 / -3级」几条记录（effects.json，例如 `aceffect_band_31/32/33`「重点监护」），
+ * 第 N 级的阈值写在第 N-1 级的说明里（「调度中心等级达到3级时升级，层数额外+1」）。档位记录自己的 params.layer 才是
+ * 该档的层数。数据里没有阶梯（第二期）时返回 null，调用方退回 band 自己的 bb。
+ */
+function bandEffectTiers(ctx, bandId) {
+  const band = bandRecord(bandId);
+  const name = String((band && band.effectName) || '');
+  const effects = (ctx.data && ctx.data.effects) || {};
+  if (!name) return [];
+  const out = [];
+  for (const e of Object.values(effects)) {
+    if (!e || e.name !== name || !e.desc) continue;
+    const m = /【[^】]*?-(\d+)级】/.exec(String(e.desc));
+    if (!m) continue;
+    out.push({ level: Number(m[1]), p: { ...(e.params || {}), ...(e.bb || {}) }, desc: String(e.desc) });
+  }
+  out.sort((a, b) => a.level - b.level);
+  return out;
+}
+
+/** 当前调度中心等级对应的档位层数（无阶梯时 fallback）。 */
+function layerForShopLevel(ctx, bandId, fallback) {
+  const tiers = bandEffectTiers(ctx, bandId);
+  if (tiers.length < 2) return fallback;
+  const lv = ctx.shopLevel();
+  let cur = tiers[0];
+  for (let i = 1; i < tiers.length; i++) {
+    const th = /调度中心等级达到(\d+)级[^。\n]*升级/.exec(tiers[i - 1].desc);
+    const need = th ? Number(th[1]) : Infinity;
+    if (lv >= need) cur = tiers[i]; else break;
+  }
+  // 档位记录自己的 bb.layer 是本档层数（数据侧保证：「重点监护-3级」= layer 3）。
+  return Math.max(1, int(cur.p.layer, fallback));
+}
+
+K.prep_finish_char_bond_add_layer = (ps, bandId) => ({
   onPrepEnd(ctx) {
-    const n = int(ps[0].layer, 0);
+    // 「重点监护」: 基础层数来自 bb，+1 层档位由调度中心 3 / 5 级解锁（第三期档位记录）。
+    const n = layerForShopLevel(ctx, bandId, int(ps[0].layer, 0));
     if (n <= 0) return;
     const byTier = new Map();
     for (const p of ctx.board()) {
@@ -113,6 +153,20 @@ K.prep_finish_char_bond_add_layer = (ps) => ({
   },
 });
 
+// auto_chess_effect_replace { "<record effectKey>": "<replacement effectKey>" } — third-season strategies that swap a
+// bond's effect variant («效果替换为…»). Applied once per prep start and idempotent; the replacement reaches the battle
+// through the bond snapshot (server/match/bondsMeta.js effectiveBondEffectKey → docs/SIM.md §7.2).
+K.auto_chess_effect_replace = (ps) => ({
+  onPrepStart(ctx) {
+    for (const p of ps) {
+      if (!p || typeof p !== 'object') continue;
+      for (const [from, to] of Object.entries(p)) {
+        if (!from.startsWith('bondeffect_') || typeof to !== 'string' || !to.startsWith('bondeffect_')) continue;
+        ctx.replaceBondEffect(from, to);
+      }
+    }
+  },
+});
 K.band_first_self_refresh_present_char = (ps) => ({
   onRefresh(ctx) {
     const p = ps[0];
@@ -146,7 +200,7 @@ K.band_shop_refresh_copy_max_lv_char = () => ({
 });
 
 K.preparation_start_gain_chess_from_round = (ps) => ({
-  onRoundStart(ctx) {
+  onPrepStart(ctx) {
     for (const p of ps) {
       const id = p.chess ?? p.chess_id;
       if (ctx.round !== int(p.round, -1) || !id) continue;
@@ -156,7 +210,7 @@ K.preparation_start_gain_chess_from_round = (ps) => ({
 });
 
 K.preparation_start_gain_chess_every_n_round = (ps) => ({
-  onRoundStart(ctx) {
+  onPrepStart(ctx) {
     for (const p of ps) {
       const n = int(p.round, 0);
       const id = p.chess ?? p.chess_id;
@@ -173,7 +227,7 @@ K.give_coin_in_round = (ps) => ({
 });
 
 K.prep_start_gain_chess_from_pool_in_round = (ps) => ({
-  onRoundStart(ctx) {
+  onPrepStart(ctx) {
     for (const p of ps) {
       if (ctx.round !== int(p.round, -1)) continue;
       for (let k = 0; k < timesOf(p.count, 1); k++) {
@@ -281,15 +335,14 @@ K.round_start_bond_check_gain_layer = (ps) => ({
   },
 });
 
-// Official activity_table aceffect_band_26: count 3, choice 1, pool_equip_kathe; no cell limit is exposed.
-// #677: maintainer decision 2026-10-17 (official play memory): Cathy gives the cell at most once per player/match.
-// [ASSUMED] "given" means successfully taken, not shown; Quintus's independent grant does not use this allowance.
 K.up_shop_add_special_goods = (ps, bandId) => ({
   onLevelUp(ctx) {
     const p = ps[0];
     // effectRef inherits the behaviour (DESIGN §32.5); concrete parameters still come from this band's buffs.
     const cathy = bandEffectId(bandId) === 'band_cathy';
-    const exclude = cathy && ctx.counter('band:cathy:cellTaken') ? ['chess_item_5_08_e_a'] : [];
+    // the cell of the match's data (support mutationCellIds): chess_item_5_08_e_a, or on another version's build the
+    // records of its effect (上半 gives it another id and tier)
+    const exclude = cathy && ctx.counter('band:cathy:cellTaken') ? mutationCellIds(ctx.data ?? gameData()) : [];
     const ids = rollItems(ctx, p.pool, timesOf(p.count, 3), exclude);
     if (ids.length) ctx.offerItems(ids, { source: cathy ? 'band:band_cathy' : 'band' });
   },
@@ -337,7 +390,7 @@ K.first_sell_char_chess_exchange_char_chess_in_shop = (ps) => ({
 });
 
 K.round_start_gain_char_chess_in_shop_every_n_round = (ps) => ({
-  onRoundStart(ctx) {
+  onPrepStart(ctx) {
     const p = ps[0];
     const n = int(p.round, 0);
     if (n <= 0 || ctx.round % n !== 0) return;
@@ -376,7 +429,7 @@ K.refresh_shop_count_gain_coin_bond_char_chess = (ps) => ({
 });
 
 K.preparation_start_add_special_goods_every_n_round = (ps) => ({
-  onRoundStart(ctx) {
+  onPrepStart(ctx) {
     const p = ps[0];
     const n = int(p.round, 0);
     if (n <= 0 || ctx.round % n !== 0) return;
@@ -387,13 +440,201 @@ K.preparation_start_add_special_goods_every_n_round = (ps) => ({
 });
 
 // ---------------------------------------------------------------------------------------------------------------
+// 第三期（act3autochess@V3_1）官方黑板 key 的实现。数值一律读 bb / bbStr（data/versions/act3autochess-v3_1/
+// bands.json 是官方 FlatBuffers 黑板重建后的 payload）；官方文本没写全的细节取最简单读法并标 [ASSUMED]。
+
+/** Player counter key of one band (keys are per band: two strategies may carry the same buff key). */
+const bkey = (bandId, part) => `band:${bandId}${part ? `:${part}` : ''}`;
+
+/** 前期随机装备：'tier' = 当前调度中心等级（「当前调度中心等级的随机装备」）。 */
+const rollEquipAt = (ctx, { maxTier = null, tier = null } = {}) => {
+  const lv = Math.max(1, Math.min(6, ctx.shopLevel()));
+  return ctx.rollItem(tier != null ? { tier: Math.max(1, Math.min(6, tier)), shopLevel: lv }
+    : { maxTier: Math.max(1, Math.min(6, maxTier == null ? lv : maxTier)), shopLevel: lv });
+};
+
+// 奥达【全力熔铸】「在第3、6、9、12、14回合进入休整期时获得1件当前调度中心等级的随机装备」— one buff per round,
+// each with its own bb.round; every round entry of the list grants its own copy.
+K.prep_start_random_equip_in_round = (ps) => ({
+  onPrepStart(ctx) {
+    for (const p of ps) {
+      if (ctx.round !== int(p.round, -1)) continue;
+      for (let k = 0; k < timesOf(p.count, 1); k++) {
+        const id = rollEquipAt(ctx, { tier: ctx.shopLevel() });
+        if (id) ctx.grantItem(id, { source: 'band' });
+      }
+    }
+  },
+});
+
+// 洛洛【自发制造】「每购买3名【维多利亚】干员，获得1件随机装备（等阶不高于当前调度中心）」bb: count 3, count2 1.
+K.buy_bond_char_cnt_gain_equip = (ps, bandId) => ({
+  onBuy(ctx, ev) {
+    const p = ps[0];
+    if (!ev || ev.kind !== 'chess' || !hasBond(ctx, ev.slot.id, p.bond)) return;
+    const every = Math.max(1, int(p.count, 1));
+    const n = ctx.incCounter(bkey(bandId, 'buys'), 1);
+    if (n % every !== 0) return;
+    for (let k = 0; k < timesOf(p.count2, 1); k++) {
+      const id = rollEquipAt(ctx, { maxTier: ctx.shopLevel() });
+      if (id) ctx.grantItem(id, { source: 'band' });
+    }
+  },
+});
+
+// 玛恩纳【业务指标】「每购买1名【卡西米尔】干员，下回合开始时资金+1，每回合至多3资金」(count / max_count)。
+K.buy_bond_char_gain_coin = (ps, bandId) => ({
+  onBuy(ctx, ev) {
+    const p = ps[0];
+    if (!ev || ev.kind !== 'chess' || !hasBond(ctx, ev.slot.id, p.bond)) return;
+    const max = int(p.max_count, Infinity);
+    const used = roundCounter(ctx, bkey(bandId, 'coin'));
+    const add = Math.min(timesOf(p.count, 1), max - used);
+    if (add <= 0) return;
+    ctx.addPendingFunds(add);
+    bumpRound(ctx, bkey(bandId, 'coin'), add);
+  },
+});
+
+// 裁度【量体裁衣】「每回合首次主动刷新后获得1资金」bb: round 1, refresh_count 1, coin 1.
+// round = 每隔几回合生效（1 = 每回合），refresh_count = 该回合第几次主动刷新时给钱。
+K.n_round_refresh_cnt_gain_coin = (ps, bandId) => ({
+  onRefresh(ctx) {
+    const p = ps[0];
+    // 「主动刷新」= 玩家自己按的刷新（付费或免费刷新都算；与第二期同类 key 读 roundStats().refreshes 一致）。
+    const every = Math.max(1, int(p.round, 1));
+    if (ctx.round % every !== 0) return;
+    const nth = Math.max(1, int(p.refresh_count, 1));
+    const n = bumpRound(ctx, bkey(bandId, 'refreshes'), 1);
+    if (n !== nth) return;
+    ctx.addFunds(Math.max(0, int(p.coin, 1)), 'band');
+  },
+});
+
+// 娜仁图亚【沙洲梦魇】「获得3名【萨尔贡】干员后使当前调度中心升级消耗资金-3，调度中心每个等级至多生效1次」
+// bb: count 3（每攒满几名）, value 3（减免额）; bbStr: bond。同等级只生效一次；升级会把减免额花掉并清零，
+// 等级变化后允许再次触发（ctx.shopUpgradeDiscount / 实付价在 economy.js levelUp()）。
+K.gain_bond_cnt_shop_up_discount = (ps, bandId) => ({
+  onGain(ctx, ev) {
+    const p = ps[0];
+    if (!ev || ev.kind !== 'chess' || !ev.piece) return;
+    if (!hasBond(ctx, ev.piece.id, p.bond)) return;
+    const every = Math.max(1, int(p.count, 1));
+    const n = ctx.incCounter(bkey(bandId, 'gained'), 1);
+    if (n % every !== 0) return;
+    // 每个调度中心等级至多一次：记住生效时的等级，等级变了才允许再次触发。
+    if (ctx.counter(bkey(bandId, 'level')) === ctx.shopLevel()) return;
+    ctx.setCounter(bkey(bandId, 'level'), ctx.shopLevel());
+    ctx.shopUpgradeDiscount(int(p.value, 1));
+  },
+});
+
+// 复奏【二重奏】「每回合首次晋升精锐干员时，获得1次额外的晋升奖励」bb: n 1, count 1.
+// 触发点：PlayerState._mergeChess() 先 pushRewardOffer('merge') 再 dispatch onMerge（acquire.js），所以额外奖励
+// 排在同一个 ps.offers 队列的后面。装备合并同样 dispatch onMerge，但 kind 是 'item'，这里过滤掉。
+K.promote_char_extra_award = (ps, bandId) => ({
+  onMerge(ctx, ev) {
+    if (!ev || ev.kind !== 'chess') return;
+    const p = ps[0];
+    const perRound = Math.max(1, int(p.n, 1));
+    if (bumpRound(ctx, bkey(bandId, 'merges'), 1) > perRound) return;
+    for (let k = 0; k < timesOf(p.count, 1); k++) ctx.offerMergeReward();
+  },
+});
+
+// Mechanist【精巧设计】被动：「每回合首次装备合并进阶时，在调度中心出现3件装备（可能出现更高一阶的装备）免费获取其中1件」
+// bb: n 1（每回合次数）, count 3（出现几件）, select_count 1（免费取几件）。
+// [ASSUMED]「可能出现更高一阶」按最多比调度中心高一阶抽（当前调度中心等级 + 1，封顶 6）。
+K.promote_equip_extra_award = (ps, bandId) => ({
+  onMerge(ctx, ev) {
+    if (!ev || ev.kind !== 'item') return;
+    const p = ps[0];
+    const perRound = Math.max(1, int(p.n, 1));
+    if (bumpRound(ctx, bkey(bandId, 'itemMerges'), 1) > perRound) return;
+    const count = Math.max(1, Math.min(bbCap('count'), int(p.count, 3)));
+    const ids = [];
+    for (let k = 0; k < count * 6 && ids.length < count; k++) {
+      const id = rollEquipAt(ctx, { maxTier: ctx.shopLevel() + 1 });
+      if (id && !ids.includes(id)) ids.push(id);
+    }
+    if (!ids.length) return;
+    const picks = Math.max(1, int(p.select_count, 1));
+    for (let k = 0; k < picks; k++) ctx.offerItems(ids, { source: 'band' });
+  },
+});
+
+// 休露丝【雪域礼赠】「每回合首次购买的【谢拉格】干员消耗资金为1」bb: n 1（每回合次数）, price 1.
+K.round_buy_bond_char_price = (ps, bandId) => ({
+  onPrice(ctx, ev) {
+    const p = ps[0];
+    if (!ev || ev.kind !== 'chess' || !hasBond(ctx, ev.id, p.bond)) return;
+    if (roundCounter(ctx, bkey(bandId, 'bought')) >= Math.max(1, int(p.n, 1))) return;
+    ctx.setPrice(Math.min(num(ev.price, 0), int(p.price, 1)));
+  },
+  onBuy(ctx, ev) {
+    const p = ps[0];
+    if (ev && ev.kind === 'chess' && hasBond(ctx, ev.slot.id, p.bond)) bumpRound(ctx, bkey(bandId, 'bought'), 1);
+  },
+});
+
+// 巫恋【替身娃娃】「每回合首次出售初始干员时，改为与调度中心中随机1名干员交换」bb: count 1（每回合次数）。
+// 「初始干员」= 普通（非精锐）干员（isNormalChess）。交换不产生资金：ev.gain = 0。
+K.sell_char_swap_shop_char = (ps, bandId) => ({
+  onSold(ctx, ev) {
+    const piece = ev && ev.piece;
+    if (!piece || piece.kind !== 'chess' || !isNormalChess(ctx, piece.id)) return;
+    const p = ps[0];
+    if (roundCounter(ctx, bkey(bandId, 'sales')) >= Math.max(1, int(p.count, 1))) return;
+    const slots = ctx.shopSlots();
+    const idx = chessSlots(ctx);
+    if (!idx.length) return;
+    const i = ctx.rng.pick(idx);
+    const got = ctx.grantChess(slots[i].id, { source: 'band' });
+    if (!got) return;
+    ctx.setShopSlot(i, { kind: 'chess', id: piece.id });
+    ev.gain = 0;
+    bumpRound(ctx, bkey(bandId, 'sales'), 1);
+  },
+});
+
+// 佩佩【博学多通】「升级调度中心至2、4和6级后，获得1次特殊刷新：此次刷新出现的干员优先为【萨尔贡】干员」
+// bbStr: bond, lvlist ('2,4,6'); bb 的 cnt / price 都是 0（[ASSUMED] 0 不改变任何东西：这次刷新照常付钱，
+// 与第二期实现和社区回报「佩佩的特殊刷新也是要花钱的」一致）。
+K.shop_up_bond_refresh_once = (ps, bandId) => ({
+  onLevelUp(ctx, ev) {
+    const p = ps[0];
+    if (!ev || !list(p.lvlist).map(Number).includes(int(ev.level, -1))) return;
+    ctx.incCounter(bkey(bandId, 'special'), 1);
+  },
+  onRefresh(ctx) {
+    if (ctx.counter(bkey(bandId, 'special')) <= 0) return;
+    ctx.incCounter(bkey(bandId, 'special'), -1);
+    const bond = ps[0].bond;
+    const slots = ctx.shopSlots();
+    for (const i of chessSlots(ctx)) {
+      if (hasBond(ctx, slots[i].id, bond)) continue;
+      const id = rollBond(ctx, bond);
+      if (!id) break;
+      ctx.setShopSlot(i, { kind: 'chess', id });
+    }
+  },
+});
+
+// ---------------------------------------------------------------------------------------------------------------
 // 鸭爵 “神秘顾客”: "从第5回合起，你和队友遭遇的部分敌人可能会替换为<鸭爵><高普尼克><流泪小子><圆仔>，击倒这些敌人者获得1资金奖励
 // （包括联防阶段）". A global handler rewrites the battle spawn list of every alive player while the band is held by that
 // player or a teammate: from round `round`, in the normal battle, the Final Assault and the Hidden Core (PRTS 卫戍协议：盟约
 // 下半/PRTS盟约记录 鸭爵 备注 "每回合将有0~2名敌人被替换为上述敌人之一…且在最终回合和隐秘核心回合中仍然生效"; the 联防 phase
-// replaces nothing: its enemies are leaks, which keep their bounty). min..max (0–2, uniform [ASSUMED]) of the player's
-// ground enemies from the `minweight`–`maxweight` share of the player's enemies (time order) [ASSUMED reading of the two
-// weights] — any wave enemy but the leader, its parts, bounties, earlier swaps and uncounted units. Elites are eligible
+// replaces nothing: its enemies are leaks, which keep their bounty). One draw per round for every player (GitHub #839:
+// 「每回合…被替换」, the key's `all_player`): min..max (0–2, uniform [ASSUMED]) ground enemies of the round's own wave
+// (`ev.waveSpawns`: before the player's bounty units, which differ per player) from the `minweight`–`maxweight` share of
+// that wave's units in time order, the leader and its parts left out of the share [ASSUMED reading of the two weights] —
+// any wave enemy but the leader, its parts and uncounted units —, with a stream of its own from the match seed
+// (`ctx.seedFor('duck:<round>')`: no player's meta stream, the same in the previews), so every player has the same count,
+// the same units and the same enemies [ASSUMED: the same enemy for every player — the report says the same enemy is
+// swapped]; each player's list swaps the k-th own unit of the picked action at its own (bounty-re-timed) time and route.
+// The draw keeps the time share: no lane rule (the report's 「总在下路」 is not settled by its recording; [ASSUMED] until a
+// recording or the maintainer's recall shows the upper lane is never used). Elites are eligible
 // too [ASSUMED: the text names no rank; one rule for every battle; about two thirds of the leader rounds' escorts in that
 // share are elites, so a NORMAL-only rule would leave most Final Assault halves without a candidate — ≈ 80 % instead of
 // ≈ 36 % of the R14 pair-field halves over 40 seeds]. Flyers are never swapped [ASSUMED: the four are ground units and a
@@ -402,7 +643,9 @@ K.preparation_start_add_special_goods_every_n_round = (ps) => ({
 // list that its two players' handlers edit in turn; each player's 0–2 come from the enemies whose route ends on that
 // player's half (`ev.side` + `ev.routes`, the half rule of the field's bounties, server/match/waves.js routeByMotion), the
 // share taken over that half [ASSUMED: "你和队友遭遇的敌人" — the enemies heading for the player's own protection point;
-// each official client simulates its own battle, docs/research/08 appendix A]. The originals never exist, so none of
+// each official client simulates its own battle, docs/research/08 appendix A], with the same round stream on both halves
+// (no side salt [ASSUMED]): halves that line up pick mirrored units; a half of three or fewer units has none in the share.
+// The originals never exist, so none of
 // their death / kill / leak effects happen. Reaching the protection point costs 1 LP ("但进入保护目标点将减少1点目标生命值":
 // the enemies' data lpr, tools/build-data.mjs). The swaps carry the spawn tag 'duck': their 隐匿 (流泪小子) comes back no
 // sooner than 1 s after a block ends, not the official 0 s (content/enemies/helpers.js DUCK_STEALTH_RESTORE — the owner's
@@ -421,16 +664,22 @@ function duckParams(bandId = DUCK_BAND) {
   return null;
 }
 
+/** The identity of a wave unit: its action (`actionIndex`), else the spec's place among the list's own specs. */
+const unitAction = (s, pos) => (Number.isInteger(s.actionIndex) ? s.actionIndex : `#${pos}`);
+/** A spawn the swap never counts as the wave's own: bounty units (per player) and earlier swaps. */
+const notOwn = (s) => !s || s.tag === 'bounty' || s.tag === 'duck';
+
 /**
- * Rewrite `spawns` in place (exported for tests). Returns the replaced spawn specs. `side` ('L' | 'R', a pair boss
- * field) limits the swap to the spawns whose route (`routes[routeIndex]`) ends on that half of the field.
+ * The round's swaps (exported for tests): `{ action, k, enemyKey }` — the k-th unit of a wave action becomes enemyKey.
+ * Drawn from `base`, the round's own wave (no bounty units: they differ per player), so every player who uses the same
+ * `rng` stream on the same wave gets the same count, the same units and the same 鸭爵 enemies (GitHub #839). `side`
+ * ('L' | 'R', a pair boss field) limits the draw to the units whose route (`routes[routeIndex]`) ends on that half.
  */
-export function duckReplace(ctx, spawns, p, ownerPlayerId, { routes = null, side = null } = {}) {
-  const gd = ctx.gd;
+export function duckPicks(gd, rng, base, p, { routes = null, side = null, exclude = null } = {}) {
   const ducks = list(p.enemylist).filter((k) => gd.enemy(k));
-  if (!ducks.length || !Array.isArray(spawns)) return [];
+  if (!ducks.length || !Array.isArray(base)) return [];
   const lo = Math.max(0, int(p.min, 0)), hi = Math.max(lo, int(p.max, lo));
-  const want = lo + ctx.rng.int(hi - lo + 1);
+  const want = lo + rng.int(hi - lo + 1);
   if (want <= 0) return [];
   const half = side === 'L' || side === 'R';
   const onHalf = (s) => {
@@ -439,66 +688,114 @@ export function duckReplace(ctx, spawns, p, ownerPlayerId, { routes = null, side
     const c = r && Array.isArray(r.end) ? Number(r.end[1]) : NaN;
     return side === 'R' ? c > BOSS_MID_COL : c < BOSS_MID_COL;
   };
-  // one entry per enemy of the player (split multi-count specs), in spawn-time order
+  // one entry per enemy of the wave (split multi-count specs), in spawn-time order
   const flat = [];
-  for (let i = 0; i < spawns.length; i++) {
-    const s = spawns[i];
-    if (!s || !onHalf(s)) continue;
+  const seen = new Map();
+  let pos = -1;
+  for (let i = 0; i < base.length; i++) {
+    const s = base[i];
+    if (notOwn(s)) continue;
+    pos++;
+    const action = unitAction(s, pos);
     const cnt = Math.max(1, int(s.count, 1));
-    for (let k = 0; k < cnt; k++) flat.push({ i, k, t: num(s.time, 0) + k * num(s.interval, 0) });
+    const k0 = seen.get(action) ?? 0;
+    seen.set(action, k0 + cnt);
+    // the leader and its parts are not in the share either [ASSUMED: the client never sends the leader's action to the
+    // server (ShouldActionUpToServer, waves.js templateSpawns), so a draw for every player sees the escorts only; it
+    // also keeps a pair field's two halves alike — the leader's route ends on one of them]
+    if (!onHalf(s) || s.tag === 'boss' || s.tag === 'part') continue;
+    for (let k = 0; k < cnt; k++) flat.push({ i, action, k: k0 + k, t: num(s.time, 0) + k * num(s.interval, 0) });
   }
   flat.sort((a, b) => a.t - b.t || a.i - b.i || a.k - b.k);
   const w0 = num(p.minweight, 0), w1 = num(p.maxweight, 1);
   const n = flat.length;
   const ok = flat.filter((f, j) => {
-    const s = spawns[f.i];
+    const s = base[f.i];
     const e = gd.enemy(s.enemyKey);
     const frac = n > 1 ? j / (n - 1) : 0;
     return !s.tag && s.countInTotal !== false && e && e.rank !== 'BOSS' && !e.notCountInTotal && e.stats?.motion !== 'FLY'
-      && frac >= w0 - 1e-9 && frac <= w1 + 1e-9;
+      && frac >= w0 - 1e-9 && frac <= w1 + 1e-9
+      && !(exclude && exclude.has(`${f.action}:${f.k}`));
   });
-  const picked = ctx.rng.shuffle(ok).slice(0, want);
-  if (!picked.length) return [];
-  const byIdx = new Map();
-  for (const f of picked) { if (!byIdx.has(f.i)) byIdx.set(f.i, new Set()); byIdx.get(f.i).add(f.k); }
+  return rng.shuffle(ok).slice(0, want).map((f) => ({ action: f.action, k: f.k, enemyKey: rng.pick(ducks) }));
+}
+
+/**
+ * Apply the round's swaps to a player's spawn list in place (exported for tests): the k-th own unit of each picked
+ * action — counted over the list's own specs of that action in list order, so a run re-timed around bounty units
+ * (waves.js withBounties) still finds it — becomes the swap at that player's own time and route. Returns the swaps.
+ */
+export function applyDuckPicks(spawns, picks, ownerPlayerId) {
+  if (!Array.isArray(spawns) || !picks.length) return [];
+  const byAction = new Map();
+  for (const pk of picks) { if (!byAction.has(pk.action)) byAction.set(pk.action, new Map()); byAction.get(pk.action).set(pk.k, pk); }
+  const seen = new Map();
   const out = [];
-  const add = [];
-  for (const [i, ks] of byIdx) {
-    const s = spawns[i];
+  const next = [];
+  let pos = -1;
+  for (const s of spawns) {
+    if (notOwn(s)) { if (s) next.push(s); continue; }
+    pos++;
+    const action = unitAction(s, pos);
     const cnt = Math.max(1, int(s.count, 1));
-    const keep = cnt - ks.size;
-    for (const k of ks) {
-      const d = {
-        ...s, mods: s.mods ? { ...s.mods } : undefined, count: 1, interval: 0,
-        time: num(s.time, 0) + k * num(s.interval, 0), enemyKey: ctx.rng.pick(ducks), tag: 'duck',
-        bounty: { coins: DUCK_COINS, ownerPlayerId },
-      };
+    const k0 = seen.get(action) ?? 0;
+    seen.set(action, k0 + cnt);
+    const ks = byAction.get(action);
+    if (!ks || ![...ks.keys()].some((k) => k >= k0 && k < k0 + cnt)) { next.push(s); continue; }
+    const one = (j) => ({ ...s, mods: s.mods ? { ...s.mods } : undefined, count: 1, interval: 0, time: num(s.time, 0) + j * num(s.interval, 0) });
+    for (let j = 0; j < cnt; j++) {
+      const pick = ks.get(k0 + j);
+      if (!pick) { next.push(one(j)); continue; } // the unreplaced copies of a multi-count spec, at their own times
+      const d = { ...one(j), enemyKey: pick.enemyKey, tag: 'duck', bounty: { coins: DUCK_COINS, ownerPlayerId: pick.ownerPlayerId ?? ownerPlayerId } };
       if (d.mods) delete d.mods.slot;
-      add.push(d);
       out.push(d);
     }
-    if (keep <= 0) spawns[i] = null;
-    else if (ks.size) {
-      // keep the unreplaced copies of a multi-count spec as single specs at their original times
-      const rest = [];
-      for (let k = 0; k < cnt; k++) if (!ks.has(k)) rest.push({ ...s, mods: s.mods ? { ...s.mods } : undefined, count: 1, interval: 0, time: num(s.time, 0) + k * num(s.interval, 0) });
-      spawns[i] = null;
-      add.push(...rest);
-    }
   }
-  for (let i = spawns.length - 1; i >= 0; i--) if (spawns[i] == null) spawns.splice(i, 1);
-  spawns.push(...add);
+  spawns.length = 0;
+  spawns.push(...next, ...out);
   return out;
+}
+
+/**
+ * Rewrite `spawns` in place (exported for tests): draw the swaps from `base` (default: `spawns` without its bounty
+ * units) with `rng` (default ctx.rng) and apply them. Returns the replaced spawn specs.
+ */
+export function duckReplace(ctx, spawns, p, ownerPlayerId, { routes = null, side = null, base = null, rng = ctx.rng } = {}) {
+  if (!Array.isArray(spawns)) return [];
+  const picks = duckPicks(ctx.gd, rng, Array.isArray(base) ? base : spawns.filter((s) => !notOwn(s)), p, { routes, side });
+  return applyDuckPicks(spawns, picks, ownerPlayerId);
 }
 
 const duckGlobal = {
   onBattleStart(ctx, ev) {
     if (!ev || !DUCK_KINDS.has(ev.kind) || !Array.isArray(ev.spawns)) return;
-    const holder = [ctx, ...ctx.teammates()].find(t => (t.gd.band(t.bandId())?.effectRef ?? t.bandId()) === DUCK_BAND);
-    if (!holder) return;
-    const p = duckParams(holder.bandId());
+    const isDuck = (t) => (t.gd.band(t.bandId())?.effectRef ?? t.bandId()) === DUCK_BAND;
+    const holders = [ctx, ...ctx.teammates()].filter(isDuck);
+    if (!holders.length) return;
+    const p = duckParams(holders[0].bandId());
     if (!p || ctx.round < int(p.round, 1)) return;
-    duckReplace(ctx, ev.spawns, p, ctx.playerId, { routes: ev.routes, side: ev.side });
+    // 「鸭爵重复生效」: every holder contributes one swap with its own seeded draw; holders are sorted so every
+    // player's battle sees the same set and no target is replaced twice (targets are excluded across holders).
+    if (holders.length > 1 && typeof ctx.duckStack === 'function' && ctx.duckStack()) {
+      holders.sort((a, b) => String(a.playerId).localeCompare(String(b.playerId)));
+      const picks = [];
+      const taken = new Set();
+      for (const holder of holders) {
+        const hp = duckParams(holder.bandId());
+        if (!hp) continue;
+        const rng = typeof ctx.seedFor === 'function'
+          ? createRng(ctx.seedFor(`duck:${ctx.round}:${holder.playerId}`)) : ctx.rng;
+        const one = duckPicks(ctx.gd, rng, ev.waveSpawns, { ...hp, min: 1, max: 1 },
+          { routes: ev.routes, side: ev.side, exclude: taken });
+        for (const pick of one) { taken.add(`${pick.action}:${pick.k}`); picks.push({ ...pick, ownerPlayerId: holder.playerId }); }
+      }
+      applyDuckPicks(ev.spawns, picks, ctx.playerId);
+      return;
+    }
+    // one draw per round for every player (GitHub #839): its own stream from the match seed — no player's meta stream,
+    // the same in the stats preview and the bot rehearsals — on the wave before the player's bounties (ev.waveSpawns)
+    const rng = typeof ctx.seedFor === 'function' ? createRng(ctx.seedFor(`duck:${ctx.round}`)) : ctx.rng;
+    duckReplace(ctx, ev.spawns, p, ctx.playerId, { routes: ev.routes, side: ev.side, base: ev.waveSpawns, rng });
   },
 };
 
@@ -534,5 +831,17 @@ export function registerMeta(registry) {
     const h = bandMetaHandler(id);
     if (h) registry.band(id, h);
   }
+  // 复奏【二重奏】(band_bonus) 的额外晋升奖励现在由 K.promote_char_extra_award 处理：第三期官方黑板重建后该记录
+  // 带上了 buff key（bb: n 1 / count 1），所以上面的 gameData() 遍历就会注册它；这里不再按 bandId 手写一份。
   registry.global('bands_ducklord', duckGlobal);
+  registry.global('bands_devices', {
+    onRoundStart(ctx) {
+      for (const holder of [ctx, ...ctx.teammates()]) {
+        for (const b of buffsOf(bandRecord(holder.bandId()))) {
+          if (b.key !== 'auto_chess_change_map') continue;
+          for (const [alias, on] of Object.entries(b.p)) if (alias.startsWith('trap_') && alias.includes('#')) ctx.setDeviceActive(alias, !!on);
+        }
+      }
+    },
+  });
 }

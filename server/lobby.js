@@ -8,8 +8,21 @@
 //     Humans and bots take the lowest free seat index; seat indexes never compact.
 //   * ▸ Being in a LOBBY room and sending room.create / room.join implicitly leaves it. While your room is
 //     in a match, create/join of another room fails with ROOM_STARTED (send g.leave or room.leave first).
-//   * Host-only: room.setDifficulty, room.setAiPicksLast, room.addBot, room.removeBot, room.kick, room.start.
+//   * room.create {mode, difficulty?, test?, version?, soloUnlimited?}: ▸ without a difficulty the room starts at
+//     DEFAULT_DIFFICULTY (终极 since 2026-10-30) and the host changes it in the room — the event's 联合模拟 creates the room first
+//     (research 06 §3.2), the starting difficulty is not recorded [ASSUMED: 标准, the first one unlocked; the event
+//     room research 06 §3.2 describes shows ♜ 标准模拟 in its footer pill]. The game's own lobby always sends the
+//     remembered one. `test: true` (upstream 0.3.3) makes a test room: only when the process switch allows it
+//     (server/testMode.js, Lobby.setTestHost), marked in room.state and in the match's opts; `version` plays an
+//     official version (header "Official versions"); `soloUnlimited` is 「不限时」 (a timed solo only, §35.23.10).
+//   * Host-only: room.setDifficulty, room.setAiPicksLast, room.setSoloUnlimited, room.setBotBand, room.addBot,
+//     room.removeBot, room.kick, room.start.
 //     ▸ Changing the difficulty or the AI-picks-last option (co-op only) un-readies the other humans.
+//     ▸ 「不限时」 (room.setSoloUnlimited { on }, DESIGN §35.23.10): a solo room of a version whose rules.soloTimed is
+//       true, off by default. On, the match is built with opts.soloUnlimited (preparation and 机变 untimed — the existing
+//       Match opt-out). room.state carries `soloUnlimited: true` only while it is on, so a default room.state stays
+//       identical. A switch to a version whose solo is not timed clears it. A create that sends the key on a co-op room
+//       or an untimed version is ignored.
 //     ▸ room.start requires every other human to be connected and ready; the host's start counts as the host's
 //     ready (the host may still toggle room.ready for display).
 //   * room.kick {seat, playerId} (community report #17, owner approved): before the match only, the host removes another
@@ -28,8 +41,10 @@
 //     the lobby then broadcasts room.state and, in a match, calls match.onReconnect(playerId).
 //     Solo runs (下半: "休整期及机变阶段没有时间限制…24小时内随时返回", research 01 §1 / 06 §17): a session that drops
 //     while its solo room's match runs stays resumable for the official `config.constants.singleReconnectTime`
-//     (86400 s; option `soloReconnectWindowMs` overrides it) instead of the 10-minute window — the untimed solo match
-//     simply waits (net.js session.resumeWindowMs, set at every disconnect). Only after that does expiry turn into
+//     (86400 s; option `soloReconnectWindowMs` overrides it) instead of the 10-minute window (net.js
+//     session.resumeWindowMs, set at every disconnect). 第一期's constData has no singleReconnectTime, so that solo
+//     uses the same 24 h figure as a carried-over convenience [ASSUMED] — not because the run is untimed (a 第一期 solo
+//     is timed unless the room's 「不限时」 is on, §35.23.10). Only after that does expiry turn into
 //     match.onLeave ('abandoned'). The extension outlives the match, so a run that ended meanwhile (e.g. a server-run
 //     Final Assault) still shows its result on the player's return.
 //     A repeated hello on a live connection is a full resync: room.state goes to the requester only
@@ -85,13 +100,19 @@
 //     and a change while it runs is stored for the next match (ROOM_STARTED 'stored for the next match'). Every
 //     `welcome` carries `diyKitted` (welcomeInfo): the operators a DIY slot may field, so the client's picker offers
 //     exactly what the server accepts.
-//   * 干员皮肤 (docs/SKINS.md): room.skins { skins } — `{ [charId]: skinId }`, the appearance each operator wears — is
-//     a plain map of charIds to skinIds, at most SKIN_LIMITS.entries (256 [ASSUMED]); a bad shape is BAD_MSG and does
-//     not clear the stored choice. A charId the room's content does not have is dropped (shared/protocol.js
-//     checkSkinSelection). An unknown skinId can do nothing worse than fail to resolve in the client's spineEntry.
-//     Stored on the session and the seat. Unlike
-//     the settings above there is NO phase gate: a match receives seats[].skins when it starts AND takes a later change
-//     at once (match.setSkins, any phase), because the choice is public — a teammate sees your model — and cosmetic.
+//   * 干员皮肤 (docs/SKINS.md): room.skins { choices } — `{ [charId]: skinId }`, the appearance each operator wears, one
+//     entry per OPERATOR (a normal, elite and 自选 piece of the same operator share it). Ours sends `choices`; upstream
+//     0.3.3's `{ skins }` is accepted as an alias and normalized to the same map (shared/protocol.js). A map the
+//     catalogue does not admit is BAD_MSG and does not clear the stored choice; a charId the room's content does not
+//     have is dropped. Stored on the session and the seat. There is NO phase gate (the choice is public and cosmetic):
+//     a match receives seats[].skins when it starts AND takes a later change at once (match.setSkins, any phase).
+//     The room's members see a human seat's non-empty map as room.state seats[].skins, so the waiting room's seat cards
+//     wear the outfit of the operator they show (ui/seatArt.js seatCardSkin).
+//   * 名片干员 (room.card { charId, avatar }): the operator whose portrait fills the player's seat card in the waiting
+//     room ('' for none) and the avatar pick (shared/playerCard.js: an operator id, or one of its skin ids) — kept only
+//     when both name a visible operator of the room's data (another id, a hidden preset, a stand-in body: BAD_MSG, the
+//     stored one stays). Stored on the session and the seat; the room sees it as room.state seats[].card (a human seat
+//     with a card only). Cosmetic: no phase gate, never handed to a match.
 //   * Content identity (DESIGN §32, the plugin system's first step): the lobby is given the server's vanilla content
 //     (server/plugins/identity.js; none in unit tests that build a Lobby without it). Every `welcome` carries
 //     `content: { vanilla: <cs> }` — and `plugins: <n>` when this server has n > 0 unofficial plugins (every class but a
@@ -160,33 +181,110 @@
 //     time → room.closed {kicked} to it. A spectator in a LOBBY room may take a free player seat with room.join of the same
 //     code; a player never switches to spectating in place (ALREADY). Disconnect / grace / reconnect / expiry work as for
 //     a player seat (the seat is kept and given back on resume).
+//   * Official versions (DESIGN §35.23, M1; shared/versions.js, server/versions.js): a room plays one official version,
+//     `room.version` — room.create { version? } (omitted: the server's default version; refused VERSION_UNKNOWN when this
+//     server does not enable it, VERSION_UNSUPPORTED when it does not offer the room mode, its data failed to load
+//     (server/versions.js available; welcome then omits it) or the server owner's fixed plugins (plugins/config.json
+//     rooms: fixed) cannot play it; a difficulty the version lacks is lowered — the highest it
+//     offers below, else its lowest: 终极 → 绝境). A room of 第二期下半 (act2autochess, the code constant DEFAULT_VERSION)
+//     is exactly the room of before: no new key in its room.state, its match in this process. Another version's room:
+//     room.state.version, its content `{ cs: <the version's cs>, vanilla: true, version, plugins }` (official — never
+//     unofficial; cosmetic plugins only: gameplay plugins play 第二期下半 only, VERSION_UNSUPPORTED), every member's page
+//     loads and checks that version's data like a gameplay plugin's set (room.needsContent: seats[].content, contentReady,
+//     CONTENT_NOT_READY), room.setDifficulty / room.setMode accept only the version's modes (BAD_TARGET), settings are
+//     checked against its data, and its match runs in that version's match host (server/match/host/, kind 'version':
+//     opts.version, opts.requireCs) — never in this process, whose module singletons hold 第二期下半's data (INTERNAL
+//     without one, unless a test gave its own MatchClass).
+//     The version switch, before the match, modelled on 重刷 (server/match/match/setupVote.js): the host proposes
+//     (room.proposeVersion { version }: refused NOT_IN_ROOM, SPECTATOR, NOT_HOST, ROOM_STARTED, VERSION_UNKNOWN,
+//     VERSION_UNSUPPORTED — the room mode, or gameplay plugins on and the target not 第二期下半 —, ALREADY, VERSION_VOTE,
+//     RATE — `versionProposeGapMs` (300 ms) since the last proposal, `versionRetryMs` (5 s) after a declined or expired
+//     vote [ASSUMED] —, NOT_READY — a seated human offline —, VERSION_UNSUPPORTED when the target's data failed to load,
+//     and VERSION_UNSUPPORTED again when the room's cosmetic plugins do not resolve on the target, checked last);
+//     ▸ a lone active human switches at once; otherwise a vote opens: voters = the seated humans then (seat order; AI and
+//     spectators never vote), the host counted as agreed, `versionVoteMs` (60 s [ASSUMED]: a room has no clock to pause,
+//     unlike 重刷) to answer. room.versionVote { voteId, agree }: a decline cancels (toast to every member), the last
+//     agreement switches. room.cancelVersionVote { voteId } (host). A seat taken by a human (a join, a spectator sitting
+//     down), a player seat freed (leave, kick, grace timeout, expiry), a host change, a voter's socket dropping and a
+//     match start void it (toast); spectators coming or going and AI seats do not. While it is open room.start,
+//     room.setPlugins and room.setMode answer VERSION_VOTE. room.state.versionVote { id, proposerId, version, voters,
+//     agreed, remainingMs } while open (remainingMs: a duration by the lobby's clock, never a wall clock).
+//     The switch (applyVersion): room.version, the difficulty lowered as at create, the content the version's base with
+//     the room's cosmetic plugins applied again (none when they do not resolve there), every member's page loading it
+//     again, the other humans un-readied, the WHOLE result replay dropped (its frames name the old version's chess ids),
+//     every human seat's loadout / 潜能 / 干员持有 / 自选 cleared (the pages send them again) and a seat card the version
+//     lacks dropped. ▸ A setting sent in such a room before its page reported the room's content ready is kept unverified
+//     (the version's chess ids are reused with other operators: chess_char_1_02 is 角峰 in 第二期, 讯使 in 第一期) — a
+//     version room's match then drops that loadout's skill / module choices and that 干员持有 list whole, while 潜能 /
+//     练度 and 自选 (keyed by charId) are checked again against the version's data (seatSettings); a setting checked for
+//     another content keeps only the ids whose operator (charId) is the same in both data sets.
 
-import { randomBytes, randomInt } from 'node:crypto';
-import { DIFFICULTIES, ERR, MAX_SEATS, MAX_SPECTATORS, ROOM_CODE_LEN, modeIdFor } from '../shared/constants.js';
-import { checkLoadout, checkLoadoutOps, cultivationCharIds, checkNotOwned, checkDiyPicks, charPotentialChanges, checkSkinSelection, operatorCharIds } from '../shared/protocol.js';
-import { encode, isDroppable, isErrCode, sendRaw, sendSession } from './net.js';
+import { aiTakeover, resetAiTakeover, reconcileAiTakeover } from './aiTakeover.js';
+import { chatEnabled, moderateChat } from './moderation/chat.js';
+import { randomBytes, randomInt, randomUUID } from 'node:crypto';
+import { ALL_DIFFICULTIES as DIFFICULTIES, DIFFICULTIES as LEGACY_DIFFICULTIES, ERR, DEFAULT_SEATS, BASE_SEATS, ROOM_CAPACITIES, MAX_SPECTATORS, ROOM_CODE_LEN, modeIdFor } from '../shared/constants.js';
+import { cleanPlayerCard, cardAvatarOperatorId, cardPortraitOperatorId } from '../shared/playerCard.js';
+import { checkLoadout, checkLoadoutOps, cultivationCharIds, checkNotOwned, checkDiyPicks, charPotentialChanges } from '../shared/protocol.js';
+import { isSkinChoices } from '../shared/skins.js';
+import { encode, isErrCode, sendRaw, sendSession, resetSocketState } from './net.js';
+import { matchStatus, roomStatus } from './roomStatus.js';
 import { getData as defaultGetData, lookup } from './data.js';
 import { Match as DefaultMatch } from './match/Match.js';
+import { shuffleSeats } from './match/pool.js';
+import { poolGroupSizes } from '../shared/playerCapacity.js';
+import { createRng, deriveSeed } from './sim/rng.js';
+import { Matchmaking } from './matchmaking.js';
 import { KITTED_CHARS } from './sim/content/kits/index.js';
+import { RoomActionLimiter } from './roomProtection.js';
+import { BotPopulation } from './botPopulation.js';
+import { RoomReclamation } from './roomReclamation.js';
+import { ROOM_PROTECTION_DEFAULTS, validateRoomConfig } from './roomConfig.js';
+import { seatEntries, restoreLobbyRooms, restoreLobbyMatch, adoptRestoredMatch } from './matchRestore.js';
+import { allocateMatchmakingGroup, queuePartyMatchmaking, cancelPartyMatchmaking, dropMatchmakingParty, matchmakingAvailable, matchmakingMembers, matchmakingSend } from './matchmakingRooms.js';
 
 const VANILLA_KITTED = new Set(KITTED_CHARS);
 import { isContentHash } from '../shared/plugins/identity.js';
-import { ruleOption } from '../shared/plugins/rules.js';
 import { msg, wireMessage } from '../shared/i18n.js';
+import { DEFAULT_VERSION, versionOfData } from '../shared/versions.js';
 import { parseTestModeEnv, testModeGate, unrecognizedTestMode } from './testMode.js';
 
 /** Room code alphabet: uppercase letters without I and O (and no digits, so no 0/1). */
 export const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
 
+/**
+ * Room instance id shape (see Room.roomId). Anything else that arrives from disk is not a room id we ever minted —
+ * a hand-edited or truncated state file must not be able to pin two rooms to one id, so the reader falls back to a
+ * fresh UUID instead of trusting the file.
+ */
+export const ROOM_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
 /** Tunables. */
 export const LOBBY_DEFAULTS = Object.freeze({
+  chatEnabled: false,
+  allowBots: true,
   lobbyGraceMs: 60_000,   // disconnected humans keep their lobby seat this long
-  maxRooms: 1000,
+  maxRooms: 1600,          // 1200 online solo players plus bounded reconnect/lobby headroom
   maxRoomsPerAddr: 16,    // rooms created from one client network that may exist at once (0 = unlimited)
   maxMatchesPerAddr: 8,   // matches started from one client network that may run at once (0 = unlimited)
+  ...ROOM_PROTECTION_DEFAULTS,
   resyncMinGapMs: 1000,   // heavy resyncs (match state / result replay) per session at most this often on repeated hellos
   soloReconnectWindowMs: null, // a dropped solo run stays resumable this long (null = data singleReconnectTime, 24 h)
+  versionVoteMs: 60_000,  // an open version vote is cancelled after this long (header "Official versions") [ASSUMED]
+  versionRetryMs: 5_000,  // no new version proposal this long after a declined or expired vote [ASSUMED]
+  versionProposeGapMs: 300, // nor this soon after the last proposal (重刷's debounce)
+  roomCode: null,         // --room-code / roomCode: a fixed alliance key for every new room (null = random per room)
 });
+
+/** The stamp of a setting a version room's page sent before it reported the room's content ready (header). */
+const UNVERIFIED_CS = 'unverified';
+
+/**
+ * The difficulty of a room created without one (room.create's `difficulty` left out; see the header) [ASSUMED: 标准 —
+ * the event's room is changed by its creator after 创建同盟, its starting difficulty is not recorded; the event room of
+ * research 06 §3.2 shows ♜ 标准模拟 in its footer pill].
+ */
+/** 新房间的默认难度（客户端没传时兜底）：终极（维护者 2026-10-30；原为 FUNNY 标准）。 */
+export const DEFAULT_DIFFICULTY = 'ABYSS';
 
 /** Official `singleReconnectTime` (s) when the data lacks it (constData, research 01 §1). */
 export const SOLO_RECONNECT_FALLBACK_SEC = 86_400;
@@ -201,15 +299,27 @@ const matchAnswer = (res) => (res && typeof res === 'object' && res.error
   ? fail(isErrCode(res.error) ? res.error : ERR.INTERNAL, typeof res.detail === 'string' ? res.detail : undefined)
   : OK);
 const noopLog = { info() {}, warn() {}, error() {}, debug() {} };
+/**
+ * The Match options a lane Worker can be given (startRemoteMatch): everything but the closures — a thread boundary
+ * cannot carry them and the pool supplies its own (send / broadcast / onEnd). `data` is configured once per lane by the
+ * pool, so it is dropped here as well; `rehearsalPressure` is a live object whose methods would not survive the copy.
+ */
+function workerMatchOptions(opts) {
+  const { send: _send, broadcast: _broadcast, onEnd: _onEnd, onCheckpoint: _onCheckpoint, onAudit: _onAudit,
+    log: _log, now: _now, rehearsalPressure: _pressure, workerPool: _workerPool, simPool: _simPool, data: _data, ...rest } = opts;
+  return rest;
+}
 
 /**
  * @typedef {{ seat: number, playerId: string, name: string, isBot: boolean, ready: boolean,
  *             connected: boolean, left: boolean, loadout?: Record<string, { skill: number, module: string|null }> | null,
  *             ops?: Readonly<Record<string, { potential: number, cultivate: number }>> | null,
  *             notOwned?: readonly string[] | null, diy?: Readonly<Record<string, DiyLoadout>> | null,
+ *             botCountry?: string | null, uiTheme?: string | null,
  *             skins?: Readonly<Record<string, string>> | null,
+ *             card?: Readonly<{ charId: string, avatar: string }> | null,
  *             content?: 'ready' | 'failed' | null, contentGen?: number, loadoutCs?: string | null, notOwnedCs?: string | null,
- *             diyCs?: string | null }} Seat
+ *             diyCs?: string | null, consentCs?: string | null }} Seat
  *   content: a room with gameplay plugins — whether the player's page loaded and checked its content (header "Gameplay
  *   plugins"; null = still loading); contentGen: counts the seat's disconnects (a queued room.contentReady of an earlier
  *   page no longer counts); loadoutCs / notOwnedCs / diyCs: the content its settings were checked for
@@ -239,6 +349,21 @@ function opsCharIds(data) {
   return ids;
 }
 
+/** The operator charIds of a data object's chess.json that a player can see (room.card's whitelist, the client's picker
+ * list: no hidden preset, no stand-in or 自选-only body). */
+const CHESS_IDS = new WeakMap();
+function chessCharIds(data) {
+  const chess = data && typeof data.chess === 'object' ? data.chess : null;
+  if (!chess) return new Set();
+  let ids = CHESS_IDS.get(chess);
+  if (!ids) {
+    ids = new Set();
+    for (const c of Object.values(chess)) if (c && !c.isDiy && c.visible !== false && typeof c.charId === 'string') ids.add(c.charId);
+    CHESS_IDS.set(chess, ids);
+  }
+  return ids;
+}
+
 /** Deep-frozen copy of checked 自选 picks (shared by the session, the seat and the match's PlayerState). */
 function freezeDiy(picks) {
   const out = {};
@@ -247,37 +372,96 @@ function freezeDiy(picks) {
 }
 
 /**
- * Frozen copy of a skin selection (docs/SKINS.md), keyed by operator charId.
- *
- * A non-plain object, a key that is not a charId, a value that is not a skinId, or a map over the wire cap is refused
- * (`null` — the caller answers BAD_MSG and does not clear what is already stored). A charId `hasOperator` rejects is
- * dropped. The stored copy is then at most the operator count of the room's content, and ≤ 256 [ASSUMED].
+ * Frozen copy of a skin selection (docs/SKINS.md), keyed by operator charId, or null when the map is not one the
+ * catalogue admits (the caller answers BAD_MSG and keeps what is stored). The check is `isSkinChoices`
+ * (shared/skins.js): a plain object of ≤ SKIN_LIMITS.choices entries, an operator charId → one of that operator's
+ * outfit ids.
  * @param {Record<string, string>} skins `{ [charId]: skinId }`
- * @param {(charId: string) => boolean} hasOperator
  * @returns {Readonly<Record<string, string>>|null}
  */
-function freezeSkins(skins, hasOperator) {
-  const res = checkSkinSelection(skins, hasOperator);
-  if (!res.ok) return null;
-  return Object.freeze({ ...res.skins });
+function freezeSkins(skins) {
+  if (!isSkinChoices(skins)) return null;
+  return Object.freeze({ ...skins });
 }
 
-/** One room: 4 seat slots, host, difficulty, optional running match. */
+/** Do two skin selections hold the same pairs (a resend of the same map is not broadcast again)? */
+function sameSkins(a, b) {
+  const ka = a ? Object.keys(a) : [], kb = b ? Object.keys(b) : [];
+  return ka.length === kb.length && ka.every((k) => a[k] === b[k]);
+}
+
+/**
+ * A 名片干员 card (`{ charId, avatar }`, shared/playerCard.js) filtered to the operators `ids`: a portrait or avatar the
+ * room's data lacks is left off (never cleared from the session), and a card with neither is null.
+ * @param {any} card @param {Set<string>} ids
+ * @returns {Readonly<{ charId: string, avatar: string }> | null}
+ */
+function cardFor(card, ids) {
+  if (!card || typeof card !== 'object') return null;
+  const clean = cleanPlayerCard(card, (id) => ids.has(id));
+  return clean.charId || clean.avatar ? clean : null;
+}
+
+/** One room: 4 / 8 / 10 / 16 / 20 player seats, host, difficulty, optional running match. */
 export class Room {
-  /** @param {string} code @param {'solo'|'coop'} mode @param {string} difficulty @param {number} now */
-  constructor(code, mode, difficulty, now) {
+  /**
+   * @param {string} code @param {'solo'|'coop'} mode @param {string} difficulty @param {number} now
+   * @param {string|null} [roomId] the persisted instance id (server/matchRestore.js; a fresh UUID otherwise)
+   * @param {string} [version] the official version the room plays (header "Official versions")
+   * @param {number} [capacity] co-op player seats (ROOM_CAPACITIES; solo is always 1)
+   */
+  constructor(code, mode, difficulty, now, roomId = null, version = DEFAULT_VERSION, capacity = DEFAULT_SEATS) {
     this.code = code;
+    /**
+     * Room instance id (UUID, lobby share / 联机站登记). A 4-letter code is reused by unrelated players as soon as the
+     * old room is disposed, so "the same code" is not "the same room": every consumer outside the game (browser,
+     * probe, 联机站) keys its own bookkeeping off this id, and code reuse must read as a different room. Generated
+     * here, kept across restarts through the room document, and never reused for a later room on the same code.
+     * It is an instance identifier, not a credential: it authorizes nothing.
+     * @type {string}
+     */
+    this.roomId = ROOM_ID_RE.test(roomId || '') ? roomId : randomUUID();
     this.mode = mode;
     this.difficulty = difficulty;
+    /** the official version the room plays (shared/versions.js id; header "Official versions") */
+    this.version = version;
+    /**
+     * the open version vote, else null: `{ id, proposerId, version, voters, agreed, expiresAt, timer }`
+     * @type {{ id: number, proposerId: string, version: string, voters: string[], agreed: Set<string>, expiresAt: number, timer: any } | null}
+     */
+    this.versionVote = null;
+    /** the last vote id (room.state.versionVote.id: 1, 2, …) */
+    this.versionVoteSeq = 0;
+    /** the lobby clock of the last proposal, and the time before which no proposal is taken (a declined / expired vote) */
+    this.versionProposeAt = -Infinity;
+    this.versionRetryAt = -Infinity;
     /**
      * 「AI 队友最后选择」 (room.setAiPicksLast, GitHub #338; co-op only, off by default): the match's strategy and 机变 drafts
      * put every human seat before every AI seat (Match opts.aiPicksLast). Kept across the room's matches.
      */
     this.aiPicksLast = false;
+    /** 「鸭爵重复生效」 (4+ co-op seats): every 鸭爵 holder adds a swap instead of one shared draw. */
+    this.duckStack = false;
+    /**
+     * Developer console (room.console.enable, private rooms only): the match's grants are authorized by this room flag,
+     * fixed when the match starts. Off by default and never available to a matchmaking room.
+     */
+    this.consoleEnabled = false;
+    // [ASSUMED] Remake cooperation option, approved 2026-10-24; host opt-in before the match.
+    this.aiTakeoverEnabled = false;
+    /**
+     * 「不限时」 (room.setSoloUnlimited, DESIGN §35.23.10; a timed solo only, off by default): the match is built with
+     * opts.soloUnlimited. room.state omits the key unless this is true.
+     */
+    this.soloUnlimited = false;
+    /** a test room (room.create { test: true }; server/testMode.js): room.state.test, the match's opts.test */
+    this.test = false;
     /** @type {string | null} */
     this.hostId = null;
+    /** Co-op capacity (ROOM_CAPACITIES); a solo room holds one seat. Seats never compact. */
+    this.capacity = mode === 'solo' ? 1 : capacity;
     /** @type {(Seat | null)[]} */
-    this.seats = new Array(MAX_SEATS).fill(null);
+    this.seats = new Array(this.capacity).fill(null);
     /** @type {{ playerId: string, name: string, connected: boolean }[]} spectator seats, ≤ MAX_SPECTATORS (header) */
     this.spectators = [];
     /** @type {any} running Match instance */
@@ -285,6 +469,8 @@ export class Room {
     /** @type {{ live: boolean, ended: boolean, disposed: boolean, match: any } | null} */
     this.matchCtx = null;
     this.matchCount = 0;
+    this.chatMessages = [];
+    this.chatSeq = 0;
     /** @type {any} summary passed to onEnd by the last match */
     this.lastSummary = null;
     /**
@@ -310,14 +496,18 @@ export class Room {
      *   bytes?: number, dataBytes?: number, modes?: readonly object[], modeId?: string }> | null}
      */
     this.content = null;
-    /** Test room (DESIGN §34.8). Set only at create, and only when the process switch is on. Never flipped later. */
-    this.test = false;
     /** the room's queue (header "Gameplay plugins": Lobby.serial): what is still waiting or running, and its tail */
     this.queue = { pending: 0, tail: Promise.resolve() };
   }
 
   /** Does the room play a content set with gameplay plugins (its own cs; header "Gameplay plugins")? */
   get modded() { return !!this.content && this.content.vanilla === false; }
+
+  /**
+   * Must every member's page load and check the room's content before ready / start (header "Gameplay plugins",
+   * "Official versions")? A set with gameplay plugins, or another official version than 第二期下半.
+   */
+  get needsContent() { return this.modded || this.version !== DEFAULT_VERSION; }
 
   /** @param {string} playerId @returns {Seat | null} */
   seatOf(playerId) {
@@ -328,31 +518,71 @@ export class Room {
   /** @param {string} playerId @returns {{ playerId: string, name: string, connected: boolean } | null} */
   spectatorOf(playerId) { return this.spectators.find((s) => s.playerId === playerId) || null; }
 
+  /** Public projection of live match state for status consumers. */
+  matchView() { return this.match ? this.matchCtx?.status ?? null : null; }
+
   /** Lowest free seat index, or -1. */
   freeSeat() { return this.seats.indexOf(null); }
 
   /** Humans that have not departed, in seat order. @returns {Seat[]} */
   activeHumans() { return this.seats.filter((s) => s && !s.isBot && !s.left); }
 
-  /** `room.state` frame (DESIGN §8.1) plus `inMatch`. */
-  toState() {
+  /**
+   * `room.state` frame (DESIGN §8.1) plus `inMatch`.
+   * @param {boolean} [allowBots] the lobby's `allowBots` (room.state.allowBots)
+   * @param {number} [now] the lobby's clock (an open version vote's remainingMs)
+   */
+  toState(allowBots = true, now = Date.now()) {
     return {
       t: 'room.state',
+      ...(this.aiTakeoverEnabled ? { aiTakeoverEnabled: true, aiTakeoverVotes: this.aiTakeoverVotes || [] } : {}),
       code: this.code,
+      // 房间**实例**号（§45.5）。同一个房间码被新房间复用时，码是一样的而实例号不同 —— 客户端靠它决定
+      // 「我看到的登记/待确认结果还属不属于现在这间房」。它只是标识，不是凭据（公开状态接口也给）。
+      roomId: this.roomId,
       hostId: this.hostId,
       mode: this.mode,
       difficulty: this.difficulty,
+      // co-op capacity (4/8/10/16/20); a solo room is always 1
+      capacity: this.capacity,
       aiPicksLast: this.aiPicksLast,
+      duckStack: this.duckStack === true,
+      consoleEnabled: !!this.consoleEnabled,
+      allowBots,
       inMatch: !!this.match,
+      matchmaking: !!this.matchmaking,
       seats: this.seats.map((s) => (s
         ? { seat: s.seat, playerId: s.playerId, name: s.name, isBot: s.isBot, ready: s.ready, connected: s.connected && !s.left,
+          // the player's account (登录后): the public #编号 and avatar path the cards show beside the name
+          ...(s.tag ? { tag: s.tag } : {}),
+          ...(s.avatar ? { avatar: s.avatar } : {}),
+          ...(s.namecardId ? { namecardId: s.namecardId, nameStyleId: s.nameStyleId } : {}),
+          ...(s.uiTheme ? { uiTheme: s.uiTheme } : {}),
+          // an AI seat's designated strategy (room.setBotBand; null = it picks by itself)
+          ...(s.isBot ? { band: s.band ?? null } : {}),
+          // 名片干员: the operator this seat's card shows (room.card) — absent until the player picks one
+          ...(s.card && (s.card.charId || s.card.avatar) ? { card: s.card } : {}),
           // a room with gameplay plugins (header "Gameplay plugins"): has this player's page loaded and checked its content?
-          ...(this.modded && !s.isBot ? { content: s.content || 'loading' } : {}) }
+          ...(this.needsContent && !s.isBot ? { content: s.content || 'loading' } : {}),
+          // 干员皮肤 (room.skins, PUBLIC like Match.publicView().players[].skins): the seat card's outfit (header);
+          // only a human seat with a non-empty map carries the key
+          ...(!s.isBot && s.skins && Object.keys(s.skins).length ? { skins: s.skins } : {}) }
         : null)),
-      spectators: this.spectators.map((s) => ({ playerId: s.playerId, name: s.name, connected: s.connected, ...(this.modded ? { content: s.content || 'loading' } : {}) })),
+      spectators: this.spectators.map((s) => ({ playerId: s.playerId, name: s.name, connected: s.connected,
+        ...(s.tag ? { tag: s.tag } : {}), ...(s.avatar ? { avatar: s.avatar } : {}),
+          ...(s.namecardId ? { namecardId: s.namecardId, nameStyleId: s.nameStyleId } : {}),
+        ...(this.needsContent ? { content: s.content || 'loading' } : {}) })),
       ...(this.content ? { content: this.content.trusted ? {...this.content, trusted:{...this.content.trusted, consent:Object.fromEntries(this.seats.filter(x => x && !x.isBot).map(x => [x.seat,x.consentCs === this.content.cs]))}} : this.content } : {}),
+      // another official version than 第二期下半, and its open vote (header "Official versions"): omitted otherwise, so a
+      // default room's room.state stays identical
+      ...(this.version !== DEFAULT_VERSION ? { version: this.version } : {}),
+      ...(this.versionVote ? { versionVote: { id: this.versionVote.id, proposerId: this.versionVote.proposerId, version: this.versionVote.version,
+        voters: [...this.versionVote.voters], agreed: this.versionVote.voters.filter((id) => this.versionVote?.agreed.has(id)),
+        remainingMs: Math.max(0, Math.round(this.versionVote.expiresAt - now)) } } : {}),
       // omitted when false so a normal room.state stays identical
       ...(this.test ? { test: true } : {}),
+      // 「不限时」 (header): omitted unless on, so a default room.state stays identical
+      ...(this.soloUnlimited === true ? { soloUnlimited: true } : {}),
     };
   }
 }
@@ -371,17 +601,28 @@ export class Lobby {
    *   plugins?: { resolve: (ids: string[], opts?: { scope?: 'room' | 'personal', settings?: object, replacing?: object | null }) => any,
    *     hold?: (vs: string) => void, release?: (vs: string) => void, holdContent?: (cs: string) => void,
    *     releaseContent?: (cs: string) => void, onContentStale?: (fn: (cs: string, ids: string[]) => void) => () => void, onStale?: (fn: (vs: string, ids: string[]) => void) => () => void,
-   *     unofficial?: () => number, hasNotices?: () => boolean, defaults?: () => string[], dataOf?: (cs: string) => any, kittedOf?: (cs: string) => any,
+   *     unofficial?: () => number, defaults?: () => string[], dataOf?: (cs: string) => any, kittedOf?: (cs: string) => any,
    *     contentInUse?: () => number } | null,
    *   hosts?: { create: (cs: string, opts: object) => any, stats?: () => object } | null,
+   *   versions?: ReturnType<typeof import('./versions.js').createVersionSets> | null,
+   *   versionHosts?: { create: (cs: string, opts: object) => any, stats?: () => object } | null,
    *   options?: Partial<typeof LOBBY_DEFAULTS>,
+   *   workerPool?: object | null,
+   *   matchWorkerPool?: { create: Function, release?: Function } | null,
+   *   chatLog?: import('./chatLog.js').ChatLog | null,
+   *   rehearsalPressure?: import('./rehearsalPressure.js').RehearsalPressure | null,
+   *   countryLookup?: ((ip: string) => string | null) | null,
    * }} opts
    *   content: the server's vanilla content (server/plugins/identity.js; header "Content identity"); plugins: what a host
    *   chooses from — the room's sets (server/plugins/roomSets.js: visual sets and content sets; header "The room's
    *   plugins", "Gameplay plugins"); hosts: the match hosts a room with gameplay plugins runs its match in
-   *   (server/match/host/index.js; none: such a match runs here, unit tests)
+   *   (server/match/host/index.js; none: such a match runs here, unit tests); versions: the official versions this server
+   *   offers (server/versions.js; none: 第二期下半 alone — header "Official versions"); versionHosts: the match hosts of
+   *   the other versions (server/match/host/index.js, kind 'version')
    */
-  constructor({ registry, log = noopLog, MatchClass = DefaultMatch, getData = defaultGetData, now = Date.now, seedFn, content = null, plugins = null, hosts = null, options = {} }) {
+  constructor({ registry, log = noopLog, MatchClass = DefaultMatch, getData = defaultGetData, now = Date.now, seedFn, content = null, plugins = null, hosts = null,
+    versions = null, versionHosts = null, simPool = null, options = {}, workerPool = null, matchWorkerPool = null, chatLog = null,
+    countryLookup = null, rehearsalPressure = null }) {
     this.registry = registry;
     /** the vanilla content set every room plays (header "Content identity"), or null */
     this.vanilla = content && isContentHash(content.cs) ? Object.freeze({ cs: content.cs, vanilla: true, plugins: Object.freeze([]) }) : null;
@@ -389,19 +630,47 @@ export class Lobby {
     this.plugins = plugins;
     /** the match hosts (header "Gameplay plugins"), or null */
     this.hosts = hosts;
+    /** the official versions this server offers and their match hosts (header "Official versions"), or null */
+    this.versions = versions;
+    this.versionHosts = versionHosts;
+    /**
+     * The server's own simulation pool for bot rehearsals (server/workers/roomPool.js), or null when the operator
+     * started none — then every rehearsal stays on this thread, exactly as before.
+     */
+    this.simPool = simPool;
     this.log = log;
     this.MatchClass = MatchClass;
     this.getData = getData;
+    this.workerPool = workerPool;
+    /** 对局线程池（server/workers/matchPool.js，SP_MATCH_WORKERS）：无插件的对局在 lane 线程里跑；null 时全在主线程 */
+    this.matchWorkerPool = matchWorkerPool;
+    this.rehearsalPressure = rehearsalPressure;
+    this.chatLog = chatLog;
     this.now = now;
     this.seedFn = seedFn || (() => randomInt(2 ** 32));
-    const testModeOpt = options.testMode;
-    const testHostOpt = options.testHost;
-    if (Object.hasOwn(options, 'testMode') || Object.hasOwn(options, 'testHost')) {
-      options = { ...options };
-      delete options.testMode;
-      delete options.testHost;
-    }
     this.opts = { ...LOBBY_DEFAULTS, ...options };
+    this.opts.chatEnabled = chatEnabled(options.chatEnabled ?? false);
+    this.roomActions = new RoomActionLimiter({ now, createBurst: this.opts.roomCreateBurst,
+      createRefillMs: this.opts.roomCreateRefillMs, startBurst: this.opts.matchStartBurst,
+      startRefillMs: this.opts.matchStartRefillMs });
+    this.botPopulation = new BotPopulation({ countryLookup, maxTotal: this.opts.maxBots, maxForeign: this.opts.maxForeignBots });
+    // Test-mode options belong to this Lobby, not to `this.opts` (they drive setTestHost, never a room).
+    const testModeOpt = this.opts.testMode;
+    const testHostOpt = this.opts.testHost;
+    if (Object.hasOwn(this.opts, 'testMode') || Object.hasOwn(this.opts, 'testHost')) {
+      this.opts = { ...this.opts };
+      delete this.opts.testMode;
+      delete this.opts.testHost;
+    }
+    // A fixed alliance key (--room-code / roomCode): every room this process creates uses it. server/index.js parses
+    // the argument once at startup; a test passes it directly. Nothing is read from the environment or persisted.
+    if (this.opts.roomCode) {
+      // The fixed key is an admission secret: ordinary room lifecycle logs must not expose it either.
+      const key = this.opts.roomCode;
+      this.log = Object.fromEntries(['info', 'warn', 'error', 'debug'].map(level => [level,
+        (...args) => log[level]?.(...args.map(value => typeof value === 'string' ? value.split(key).join('[fixed room]') : value)),
+      ]));
+    }
     // Test rooms stay off until the bound address is known (setTestHost). An empty host fails closed, so a
     // server that is about to bind 0.0.0.0 does not briefly accept test rooms on the default. [ASSUMED] the
     // env words are parsed in server/testMode.js.
@@ -414,12 +683,22 @@ export class Lobby {
     if (testHostOpt != null) this.setTestHost(testHostOpt);
     /** @type {Map<string, Room>} */
     this.rooms = new Map();
+    /** 大厅交流 (server-wide lobby chat): the last 50 lines, and the id sequence the clients de-duplicate by. */
+    this.lobbyChatMessages = [];
+    this.lobbyChatSeq = 0;
     /** @type {Map<string, NodeJS.Timeout>} lobby grace timers by playerId */
     this.graceTimers = new Map();
     /** @type {Map<string, NodeJS.Timeout>} deferred (coalesced) resyncs by playerId */
     this.resyncTimers = new Map();
     /** per-network limit warnings: at most one log line per 10 s (the rest are counted) */
     this.limitLog = { at: -Infinity, suppressed: 0 };
+    this.matchmaking = new Matchmaking({ now, send: (session, msg) => this.sendQueue(session, msg),
+      available: (session, entry) => matchmakingAvailable(this, session, entry),
+      members: (session, difficulty, party) => matchmakingMembers(this, session, difficulty, party),
+      allocate: (sessions, difficulty, required) => this.allocateMatchmaking(sessions, difficulty, required), options: this.opts.matchmaking || {} });
+    this.checkpointListeners = new Set();
+    this.draining = false;
+    this.roomReclamation = new RoomReclamation(this);
     /** log lines said once (warnOnce) */
     this.told = new Set();
     /** a held visual set whose plugins changed on disk: its rooms' hosts are told (header "The room's plugins") */
@@ -434,9 +713,10 @@ export class Lobby {
   }
 
   /**
-   * The address this process bound. Test rooms stay disabled until this runs. `host` empty fails closed.
+   * The address this process bound. Test rooms stay disabled until this runs (an empty host fails closed, so a
+   * server that is about to bind 0.0.0.0 does not briefly accept them). Called by server/index.js after listen.
    * @param {string} host
-   * @returns {{ enabled: boolean, warn: string|null }}
+   * @returns {{ enabled: boolean, warn: string | null }}
    */
   setTestHost(host) {
     this.testHost = typeof host === 'string' ? host : '';
@@ -444,6 +724,16 @@ export class Lobby {
     this.testEnabled = gate.enabled === true;
     this.testWarn = this.testUnrecognized || gate.warn;
     return { enabled: this.testEnabled, warn: this.testWarn };
+  }
+
+  subscribeCheckpoint(listener) {
+    this.checkpointListeners.add(listener);
+    return () => this.checkpointListeners.delete(listener);
+  }
+
+  checkpoint(code, match) {
+    this.onCheckpoint?.(code, match);
+    for (const listener of this.checkpointListeners) listener(code, match);
   }
 
   /**
@@ -509,18 +799,125 @@ export class Lobby {
   /** @param {string} code @returns {Room | null} */
   getRoom(code) { return this.rooms.get(String(code).toUpperCase()) || null; }
 
+  /** Explicit code lookup for read-only HTTP viewers; never creates a session or a seat. */
+  getRoomStatus(code) {
+    const room = this.getRoom(code);
+    return room && !room.disposed ? roomStatus(room, this.now()) : null;
+  }
+
+  /**
+   * The lobby's public room directory (GET /api/rooms): the co-op rooms a doctor can walk into, read through the same
+   * roomStatus() projection the single-code lookup uses, so the list never carries anything the status endpoint would
+   * not. Test rooms and solo rooms stay off it, and a room with no humans left is not a room anybody can join.
+   * Ordered waiting → full → inMatch, the order the 房间列表 renders them in.
+   * @returns {object[]}
+   */
+  listRooms() {
+    const now = this.now();
+    const order = { waiting: 0, full: 1, inMatch: 2 };
+    const out = [];
+    for (const room of this.rooms.values()) {
+      if (room.disposed || room.test || room.mode !== 'coop') continue;
+      if (!room.activeHumans().length) continue;
+      const s = roomStatus(room, now);
+      out.push({
+        code: s.code,
+        host: s.seats.find((x) => x?.isHost)?.name || s.seats.find((x) => x && !x.isBot)?.name || '',
+        difficulty: s.difficulty,
+        version: s.version,
+        humans: s.humans, bots: s.bots,
+        seated: s.occupied, seats: s.capacity,
+        spectators: room.spectators.length,
+        joinable: s.joinable,
+        inMatch: s.inMatch,
+        state: s.inMatch ? 'inMatch' : s.joinable ? 'waiting' : 'full',
+      });
+    }
+    return out.sort((a, b) => (order[a.state] - order[b.state]) || a.code.localeCompare(b.code));
+  }
+
+  /** The four figures the 房间列表 header shows (online / seats / rooms / matches). */
+  serverStats() {
+    let seats = 0, rooms = 0, matches = 0, online = 0;
+    for (const room of this.rooms.values()) {
+      if (room.disposed || room.test || room.mode !== 'coop') continue;
+      const humans = room.activeHumans();
+      if (!humans.length) continue;
+      rooms++;
+      online += humans.length;
+      seats += room.seats.filter((s) => s && !s.left).length;
+      if (room.match) matches++;
+    }
+    return { online, seats, rooms, matches };
+  }
+
+  audit(action, session, room = null, extra = {}) {
+    this.log.info('[audit] ' + JSON.stringify({ at: new Date(this.now()).toISOString(), action,
+      ip: session?.addr || null, network: session?.limitKey || null,
+      playerId: session?.playerId || null, name: session?.name || null,
+      roomCode: room?.code || null,
+      ...(room ? { roomCreatedAt: room.createdAt, matchCount: room.matchCount, mode: room.mode,
+        difficulty: room.difficulty, bots: room.seats.filter((s) => s?.isBot && !s.left).length } : {}), ...extra }));
+  }
+
+  denyRoomAction(session, action, room, reason) {
+    const suppressed = this.roomActions.denied(session?.limitKey, action);
+    if (suppressed !== null) this.audit(action === 'create' ? 'room.create.denied' : 'match.start.denied',
+      session, room, { reason, suppressed });
+  }
+
+  allowRoomAction(session, action, room = null) {
+    if (this.roomActions.take(session?.limitKey, action)) return true;
+    this.denyRoomAction(session, action, room, 'action_budget');
+    return false;
+  }
+
+  /** Pressure overrides reconnect grace, but never removes a room with an online player or spectator. */
+  reclaimOfflineRooms(options) { return this.roomReclamation.reclaim(options); }
+
+  get roomPressure() { return this.roomReclamation.state; }
+
+  getRoomConfig() { return { maxRooms: this.opts.maxRooms, allowBots: this.opts.allowBots,
+    limitForeignSessions: this.opts.limitForeignSessions, allowForeignConnections: this.opts.allowForeignConnections,
+    maxForeignSessionsPerIp: this.opts.maxForeignSessionsPerIp }; }
+
+  /** The admin transport persists accepted changes first, then applies all side effects here. */
+  applyRoomConfig(patch) {
+    const error = validateRoomConfig(patch, { partial: true });
+    if (error) throw new Error(error);
+    const previous = this.getRoomConfig(), next = { ...previous, ...patch };
+    Object.assign(this.opts, next);
+    if (previous.maxRooms !== next.maxRooms) {
+      this.audit('room.limit.changed', null, null, { previous: previous.maxRooms, maxRooms: next.maxRooms });
+      this.reclaimOfflineRooms({ force: true });
+    }
+    if (previous.allowBots !== next.allowBots) {
+      this.audit('room.botPolicy.changed', null, null, { previous: previous.allowBots, allowBots: next.allowBots });
+      for (const room of this.rooms.values()) if (!room.match) this.broadcastState(room);
+    }
+    if (previous.limitForeignSessions !== next.limitForeignSessions)
+      this.audit('session.foreignLimit.changed', null, null, { previous: previous.limitForeignSessions, limitForeignSessions: next.limitForeignSessions });
+    if (previous.allowForeignConnections !== next.allowForeignConnections)
+      this.audit('connection.foreignPolicy.changed', null, null, { previous: previous.allowForeignConnections, allowForeignConnections: next.allowForeignConnections });
+    if (previous.maxForeignSessionsPerIp !== next.maxForeignSessionsPerIp)
+      this.audit('session.foreignMaxPerIp.changed', null, null, { previous: previous.maxForeignSessionsPerIp, maxForeignSessionsPerIp: next.maxForeignSessionsPerIp });
+    return { ...next, roomCount: this.rooms.size };
+  }
+
   /** Counters for /healthz. */
   stats() {
-    let matches = 0;
+    let matches = 0, offlinePausedMatches = 0;
     let humans = 0;
     let bots = 0;
     let spectators = 0;
     for (const r of this.rooms.values()) {
       if (r.match) matches++;
+      if (r.match?.offlinePaused) offlinePausedMatches++;
       for (const s of r.seats) if (s && !s.left) (s.isBot ? bots++ : humans++);
       spectators += r.spectators.length;
     }
-    return { rooms: this.rooms.size, matches, humans, bots, spectators };
+    return { rooms: this.rooms.size, matches, humans, bots, spectators, offlinePausedMatches,
+      roomPressure: this.roomReclamation.stats() };
   }
 
   // ---------------------------------------------------------------------------------------------------
@@ -533,6 +930,11 @@ export class Lobby {
    * @param {{ resumed: boolean, repeat: boolean }} info
    */
   onHello(session, { resumed, repeat }) {
+    this.sendChatState(session, false);
+    if ((resumed || repeat) && (this.matchmaking.has(session) || session.matchmakingCancelledOnDisconnect)) {
+      this.matchmaking.sync(session);
+      session.matchmakingCancelledOnDisconnect = false;
+    }
     if (!resumed && !repeat) return;
     const room = this.roomOf(session);
     if (!room) {
@@ -541,7 +943,7 @@ export class Lobby {
         session.notice = null;
       }
       if (session.pendingResult) {
-        for (const frame of session.pendingResult) if (frame) sendRaw(session.ws, frame);
+        for (const frame of session.pendingResult) if (frame) sendSession(session, JSON.parse(frame), frame);
         session.pendingResult = null;
       }
       return;
@@ -549,13 +951,26 @@ export class Lobby {
     session.notice = null;
     session.pendingResult = null;
     // a player seat, or a spectator seat (header): both carry `connected` / `name`
-    const seat = room.seatOf(session.playerId) || room.spectatorOf(session.playerId);
+    const playerSeat = room.seatOf(session.playerId);
+    const seat = playerSeat || room.spectatorOf(session.playerId);
     this.clearGrace(session.playerId);
     // Only a visible change (reconnect, rename, new host) is broadcast; a plain resync (repeated hello on a
     // live socket) answers the requester alone, so hello spam cannot amplify into room-wide traffic.
     let changed = !seat.connected;
     seat.connected = true;
     if (!room.match && seat.name !== session.name) { seat.name = session.name; changed = true; }
+    // A reconnect may carry a new login (the socket's cookie decides): the seat's #编号 and avatar follow it.
+    const tag = session.account ? session.account.tag : null;
+    const avatar = session.account ? session.account.avatar : null;
+    if ((seat.tag || null) !== tag || (seat.avatar || null) !== avatar) { seat.tag = tag; seat.avatar = avatar; changed = true; }
+    for (const key of ['namecardId', 'nameStyleId']) {
+      const value = session.account?.[key] || 'default';
+      if ((seat[key] || 'default') !== value) { seat[key] = value; changed = true; }
+    }
+    if (playerSeat && session.uiTheme && playerSeat.uiTheme !== session.uiTheme) {
+      playerSeat.uiTheme = session.uiTheme;
+      changed = true;
+    }
     if (!room.hostId) { this.migrateHost(room); changed = true; }
     if (changed) this.broadcastState(room);
     else this.sendState(room, session);
@@ -635,12 +1050,27 @@ export class Lobby {
    */
   handleMessage(session, msg, ctx = null) {
     switch (msg.t) {
+      case 'lobby.chat': return this.lobbyChatSend(session, msg);
+      case 'lobby.emote': return this.lobbyEmoteSend(session, msg);
+      case 'queue.join': return this.queueReply(this.queueJoin(session, msg));
+      case 'queue.cancel': return this.queueReply(this.cancelMatchmaking(session, msg));
+      case 'queue.accept': return this.queueReply(this.matchmaking.accept(session, msg));
+      case 'room.matchmaking': return this.queueReply(this.queueParty(session));
       case 'room.create': return this.create(session, msg);
       case 'room.join': return this.join(session, msg);
       case 'room.leave': return this.leave(session);
       case 'room.ready': return this.ready(session, msg);
       case 'room.setDifficulty': return this.setDifficulty(session, msg);
+      case 'room.setCapacity': return this.setCapacity(session, msg);
       case 'room.setAiPicksLast': return this.setAiPicksLast(session, msg);
+      case 'room.setDuckStack': return this.setDuckStack(session, msg);
+      case 'room.setBotBand': return this.setBotBand(session, msg);
+      case 'room.console.enable': return this.enableConsole(session);
+      case 'room.console.disable': return this.disableConsole(session);
+      case 'room.setSoloUnlimited': return this.setSoloUnlimited(session, msg);
+      case 'room.setAiTakeover': return this.setAiTakeover(session, msg);
+      case 'room.aiRequest':
+      case 'room.aiVote': return aiTakeover(this, session, msg);
       case 'room.addBot': return this.addBot(session);
       case 'room.removeBot': return this.removeBot(session, msg);
       case 'room.kick': return this.kick(session, msg);
@@ -650,6 +1080,7 @@ export class Lobby {
       case 'room.loadout': return this.loadout(session, msg);
       case 'room.ownership': return this.ownership(session, msg);
       case 'room.diy': return this.diy(session, msg);
+      case 'room.card': return this.card(session, msg);
       case 'room.skins': return this.skins(session, msg);
       case 'room.spectate': return this.spectate(session, msg);
       case 'room.removeSpectator': return this.removeSpectator(session, msg);
@@ -657,6 +1088,13 @@ export class Lobby {
       case 'room.setMode': return this.setMode(session, msg);
       case 'room.contentReady': return this.contentReady(session, msg, ctx);
       case 'room.consent': return this.consent(session,msg);
+      case 'room.proposeVersion': return this.proposeVersion(session, msg);
+      case 'room.versionVote': return this.versionVote(session, msg);
+      case 'room.cancelVersionVote': return this.cancelVersionVote(session, msg);
+      // A client that missed a state-delta frame asks for a full one (shared/stateDelta.js StateReceiver; server/net.js
+      // throttles it like the other resend-heavy intents). This is the same heavy resync a repeated hello runs, so it
+      // draws from the same per-session budget: the match resends its full state, or the lobby its room state.
+      case 'state.resync': return this.resync(session, true) ?? { ok: true };
       default:
         if (typeof msg.t === 'string' && msg.t.startsWith('g.')) return this.routeGameNow(session, msg);
         return fail(ERR.BAD_MSG, `unhandled type ${String(msg.t).slice(0, 32)}`);
@@ -665,18 +1103,23 @@ export class Lobby {
 
   /** The session's socket closed. @param {import('./net.js').Session} session */
   onDisconnect(session) {
+    this.audit('session.disconnected', session, this.roomOf(session));
+    if (this.matchmaking.has(session)) session.matchmakingCancelledOnDisconnect = true;
+    this.matchmaking.remove(session, 'disconnected');
     this.clearResync(session.playerId); // the next resume resyncs immediately
     const room = this.roomOf(session);
     // a solo run may be resumed within singleReconnectTime (24 h); everything else keeps the registry's window
-    session.resumeWindowMs = room && room.match && room.mode === 'solo' ? this.soloResumeWindowMs() : null;
+    session.resumeWindowMs = room && room.match && room.mode === 'solo' ? this.soloResumeWindowMs(room) : null;
     if (!room) return;
     const player = room.seatOf(session.playerId);
     const seat = player || room.spectatorOf(session.playerId);
     seat.connected = false;
     // the page may come back as a new one (a reload): it loads and checks the room's content again (header "Gameplay
     // plugins") — and a room.contentReady of the page that went, still on the room's queue, no longer counts (seatGen)
-    if (room.modded) seat.content = null;
+    if (room.needsContent) seat.content = null;
     seat.contentGen = (seat.contentGen || 0) + 1;
+    // a voter's socket dropped: the version vote is void (header "Official versions")
+    if (player && room.versionVote?.voters.includes(session.playerId)) this.voidVersionVote(room, 'members');
     // a spectator's seat is kept like a player's (nothing to tell the match: it plays no field)
     if (room.match) {
       if (player) {
@@ -691,6 +1134,7 @@ export class Lobby {
 
   /** The session's reconnect window elapsed (already removed from the registry). */
   onExpire(session) {
+    this.matchmaking.remove(session, 'disconnected');
     session.notice = null;
     session.pendingResult = null;
     this.clearResync(session.playerId);
@@ -705,11 +1149,22 @@ export class Lobby {
     if (room) this.removeMember(room, session.playerId);
   }
 
+  /** Expire membership independently of an identity retained for chat moderation. */
+  onRoomExpire(session) {
+    const room = this.roomOf(session);
+    if (room) this.removeMember(room, session.playerId);
+    session.roomCode = null;
+    session.notice = 'timeout';
+    session.pendingResult = null;
+  }
+
   /**
    * Dispose every room (notifying members with room.closed) — used on server shutdown.
    * @param {string} [reason]
    */
   shutdown(reason = 'shutdown') {
+    this.roomReclamation.stop();
+    this.matchmaking.close();
     this.offStale?.();
     this.offContentStale?.();
     this.offStale = null;
@@ -721,47 +1176,111 @@ export class Lobby {
     this.resyncTimers.clear();
   }
 
+  /** Freeze work without removing the rooms that the final save must preserve. */
+  beginDrain() {
+    this.draining = true;
+    this.roomReclamation.stop();
+    this.matchmaking.close();
+    for (const timer of this.graceTimers.values()) clearTimeout(timer);
+    this.graceTimers.clear();
+    for (const timer of this.resyncTimers.values()) clearTimeout(timer);
+    this.resyncTimers.clear();
+    for (const room of this.rooms.values()) {
+      // 对局在 lane 线程里时，冻结的是那个线程里的对局（server/workers/matchPool.js）
+      if (room.match?.remote) { room.match.suspendWork().catch(() => {}); continue; }
+      room.match?.sched?.suspend?.();
+      for (const task of room.match?.workerTasks || []) task.suspend();
+    }
+  }
+
   // ---------------------------------------------------------------------------------------------------
   // room.* handlers
   // ---------------------------------------------------------------------------------------------------
 
-  create(session, { mode, difficulty, test } = {}) {
+  create(session, { mode, difficulty: asked, capacity = DEFAULT_SEATS, test, version: askedVersion, soloUnlimited } = {}) {
+    if (!ROOM_CAPACITIES.includes(capacity)) return fail(ERR.BAD_MSG, 'invalid capacity');
     // A test room exists only when the process switch allowed it. The check runs before the room is built.
     if (test === true && this.testEnabled !== true) return fail(ERR.TEST_DISABLED);
+    // the official version (header "Official versions"): left out, the server's default
+    const version = askedVersion ?? this.defaultVersion();
+    if (!this.versionEnabled(version)) return fail(ERR.VERSION_UNKNOWN);
+    if (!this.offered(version, mode).length) return fail(ERR.VERSION_UNSUPPORTED, `${version} has no ${mode} rooms`);
+    if (!this.versionAvailable(version)) return fail(ERR.VERSION_UNSUPPORTED, 'the data of this version is not available');
+    // left out: the default (header); the protocol refuses any other value that is not a difficulty; one the version
+    // lacks is lowered (终极 → 绝境)
+    const difficulty = this.fallbackDifficulty(version, mode, DIFFICULTIES.includes(asked) ? asked : DEFAULT_DIFFICULTY);
     const cur = this.roomOf(session);
     if (cur && cur.match) return fail(ERR.ROOM_STARTED, 'leave your running match first');
-    if (this.rooms.size >= this.opts.maxRooms) return fail(ERR.INTERNAL, 'too many rooms');
+    this.reclaimOfflineRooms();
+    // 房间数上限用 SERVER_FULL（「服务器已满」）而不是 INTERNAL：玩家该看到“服务器的房间满了”，而不是
+    // 「服务器内部错误」（2026-10-30 线上：上限 7 时建房直接失败，而且服务端一条日志都没有）。
+    if (this.rooms.size >= this.opts.maxRooms) {
+      this.log.warn?.(`[lobby] room cap reached: ${this.rooms.size}/${this.opts.maxRooms}`);
+      return fail(ERR.SERVER_FULL, 'too many rooms');
+    }
     const key = session.limitKey || null;
+    // The room being left disappears with this create when the creator is its only human (a spectator is none).
+    const leaving = !!cur && cur.activeHumans().length === 1 && !cur.spectatorOf(session.playerId);
     if (key && this.opts.maxRoomsPerAddr > 0) {
-      // The room being left disappears with this create when the creator is its only human (a spectator is none).
-      const leaving = cur && cur.ownerKey === key && cur.activeHumans().length === 1 && !cur.spectatorOf(session.playerId) ? 1 : 0;
-      if (this.countRooms((r) => r.ownerKey === key) - leaving >= this.opts.maxRoomsPerAddr) {
+      if (this.countRooms((r) => r.ownerKey === key) - (leaving && cur.ownerKey === key ? 1 : 0) >= this.opts.maxRoomsPerAddr) {
+        this.denyRoomAction(session, 'create', cur, 'network_room_limit');
         this.limitWarn(`room limit (${this.opts.maxRoomsPerAddr}) reached for ${session.addr}`);
         return fail(ERR.RATE, 'too many rooms from your network');
       }
     }
-    const code = this.genCode();
-    if (!code) return fail(ERR.INTERNAL, 'no room code available');
-    if (cur) this.removeMember(cur, session.playerId);
-    const room = new Room(code, mode, difficulty, this.now());
-    room.test = test === true;
-    room.content = this.vanilla;
-    // the server owner's default plugins (plugins/config.json `default`; header "Gameplay plugins"): none — the original game
+    // A fixed key (--room-code) can only belong to one room. This player's own room may hold it and can be left
+    // below (then the key is free again); any other room — or a room this session only watches as a spectator —
+    // keeps it, and the create is refused before anything is removed.
+    const fixed = this.opts.roomCode || null;
+    const fixedIsMine = !!fixed && !!cur && this.rooms.get(fixed) === cur;
+    if (fixed) {
+      const taken = this.rooms.get(fixed);
+      const mine = cur && cur.seatOf(session.playerId);
+      const onlyMe = mine && cur.activeHumans().length === 1;
+      if (taken && !(taken === cur && onlyMe)) {
+        return fail(ERR.ROOM_CODE_TAKEN, 'the fixed alliance key is in use');
+      }
+    }
+    // Treat this sole-human room as yielding its key, but keep membership until all content/version checks pass.
+    const code = this.genCode(fixedIsMine ? cur : null);
+    if (!code) return fixed ? fail(ERR.ROOM_CODE_TAKEN, 'the fixed alliance key is in use')
+      : fail(ERR.INTERNAL, 'no room code available');
+    if (!this.allowRoomAction(session, 'create', cur)) return fail(ERR.RATE, 'room creation rate exceeded');
+    this.leaveQueue(session, 'cancelled');
+    // the server owner's default plugins (plugins/config.json `default`; header "Gameplay plugins"): none — the original
+    // game. On another official version (header "Official versions") gameplay plugins are refused: a server whose rooms
+    // must play them (rooms: fixed) cannot make that version's room; otherwise the room starts without them. Resolved
+    // before the creator leaves the old room (a refusal keeps them there), so a set that room alone holds counts as freed
+    // (limits.maxSets), as when the room went first before M1
+    let initial = this.baseContent(version);
     const defaults = this.plugins?.defaults?.() || [];
     if (defaults.length) {
-      const r = this.resolveContent(room, defaults);
-      if ('error' in r) this.warnOnce(`[lobby] the default plugins (${defaults.join(', ')}) cannot be applied: ${r.error}${r.detail ? ` (${r.detail})` : ''}`);
-      else { room.content = r.content; this.holdContent(r.content); }
+      const r = this.resolveContent(null, defaults, {}, version, leaving ? cur.content : null);
+      if ('error' in r) {
+        const ownerFixed = (() => { try { return this.plugins?.fixed?.() || null; } catch { return null; } })();
+        if (ownerFixed && ownerFixed.length && version !== DEFAULT_VERSION) return fail(ERR.VERSION_UNSUPPORTED, `this server fixes every room's plugins (plugins/config.json rooms: fixed): ${r.error}`);
+        this.warnOnce(`[lobby] the default plugins (${defaults.join(', ')}) cannot be applied${version !== DEFAULT_VERSION ? ` to ${version}` : ''}: ${r.error}${r.detail ? ` (${r.detail})` : ''}`);
+      } else initial = r.content;
     }
+    if (cur) this.removeMember(cur, session.playerId);
+    const room = new Room(code, mode, difficulty, this.now(), null, version, capacity);
+    room.test = test === true;
+    // 「不限时」 only on a solo room of a version whose solo is timed (header). Anywhere else the key is ignored, so a
+    // stray true cannot change a default or co-op create.
+    if (mode === 'solo' && soloUnlimited === true && this.versionSoloTimed(version)) room.soloUnlimited = true;
+    room.content = initial;
+    if (initial !== this.baseContent(version)) this.holdContent(initial);
     room.ownerKey = key;
-    room.seats[0] = this.humanSeat(0, session);
+    room.seats[0] = this.humanSeat(0, session, room);
     room.hostId = session.playerId;
     this.rooms.set(code, room);
     session.roomCode = code;
     session.notice = null;
     session.pendingResult = null;
-    this.log.info(`[lobby] ${code} created (${mode}/${difficulty}${room.test ? ', test' : ''}) by ${session.name}`);
+    this.log.info(`[lobby] ${code} created (${mode}/${difficulty}${version !== DEFAULT_VERSION ? `, ${version}` : ''}${room.test ? ', test' : ''}) by ${session.name}`);
+    this.audit('room.created', session, room, { mode, difficulty });
     this.broadcastState(room);
+    this.reclaimOfflineRooms();
     return OK;
   }
 
@@ -769,6 +1288,7 @@ export class Lobby {
     const norm = String(code).trim().toUpperCase();
     const room = norm.length === ROOM_CODE_LEN ? this.rooms.get(norm) : undefined;
     if (!room) return fail(ERR.ROOM_NOT_FOUND);
+    // a test room asks the joiner to confirm first (upstream 0.3.3; the client sends testAck: true)
     if (room.test && testAck !== true) return fail(ERR.TEST_CONFIRM);
     const cur = this.roomOf(session);
     // idempotent for members; a spectator of this room goes on below: it may take a free player seat (header)
@@ -778,21 +1298,80 @@ export class Lobby {
     if (room.mode === 'solo') return fail(ERR.ROOM_FULL, 'solo room');
     const idx = room.freeSeat();
     if (idx < 0) return fail(ERR.ROOM_FULL);
+    if (room.matchmaking) dropMatchmakingParty(this, room);
+    this.leaveQueue(session, 'cancelled');
+    // a human takes a player seat: the version vote is void (header "Official versions") — before the seat is taken, so
+    // its toast reaches the members who saw the vote (a spectator sitting down too), never a joiner who did not
+    if (room.versionVote) this.voidVersionVote(room, 'members');
     if (cur) this.removeMember(cur, session.playerId);
-    room.seats[idx] = this.humanSeat(idx, session);
+    room.seats[idx] = this.humanSeat(idx, session, room);
     session.roomCode = room.code;
     session.notice = null;
     session.pendingResult = null;
     if (!room.hostId) room.hostId = session.playerId;
+    this.audit('room.joined', session, room);
     this.broadcastState(room);
+    // the room's chat history (including recorded emotes) so the 房间交流 panel opens with the conversation
+    this.sendChatState(session);
     return OK;
   }
 
   leave(session) {
     const room = this.roomOf(session);
+    if (this.matchmaking.has(session)) {
+      this.leaveQueue(session, 'cancelled');
+      if (!room) return OK;
+    }
     if (!room) return fail(ERR.NOT_IN_ROOM);
     this.removeMember(room, session.playerId);
     return OK;
+  }
+
+  /** Allocate a fresh private co-op room and start it with exactly four humans who accepted the offer. */
+  allocateMatchmaking(group, difficulty, required) { return allocateMatchmakingGroup(this, group, difficulty, required); }
+
+  /** Drop a session's queue ticket — unless the queue is committing it right now (allocateMatchmakingGroup). */
+  leaveQueue(session, reason = 'cancelled') {
+    if (!session || session.mmCohort) return;
+    if (this.matchmaking.has(session)) this.matchmaking.remove(session, reason);
+  }
+
+  /** The queue engine answers {ok} / {error}; the socket answers {t:'ok'} / {t:'error'} (server/net.js replies). */
+  queueReply(result) {
+    if (result && typeof result.error === 'string') return fail(result.error, result.detail);
+    return result?.ok || !result ? OK : result;
+  }
+
+  /**
+   * queue.join: one solo player, or a whole alliance when its host asks for one (server/matchmaking.js members).
+   * A queued room keeps `matchmaking` set so its own page shows the waiting state.
+   */
+  queueJoin(session, { difficulty, party = false } = {}) {
+    const queued = this.matchmaking.join(session, { difficulty, party });
+    if (queued?.ok && party) { const room = this.roomOf(session); if (room) { room.matchmaking = true; this.broadcastState(room); } }
+    return queued;
+  }
+
+  /** The host opts the whole ready alliance into four-human matchmaking. */
+  queueParty(session) { return queuePartyMatchmaking(this, session); }
+
+  cancelMatchmaking(session, msg = {}) { return cancelPartyMatchmaking(this, session, msg); }
+
+  /** queue.state goes out through here: an idle ticket also drops its room's waiting flag. */
+  sendQueue(session, msg) {
+    if (msg?.t === 'queue.state' && msg.state === 'idle') this.refreshMatchmakingFlag(session);
+    matchmakingSend(session, msg);
+  }
+
+  /** A room waits only while one of its seated humans still holds a ticket. */
+  refreshMatchmakingFlag(session) {
+    const room = this.roomOf(session);
+    if (!room?.matchmaking) return;
+    const queued = room.activeHumans().some((seat) => {
+      const member = this.registry.byId(seat.playerId);
+      return !!member && this.matchmaking.has(member);
+    });
+    if (!queued) { room.matchmaking = false; this.broadcastState(room); }
   }
 
   /**
@@ -803,6 +1382,7 @@ export class Lobby {
     const norm = String(code).trim().toUpperCase();
     const room = norm.length === ROOM_CODE_LEN ? this.rooms.get(norm) : undefined;
     if (!room) return fail(ERR.ROOM_NOT_FOUND);
+    // a test room asks the watcher to confirm first (upstream 0.3.3; the client sends testAck: true)
     if (room.test && testAck !== true) return fail(ERR.TEST_CONFIRM);
     const cur = this.roomOf(session);
     if (cur === room) {
@@ -813,13 +1393,16 @@ export class Lobby {
     if (cur && cur.match) return fail(ERR.ROOM_STARTED, 'leave your running match first');
     if (room.mode === 'solo') return fail(ERR.ROOM_FULL, 'solo room');
     if (room.spectators.length >= MAX_SPECTATORS) return fail(ERR.ROOM_FULL, 'no free spectator seat');
+    this.leaveQueue(session, 'cancelled');
     if (cur) this.removeMember(cur, session.playerId);
-    room.spectators.push({ playerId: session.playerId, name: session.name, connected: session.connected });
+    room.spectators.push({ playerId: session.playerId, name: session.name, connected: session.connected,
+      ...(session.account ? { tag: session.account.tag, avatar: session.account.avatar, namecardId: session.account.namecardId, nameStyleId: session.account.nameStyleId } : {}) });
     session.roomCode = room.code;
     session.notice = null;
     session.pendingResult = null;
     this.broadcastState(room);
-    if (room.match) this.callMatch(room, 'addSpectator', session.playerId);
+    if (room.match) { this.callMatch(room, 'addSpectator', session.playerId); this.sendChatState(session); }
+    else this.sendChatState(session);
     return OK;
   }
 
@@ -849,11 +1432,30 @@ export class Lobby {
     this.dropReplay(room, session.playerId);
     const seat = room.seatOf(session.playerId);
     // a room with gameplay plugins: ready once the page has loaded and checked its content (header "Gameplay plugins")
-    if (ready && room.modded && seat.content !== 'ready') return fail(ERR.CONTENT_NOT_READY);
+    if (ready && room.needsContent && seat.content !== 'ready') return fail(ERR.CONTENT_NOT_READY);
     if (seat.ready !== ready) {
+      this.leaveQueue(session, 'cancelled');
       seat.ready = ready;
       this.broadcastState(room);
     }
+    return OK;
+  }
+
+  /** Resize only empty trailing seats; retain readiness and never move or eject a human or an AI. */
+  setCapacity(session, { capacity }) {
+    const room = this.roomOf(session);
+    if (!room) return fail(ERR.NOT_IN_ROOM);
+    if (room.hostId !== session.playerId) return fail(ERR.NOT_HOST);
+    if (room.match) return fail(ERR.ROOM_STARTED);
+    if (room.mode === 'solo' || !ROOM_CAPACITIES.includes(capacity)) return fail(ERR.BAD_MSG, 'invalid capacity');
+    if (room.seats.some((s, i) => s && i >= capacity)) return fail(ERR.BAD_TARGET, 'occupied seat outside requested capacity');
+    if (room.capacity === capacity) return OK;
+    this.dropReplay(room, session.playerId);
+    if (capacity > room.capacity) room.seats.push(...new Array(capacity - room.capacity).fill(null));
+    else room.seats.length = capacity;
+    room.capacity = capacity;
+    if (room.capacity < BASE_SEATS) room.duckStack = false;
+    this.broadcastState(room);
     return OK;
   }
 
@@ -862,12 +1464,72 @@ export class Lobby {
     if (!room) return fail(ERR.NOT_IN_ROOM);
     if (room.hostId !== session.playerId) return fail(ERR.NOT_HOST);
     if (room.match) return fail(ERR.ROOM_STARTED);
+    // the room's version offers it (header "Official versions": 第二期上半 / 第一期 have no 终极)
+    if (!this.offered(room.version, room.mode).includes(difficulty)) return fail(ERR.BAD_TARGET, 'not a mode of this version');
     this.dropReplay(room, session.playerId);
     // a plugin mode chosen (header "Gameplay plugins") carries its own difficulty: picking one leaves it
     if (room.difficulty !== difficulty || room.content?.modeId) {
+      this.leaveQueue(session, 'cancelled');
       room.difficulty = difficulty;
       if (room.content?.modeId) { const rest = { ...room.content }; delete rest.modeId; room.content = Object.freeze(rest); }
+      this.dropUnofferedBotBands(room);
       for (const s of room.seats) if (s && !s.isBot && s.playerId !== room.hostId) s.ready = false;
+      this.broadcastState(room);
+    }
+    return OK;
+  }
+
+  /**
+   * Developer console (in-match grants: server/match/match/intents.js consoleGrant). The browser owns the warning
+   * countdown; the server decides who may switch it on, and a matchmaking room can never use it. A solo room's own
+   * seat may toggle it; every other room needs its host.
+   */
+  enableConsole(session) {
+    const room = this.roomOf(session);
+    if (!room) return fail(ERR.NOT_IN_ROOM);
+    if (room.match) return fail(ERR.ROOM_STARTED);
+    if (room.matchmaking) return fail(ERR.QUEUED);
+    if (room.spectatorOf(session.playerId)) return fail(ERR.SPECTATOR);
+    const personal = room.mode === 'solo' && !!room.seatOf(session.playerId);
+    if (!personal && room.hostId !== session.playerId) return fail(ERR.NOT_HOST);
+    if (room.consoleEnabled) return fail(ERR.ALREADY);
+    room.consoleEnabled = true;
+    this.broadcastState(room);
+    this.log.info(`[lobby] ${room.code} console enabled by ${session.name}`);
+    return OK;
+  }
+
+  /** The opt-out while the room is still in its lobby: a running match keeps the authorization it started with. */
+  disableConsole(session) {
+    const room = this.roomOf(session);
+    if (!room) return fail(ERR.NOT_IN_ROOM);
+    if (room.match) return fail(ERR.ROOM_STARTED);
+    if (room.spectatorOf(session.playerId)) return fail(ERR.SPECTATOR);
+    const personal = room.mode === 'solo' && !!room.seatOf(session.playerId);
+    if (!personal && room.hostId !== session.playerId) return fail(ERR.NOT_HOST);
+    if (!room.consoleEnabled) return fail(ERR.ALREADY);
+    room.consoleEnabled = false;
+    this.broadcastState(room);
+    this.log.info(`[lobby] ${room.code} console disabled by ${session.name}`);
+    return OK;
+  }
+
+  /**
+   * room.setAiTakeover { on } (upstream 0.3.3): host-only opt-in, fixed before play — a spectator may take over an AI
+   * seat during PREP once a strict majority of the other humans agree (server/aiTakeover.js). Inherited seat metrics
+   * never become personal rewards (§35.100). Co-op rooms of the original content only.
+   */
+  setAiTakeover(session, { on }) {
+    const room = this.roomOf(session);
+    if (!room) return fail(ERR.NOT_IN_ROOM);
+    if (room.hostId !== session.playerId) return fail(ERR.NOT_HOST);
+    if (room.match) return fail(ERR.ROOM_STARTED);
+    if (room.mode === 'solo' || (on && (room.modded || room.version !== DEFAULT_VERSION))) return fail(ERR.BAD_TARGET);
+    if (room.aiTakeoverEnabled !== on) {
+      this.dropReplay(room, session.playerId);
+      room.aiTakeoverEnabled = on;
+      resetAiTakeover(room);
+      for (const seat of room.seats) if (seat && !seat.isBot && seat.playerId !== room.hostId) seat.ready = false;
       this.broadcastState(room);
     }
     return OK;
@@ -882,8 +1544,50 @@ export class Lobby {
     if (room.mode === 'solo') return fail(ERR.BAD_TARGET, 'solo rooms have no AI teammates');
     this.dropReplay(room, session.playerId);
     if (room.aiPicksLast !== on) {
+      this.leaveQueue(session, 'cancelled');
       room.aiPicksLast = on;
       for (const s of room.seats) if (s && !s.isBot && s.playerId !== room.hostId) s.ready = false;
+      this.broadcastState(room);
+    }
+    return OK;
+  }
+
+  /**
+   * 「鸭爵重复生效」: host-only, before the match, in a co-op room with four or more seats. When on, every 鸭爵
+   * band holder contributes one swap per battle instead of the single shared 0–2 draw.
+   */
+  setDuckStack(session, { on }) {
+    const room = this.roomOf(session);
+    if (!room) return fail(ERR.NOT_IN_ROOM);
+    if (room.hostId !== session.playerId) return fail(ERR.NOT_HOST);
+    if (room.match) return fail(ERR.ROOM_STARTED);
+    if (room.mode === 'solo' || room.capacity < BASE_SEATS) return fail(ERR.BAD_TARGET, 'duck stacking needs a 4+ seat co-op room');
+    this.dropReplay(room, session.playerId);
+    const next = on === true;
+    if (room.duckStack !== next) {
+      this.leaveQueue(session, 'cancelled');
+      room.duckStack = next;
+      for (const s of room.seats) if (s && !s.isBot && s.playerId !== room.hostId) s.ready = false;
+      this.broadcastState(room);
+    }
+    return OK;
+  }
+
+  /**
+   * 「不限时」 (DESIGN §35.23.10): host-only, before the match, a solo room of a version whose solo is timed. `on: false`
+   * clears the flag and drops the room.state key. A co-op room or a version whose solo is already untimed is BAD_TARGET.
+   */
+  setSoloUnlimited(session, { on }) {
+    const room = this.roomOf(session);
+    if (!room) return fail(ERR.NOT_IN_ROOM);
+    if (room.spectatorOf(session.playerId)) return fail(ERR.SPECTATOR);
+    if (room.hostId !== session.playerId) return fail(ERR.NOT_HOST);
+    if (room.match) return fail(ERR.ROOM_STARTED);
+    if (room.mode !== 'solo' || !this.versionSoloTimed(room.version)) return fail(ERR.BAD_TARGET, 'this version\'s solo is not timed');
+    this.dropReplay(room, session.playerId);
+    const next = on === true;
+    if (room.soloUnlimited !== next) {
+      room.soloUnlimited = next;
       this.broadcastState(room);
     }
     return OK;
@@ -900,6 +1604,7 @@ export class Lobby {
     if (!room) return fail(ERR.NOT_IN_ROOM);
     if (room.hostId !== session.playerId) return fail(ERR.NOT_HOST);
     if (room.match) return fail(ERR.ROOM_STARTED);
+    if (room.versionVote) return fail(ERR.VERSION_VOTE);
     const ids = [...new Set(plugins.map((p) => p.id))];
     /** @type {Record<string, Record<string, unknown>>} */
     const settings = {};
@@ -932,33 +1637,43 @@ export class Lobby {
   /**
    * The content a room gets for the plugins `ids` (header "The room's plugins", "Gameplay plugins"): the vanilla set for
    * none, else what the room sets resolve — cosmetic plugins only: the vanilla cs with their `vs`; content plugins: the
-   * content set's own cs (`vanilla: false`). Nothing is held yet (holdContent).
+   * content set's own cs (`vanilla: false`). Nothing is held yet (holdContent). On another official version (header
+   * "Official versions") the base is that version's content (its cs, `version`) and gameplay plugins are refused
+   * (VERSION_UNSUPPORTED).
    * @param {Room | null} room @param {string[]} ids @param {Record<string, Record<string, unknown>>} [settings]
+   * @param {string} [version] the version the content is for (default: the room's)
+   * @param {Room['content'] | null} [replacing] the content this change frees (default: the room's — room.create passes
+   *   the creator's old room's when it goes away with the create: its set counts as freed against limits.maxSets)
    * @returns {{ content: Room['content'] } | { error: string, detail?: string }}
    */
-  resolveContent(room, ids, settings = {}) {
+  resolveContent(room, ids, settings = {}, version = room ? room.version : DEFAULT_VERSION, replacing = room?.content ?? null) {
+    const base = this.baseContent(version);
     if (!ids.length) {
       // the server owner may fix every room's plugins (plugins/config.json rooms: fixed): the original game is not one
       const fixed = (() => { try { return this.plugins?.fixed?.() || null; } catch { return null; } })();
       if (fixed && fixed.length) return fail(ERR.PLUGIN_BLOCKED, 'this server fixes every room\'s plugins (plugins/config.json rooms: fixed)');
-      return { content: this.vanilla };
+      return { content: base };
     }
-    if (!this.vanilla || !this.plugins) return fail(ERR.PLUGIN_UNKNOWN, 'this server applies no plugins');
+    if (!this.vanilla || !this.plugins || !base) return fail(ERR.PLUGIN_UNKNOWN, 'this server applies no plugins');
+    const gameplay = version === DEFAULT_VERSION;
     let r;
-    try { r = this.plugins.resolve(ids, { scope: 'room', settings, replacing: room?.content ?? null }); } catch (e) {
+    try { r = this.plugins.resolve(ids, { scope: 'room', settings, replacing, gameplay }); } catch (e) {
       this.log.error(`[lobby] ${room?.code ?? '----'} plugin set failed`, e);
       return fail(ERR.INTERNAL);
     }
     if (!r || !r.ok) return fail(r && isErrCode(r.error) ? r.error : ERR.INTERNAL, r && typeof r.detail === 'string' ? r.detail.slice(0, 200) : undefined);
-    const { cs, vs, plugins: list, warnings, bytes, dataBytes, modes, kitted, trusted, execution, rules } = r.set;
+    const { cs, vs, plugins: list, warnings, bytes, dataBytes, modes, kitted, trusted, execution } = r.set;
     const modded = isContentHash(cs) && cs !== this.vanilla.cs;
+    // (roomSets refuses them itself; a room-sets object that does not know the option must not slip one through)
+    if (modded && !gameplay) return fail(ERR.VERSION_UNSUPPORTED, 'gameplay plugins play the default version (act2autochess) only');
     const frozen = (a) => Object.freeze((Array.isArray(a) ? a : []).map((p) => Object.freeze({ ...p })));
     // the operators its plugins add to a 自选 slot's list (welcome.diyKitted holds the server's own): the pages' pickers
     const extra = modded && Array.isArray(kitted) ? kitted.filter((id) => typeof id === 'string' && !VANILLA_KITTED.has(id)).slice(0, 200) : [];
     return {
       content: Object.freeze({
-        cs: modded ? cs : this.vanilla.cs,
+        cs: modded ? cs : base.cs,
         vanilla: !modded,
+        ...(base.version ? { version: base.version } : {}),
         ...(vs ? { vs } : {}),
         plugins: frozen(list),
         ...(trusted ? {trusted} : {}),
@@ -966,7 +1681,6 @@ export class Lobby {
         warnings: Object.freeze([...(warnings || [])]),
         bytes: Number(bytes) || 0,
         ...(modded ? { dataBytes: Number(dataBytes) || 0, modes: frozen(modes), ...(extra.length ? { kittedExtra: Object.freeze(extra) } : {}) } : {}),
-        ...(rules ? { rules } : {}),
       }),
     };
   }
@@ -993,10 +1707,13 @@ export class Lobby {
     if (!room) return fail(ERR.NOT_IN_ROOM);
     if (room.hostId !== session.playerId) return fail(ERR.NOT_HOST);
     if (room.match) return fail(ERR.ROOM_STARTED);
+    if (room.versionVote) return fail(ERR.VERSION_VOTE);
     const official = DIFFICULTIES.find((d) => modeIdFor(room.mode, d) === modeId);
     let difficulty = room.difficulty;
     let content = room.content;
     if (official) {
+      // the room's version offers it (header "Official versions")
+      if (!this.offered(room.version, room.mode).includes(official)) return fail(ERR.BAD_TARGET, 'not a mode of this version');
       difficulty = official;
       if (content?.modeId) { const rest = { ...content }; delete rest.modeId; content = Object.freeze(rest); }
     } else {
@@ -1010,6 +1727,7 @@ export class Lobby {
     this.dropReplay(room, session.playerId);
     room.difficulty = difficulty;
     room.content = content;
+    this.dropUnofferedBotBands(room);
     for (const s of room.seats) if (s && !s.isBot && s.playerId !== room.hostId) s.ready = false;
     this.broadcastState(room);
     return OK;
@@ -1027,7 +1745,7 @@ export class Lobby {
   contentReady(session, { cs, ok }, ctx = null) {
     const room = this.roomOf(session);
     if (!room) return fail(ERR.NOT_IN_ROOM);
-    if (!room.modded || room.content.cs !== cs) return OK;
+    if (!room.needsContent || room.content?.cs !== cs) return OK;
     if (!session.connected) return OK;
     const seat = room.seatOf(session.playerId) || room.spectatorOf(session.playerId);
     if (!seat) return OK;
@@ -1057,20 +1775,262 @@ export class Lobby {
     return OK;
   }
 
+  // ---------------------------------------------------------------------------------------------------
+  // Official versions (header "Official versions")
+  // ---------------------------------------------------------------------------------------------------
+
+  /**
+   * The server's default version (a room created without one, the settings outside a room). When the configured one's
+   * data failed to load: 第二期下半 if enabled, else the first enabled version that loads (server/versions.js welcome
+   * marks the same one the default).
+   */
+  defaultVersion() {
+    const v = this.versions;
+    const id = v?.defaultId ?? DEFAULT_VERSION;
+    if (!v || this.versionAvailable(id)) return id;
+    if (v.isEnabled(DEFAULT_VERSION)) return DEFAULT_VERSION;
+    return v.ids.find((x) => this.versionAvailable(x)) ?? id;
+  }
+
+  /** Does this server offer the version `id`? @param {unknown} id */
+  versionEnabled(id) { return this.versions ? this.versions.isEnabled(id) : id === DEFAULT_VERSION; }
+
+  /**
+   * Can a room play the enabled version `id` now? Another version's data loads on first use (a room of it loads it
+   * anyway); a failed load is remembered (server/versions.js available), and such a version is never offered again.
+   * @param {string} id
+   */
+  versionAvailable(id) { return id === DEFAULT_VERSION || typeof this.versions?.available !== 'function' || this.versions.available(id); }
+
+  /** A room's content base for a version: the vanilla content for 第二期下半, else the version's own. @param {string} v */
+  baseContent(v) {
+    if (v === DEFAULT_VERSION || !this.versions) return this.vanilla;
+    return this.versions.content(v) || null;
+  }
+
+  /**
+   * The difficulties a version offers a room mode (DIFFICULTIES for 第二期下半 / a server without versions).
+   * @param {string} v @param {string} mode @returns {readonly string[]}
+   */
+  offered(v, mode) {
+    if (!this.versions || v === DEFAULT_VERSION) return LEGACY_DIFFICULTIES;
+    return this.versions.offered(v, /** @type {'solo' | 'coop'} */ (mode));
+  }
+
+  /**
+   * Does this version's solo use the official per-round timers (`config.version.rules.soloTimed`)? 第二期下半, a server
+   * without the versions service, and a version whose data cannot be read: no.
+   * @param {string} id
+   */
+  versionSoloTimed(id) {
+    if (!id || id === DEFAULT_VERSION || !this.versions) return false;
+    try {
+      const data = this.versions.data(id);
+      return data?.config?.version?.rules?.soloTimed === true;
+    } catch (e) {
+      this.log.error(`[lobby] the solo timer of ${id} failed`, e);
+      return false;
+    }
+  }
+
+  /**
+   * `d`, or the difficulty the version offers instead: the highest below it, else its lowest (终极 → 绝境).
+   * @param {string} v @param {string} mode @param {string} d
+   */
+  fallbackDifficulty(v, mode, d) {
+    const offered = this.offered(v, mode);
+    if (!offered.length || offered.includes(d)) return d;
+    const below = DIFFICULTIES.slice(0, Math.max(0, DIFFICULTIES.indexOf(d))).reverse().find((x) => offered.includes(x));
+    return below || offered[0];
+  }
+
+  /**
+   * room.proposeVersion { version } (host, before the match): a lone active human switches at once, else the seated
+   * humans vote (header "Official versions").
+   */
+  proposeVersion(session, { version }) {
+    const room = this.roomOf(session);
+    if (!room) return fail(ERR.NOT_IN_ROOM);
+    if (room.spectatorOf(session.playerId)) return fail(ERR.SPECTATOR);
+    if (room.hostId !== session.playerId) return fail(ERR.NOT_HOST);
+    if (room.match) return fail(ERR.ROOM_STARTED);
+    if (!this.versionEnabled(version)) return fail(ERR.VERSION_UNKNOWN);
+    if (!this.offered(version, room.mode).length) return fail(ERR.VERSION_UNSUPPORTED, `${version} has no ${room.mode} rooms`);
+    if (room.modded && version !== DEFAULT_VERSION) return fail(ERR.VERSION_UNSUPPORTED, 'gameplay plugins play the default version (act2autochess) only');
+    if (version === room.version) return fail(ERR.ALREADY);
+    if (room.versionVote) return fail(ERR.VERSION_VOTE);
+    const now = this.now();
+    if (now - room.versionProposeAt < this.opts.versionProposeGapMs || now < room.versionRetryAt) return fail(ERR.RATE);
+    const humans = room.activeHumans();
+    if (humans.some((s) => !s.connected)) return fail(ERR.NOT_READY);
+    if (!this.versionAvailable(version)) return fail(ERR.VERSION_UNSUPPORTED, 'the data of this version is not available');
+    room.versionProposeAt = now;
+    // the room's cosmetic plugins must resolve on the target (the server owner's policy, a plugin refused there)
+    const ids = (room.content?.plugins || []).filter((p) => !p.auto).map((p) => p.id);
+    if (ids.length) {
+      const r = this.resolveContent(room, ids, this.pluginSettings(room.content), version);
+      if ('error' in r) return fail(ERR.VERSION_UNSUPPORTED, `the room's plugins do not apply to ${version}: ${r.error}`);
+    }
+    this.dropReplay(room, session.playerId);
+    if (humans.length === 1) { this.applyVersion(room, version, 'alone'); return OK; }
+    room.versionVoteSeq = room.versionVoteSeq >= 2 ** 31 ? 1 : room.versionVoteSeq + 1;
+    const id = room.versionVoteSeq;
+    const ms = Math.max(0, Number(this.opts.versionVoteMs) || 0);
+    const timer = setTimeout(() => {
+      const run = () => { if (!room.disposed && room.versionVote?.id === id) this.voidVersionVote(room, 'expired'); };
+      // in order with the room's messages when something of the room is still pending (header "Gameplay plugins")
+      if (room.queue.pending > 0) this.queueEvent(room, run); else run();
+    }, ms);
+    timer.unref?.();
+    room.versionVote = { id, proposerId: session.playerId, version, voters: humans.map((s) => s.playerId), agreed: new Set([session.playerId]), expiresAt: now + ms, timer };
+    this.log.info(`[lobby] ${room.code} version vote #${id} → ${version} (${humans.length} voters)`);
+    this.broadcastState(room);
+    return OK;
+  }
+
+  /** room.versionVote { voteId, agree } (a voter): a decline cancels the vote, the last agreement switches. */
+  versionVote(session, { voteId, agree }) {
+    const room = this.roomOf(session);
+    if (!room) return fail(ERR.NOT_IN_ROOM);
+    if (room.spectatorOf(session.playerId)) return fail(ERR.SPECTATOR);
+    const vote = room.versionVote;
+    if (!vote) return fail(ERR.WRONG_PHASE);
+    if (vote.id !== voteId) return fail(ERR.BAD_TARGET, 'vote changed');
+    if (!vote.voters.includes(session.playerId)) return fail(ERR.BAD_TARGET, 'not a voter');
+    this.dropReplay(room, session.playerId);
+    if (!agree) {
+      this.voidVersionVote(room, 'declined', session.name);
+      return OK;
+    }
+    if (vote.agreed.has(session.playerId)) return OK;
+    vote.agreed.add(session.playerId);
+    if (vote.voters.every((id) => vote.agreed.has(id))) this.applyVersion(room, vote.version, 'vote');
+    else this.broadcastState(room);
+    return OK;
+  }
+
+  /** room.cancelVersionVote { voteId } (host): the vote ends, the room keeps its version. */
+  cancelVersionVote(session, { voteId }) {
+    const room = this.roomOf(session);
+    if (!room) return fail(ERR.NOT_IN_ROOM);
+    if (room.spectatorOf(session.playerId)) return fail(ERR.SPECTATOR);
+    if (room.hostId !== session.playerId) return fail(ERR.NOT_HOST);
+    if (!room.versionVote) return fail(ERR.WRONG_PHASE);
+    if (room.versionVote.id !== voteId) return fail(ERR.BAD_TARGET, 'vote changed');
+    this.dropReplay(room, session.playerId);
+    this.voidVersionVote(room, 'cancelled');
+    return OK;
+  }
+
+  /**
+   * End the room's open version vote without a switch and tell its members (header "Official versions"): `declined`
+   * (by `name`; every member), `expired` (every member), `members` (a seat or the host changed, a voter dropped, a match
+   * started; every member), `cancelled` (by the host; everyone but the host). A declined or expired vote holds the next
+   * proposal back versionRetryMs. room.state is broadcast — but for `members`: every such caller broadcasts it next.
+   * @param {Room} room @param {'declined' | 'expired' | 'members' | 'cancelled'} reason @param {string} [name]
+   */
+  voidVersionVote(room, reason, name = '') {
+    const vote = room.versionVote;
+    if (!vote) return;
+    clearTimeout(vote.timer);
+    room.versionVote = null;
+    if (reason === 'declined' || reason === 'expired') room.versionRetryAt = this.now() + this.opts.versionRetryMs;
+    this.log.info(`[lobby] ${room.code} version vote #${vote.id} ended (${reason})`);
+    if (room.disposed) return;
+    if (reason !== 'members') this.broadcastState(room);
+    const text = reason === 'declined' ? msg('{name}拒绝了切换版本', { name })
+      : reason === 'expired' ? msg('切换版本投票已超时，房间版本未改变')
+        : reason === 'cancelled' ? msg('创建者取消了切换版本投票')
+          : msg('同盟成员有变动，切换版本投票已取消');
+    const toast = { t: 'm.toast', kind: reason === 'cancelled' ? 'info' : 'warn', ...wireMessage(text) };
+    if (reason !== 'cancelled') { this.broadcastRoom(room, toast); return; }
+    for (const s of [...room.seats, ...room.spectators]) if (s && !/** @type {any} */ (s).isBot && s.playerId !== room.hostId) this.sendToPlayer(room, s.playerId, toast);
+  }
+
+  /** The per-plugin settings of a room content's plugins (to resolve the same choice again). */
+  pluginSettings(content) {
+    /** @type {Record<string, Record<string, unknown>>} */
+    const out = {};
+    for (const p of content?.plugins || []) if (p.settings && typeof p.settings === 'object') out[p.id] = { ...p.settings };
+    return out;
+  }
+
+  /**
+   * Switch the room to `version` (header "Official versions"): its difficulty, its content (the version's base with the
+   * room's cosmetic plugins again — none when they no longer resolve), every member's page loading it, the other humans
+   * un-readied, the whole result replay and every human seat's stored settings dropped, a seat card the version lacks
+   * dropped. Broadcast.
+   * @param {Room} room @param {string} version @param {'vote' | 'alone'} how
+   */
+  applyVersion(room, version, how) {
+    if (room.versionVote) { clearTimeout(room.versionVote.timer); room.versionVote = null; }
+    const before = room.content;
+    room.version = version;
+    // 「不限时」 belongs to a timed solo only (header): a co-op room, or a version whose solo is not timed, drops it.
+    // Switching between the two 第一期 versions keeps it.
+    if (room.mode !== 'solo' || !this.versionSoloTimed(version)) room.soloUnlimited = false;
+    room.difficulty = this.fallbackDifficulty(version, room.mode, room.difficulty);
+    let next = this.baseContent(version);
+    const ids = (before?.plugins || []).filter((p) => !p.auto).map((p) => p.id);
+    if (ids.length) {
+      const r = this.resolveContent(room, ids, this.pluginSettings(before));
+      if ('content' in r && r.content && r.content.vanilla !== false) next = r.content;
+      else this.warnOnce(`[lobby] ${room.code} plugins (${ids.join(', ')}) dropped on the switch to ${version}: ${'error' in r ? r.error : '?'}${'detail' in r && r.detail ? ` (${r.detail})` : ''}`);
+    }
+    room.content = next;
+    this.holdContent(next);
+    this.releaseContent(before);
+    room.pluginsChanged = null;
+    room.pluginNoticeKeys = {};
+    room.replay = null;
+    const data = this.dataFor(room);
+    const operators = chessCharIds(data);
+    for (const s of [...room.seats, ...room.spectators]) {
+      if (!s || /** @type {any} */ (s).isBot) continue;
+      const seat = /** @type {Seat} */ (s);
+      seat.content = null;
+      seat.consentCs = null;
+    }
+    for (const s of room.seats) {
+      if (!s || s.isBot) continue;
+      if (s.playerId !== room.hostId) s.ready = false;
+      s.loadout = null; s.ops = null; s.notOwned = null; s.diy = null;
+      s.loadoutCs = null; s.notOwnedCs = null; s.diyCs = null;
+      if (s.card) s.card = cardFor(s.card, operators);
+    }
+    this.log.info(`[lobby] ${room.code} version → ${version} (${how})`);
+    this.broadcastState(room);
+  }
+
   addBot(session) {
     const room = this.roomOf(session);
     if (!room) return fail(ERR.NOT_IN_ROOM);
     if (room.hostId !== session.playerId) return fail(ERR.NOT_HOST);
     if (room.match) return fail(ERR.ROOM_STARTED);
+    if (!this.opts.allowBots) return fail(ERR.BOTS_DISABLED);
     this.dropReplay(room, session.playerId);
     if (room.mode === 'solo') return fail(ERR.ROOM_FULL, 'solo rooms cannot have AI teammates');
     const idx = room.freeSeat();
     if (idx < 0) return fail(ERR.ROOM_FULL);
+    const admission = this.botPopulation.canAdd(session.addr);
+    if (!admission.ok) {
+      const suppressed = this.roomActions.denied(session.limitKey, 'bot');
+      if (suppressed !== null) this.audit('room.botAdd.denied', session, room, {
+        reason: admission.code, country: admission.country, suppressed, population: this.botPopulation.stats(),
+      });
+      return fail(admission.code);
+    }
+    this.leaveQueue(session, 'cancelled');
     const used = new Set(room.seats.filter((s) => s && s.isBot).map((s) => s.name));
     const name = BOT_NAMES.find((n) => !used.has(n)) || `AI·${idx + 1}`;
     let playerId;
     do playerId = 'ai_' + randomBytes(4).toString('hex'); while (room.seatOf(playerId));
-    room.seats[idx] = { seat: idx, playerId, name, isBot: true, ready: true, connected: true, left: false };
+    // band: the strategy the host designated for this AI seat in the strategy draft (room.setBotBand; null = its own pick)
+    room.seats[idx] = { seat: idx, playerId, name, isBot: true, ready: true, connected: true, left: false, band: null };
+    // Keep only the origin country across restarts, never the source IP or a client-controlled value.
+    room.seats[idx].botCountry = admission.country;
+    this.botPopulation.track(room.seats[idx]);
+    this.audit('room.botAdded', session, room, { botPlayerId: playerId, seat: idx });
     this.broadcastState(room);
     return OK;
   }
@@ -1083,9 +2043,52 @@ export class Lobby {
     this.dropReplay(room, session.playerId);
     const target = room.seats[seat];
     if (!target || !target.isBot) return fail(ERR.BAD_TARGET, 'seat does not hold an AI');
+    this.botPopulation.release(target);
     room.seats[seat] = null;
+    this.audit('room.botRemoved', session, room, { botPlayerId: target.playerId, seat });
     this.broadcastState(room);
     return OK;
+  }
+
+  /**
+   * room.setBotBand {seat, bandId} (header): host-only, before the match, co-op rooms only — the strategy the AI seat
+   * takes in the strategy draft, or null for its own pick. One AI seat per strategy. Like a difficulty change it
+   * un-readies the other humans.
+   */
+  setBotBand(session, { seat, bandId = null }) {
+    const room = this.roomOf(session);
+    if (!room) return fail(ERR.NOT_IN_ROOM);
+    if (room.hostId !== session.playerId) return fail(ERR.NOT_HOST);
+    if (room.match) return fail(ERR.ROOM_STARTED);
+    if (room.mode === 'solo') return fail(ERR.BAD_TARGET, 'solo rooms have no AI teammates');
+    const target = room.seats[seat];
+    if (!target || !target.isBot) return fail(ERR.BAD_TARGET, 'seat does not hold an AI');
+    if (bandId !== null) {
+      if (!this.bandOffered(room, bandId)) return fail(ERR.BAD_TARGET, 'strategy not offered in this mode');
+      if (room.seats.some((s) => s && s !== target && s.isBot && s.band === bandId)) return fail(ERR.BAD_TARGET, 'strategy designated to another AI');
+    }
+    this.dropReplay(room, session.playerId);
+    if ((target.band ?? null) !== bandId) {
+      target.band = bandId;
+      for (const s of room.seats) if (s && !s.isBot && s.playerId !== room.hostId) s.ready = false;
+      this.broadcastState(room);
+    }
+    return OK;
+  }
+
+  /** A strategy the room's mode offers (server/match/gamedata.js bandAllowed, without building a match). */
+  bandOffered(room, bandId) {
+    const data = this.dataFor(room);
+    const b = data?.bands?.[bandId];
+    if (!b || typeof b !== 'object') return false;
+    const list = Array.isArray(b.modeTypeList) ? b.modeTypeList : null;
+    return !list || list.includes(room.mode === 'solo' ? 'SINGLE' : 'MULTI');
+  }
+
+  /** After a difficulty / mode / plugin change: an AI seat's strategy the new rules no longer offer goes back to automatic. */
+  dropUnofferedBotBands(room) {
+    if (!room.seats.some((s) => s && s.isBot && s.band != null)) return;
+    for (const s of room.seats) if (s && s.isBot && s.band != null && !this.bandOffered(room, s.band)) s.band = null;
   }
 
   /** Host removes another human before the match (header: room.kick). */
@@ -1117,31 +2120,38 @@ export class Lobby {
     if (!room) return fail(ERR.NOT_IN_ROOM);
     if (room.hostId !== session.playerId) return fail(ERR.NOT_HOST);
     if (room.match) return fail(ERR.ROOM_STARTED);
+    if (room.matchmaking) return fail(ERR.ALREADY, 'cancel matchmaking before starting');
+    if (room.versionVote) return fail(ERR.VERSION_VOTE);
     const humans = room.activeHumans();
     if (room.content?.trusted && humans.some(s => s.consentCs !== room.content.cs)) return fail(ERR.PLUGIN_CONSENT);
     for (const s of humans) {
       if (s.playerId !== room.hostId && (!s.connected || !s.ready)) return fail(ERR.NOT_READY);
     }
-    // a room with gameplay plugins starts once every player's page has loaded and checked its content (the host's too)
-    if (room.modded && humans.some((s) => s.content !== 'ready')) return fail(ERR.CONTENT_NOT_READY);
+    // a room with gameplay plugins, or of another official version, starts once every player's page has loaded and checked
+    // its content (the host's too)
+    if (room.needsContent && humans.some((s) => s.content !== 'ready')) return fail(ERR.CONTENT_NOT_READY);
     const bots = room.seats.filter((s) => s && s.isBot);
     if (humans.length < 1 || (room.mode === 'solo' && (humans.length !== 1 || bots.length > 0))) {
       return fail(ERR.BAD_MSG, 'invalid seat configuration');
     }
     const key = session.limitKey || null;
     if (key && this.opts.maxMatchesPerAddr > 0 && this.countRooms((r) => !!r.match && r.matchKey === key) >= this.opts.maxMatchesPerAddr) {
-      this.limitWarn(`match limit (${this.opts.maxMatchesPerAddr}) reached for ${session.addr}`);
+      this.denyRoomAction(session, 'start', room, 'network_match_limit');
       return fail(ERR.RATE, 'too many running matches from your network');
     }
     return this.startMatch(room, key);
   }
 
-  /** Host authorization stays in the lobby; the match owns the vote and setup. */
+  /**
+   * Any seated player may open or cancel the vote (issue #854); the match owns the vote, the per-seat cooldown and the
+   * setup replacement itself. A spectator has no seat and therefore nothing to reroll.
+   */
   rerollSetup(session, msg, cancel = false) {
     const room = this.roomOf(session);
     if (!room) return fail(ERR.NOT_IN_ROOM);
     if (room.spectatorOf(session.playerId)) return fail(ERR.SPECTATOR);
-    if (room.hostId !== session.playerId) return fail(ERR.NOT_HOST);
+    // the host of a private room proposes; in a matchmade room (野排) any seated human does (the host may be gone)
+    if (room.hostId !== session.playerId && (cancel || !room.fromMatchmaking)) return fail(ERR.NOT_HOST);
     const method = cancel ? 'cancelSetupReroll' : 'requestSetupReroll';
     if (!room.match || typeof room.match[method] !== 'function') return fail(ERR.WRONG_PHASE);
     return this.callMatch(room, method, session.playerId, cancel ? msg.voteId : msg.setupRevision) || fail(ERR.INTERNAL);
@@ -1152,8 +2162,9 @@ export class Lobby {
    * game data, store both on the session and the seat, and — while a match runs — hand them to the match (accepted only
    * during INFO_CHECK, see the header). Either part refused: nothing is stored.
    */
-  loadout(session, { entries, ops }) {
+  loadout(session, { entries, ops, version = undefined }) {
     const room = this.roomOf(session);
+    if (version !== undefined && version !== (room?.version ?? this.defaultVersion())) return fail(ERR.CONTENT_NOT_READY);
     // checked against the room's own data: a room with gameplay plugins knows its plugins' operators (header "Gameplay plugins")
     const data = this.dataFor(room);
     const res = checkLoadout(entries, (id) => lookup('chess', id, data));
@@ -1163,7 +2174,7 @@ export class Lobby {
     if (!resOps || resOps.error) return fail(resOps && isErrCode(resOps.error) ? resOps.error : ERR.BAD_MSG, resOps && resOps.detail);
     const loadout = freezeLoadout(res.loadout);
     const opsSet = freezeOps(resOps.ops);
-    const cs = this.csOf(room);
+    const cs = this.settingsCs(room, session.playerId);
     session.loadout = loadout;
     session.ops = opsSet;
     session.loadoutCs = cs;
@@ -1174,15 +2185,83 @@ export class Lobby {
     if (typeof room.match.setLoadout !== 'function') return fail(ERR.ROOM_STARTED, 'stored for the next match');
     let r;
     try {
-      // Preserve named defaults for prep merging: normalisation drops them, but they mean reset this operator.
-      r = ruleOption(room.content?.rules, 'prepLoadout') === 'prep'
-        ? room.match.setLoadout(session.playerId, entries, ops)
-        : room.match.setLoadout(session.playerId, loadout, opsSet);
+      r = room.match.setLoadout(session.playerId, loadout, opsSet);
     } catch (e) {
       this.log.error(`[lobby] ${room.code} match.setLoadout threw`, e);
       return fail(ERR.INTERNAL);
     }
     // a match in a match host answers later (header "Gameplay plugins")
+    if (r && typeof r.then === 'function') return Promise.resolve(r).then(matchAnswer, () => fail(ERR.INTERNAL));
+    return matchAnswer(r);
+  }
+
+  /**
+   * room.card (名片干员, shared/playerCard.js): the operator a seat card shows. Cosmetic ids only — an unknown or hidden
+   * operator is refused rather than stored, and an omitted field keeps the previous pick. The seat carries it in
+   * room.state so every client draws the same card; it is display metadata and never enters the match.
+   */
+  card(session, msg) {
+    const room = this.roomOf(session);
+    const ids = chessCharIds(this.dataFor(room));
+    const previous = session.card || { charId: '', avatar: '' };
+    const charId = msg?.charId === undefined ? previous.charId : msg.charId;
+    const avatar = msg?.avatar === undefined ? previous.avatar : msg.avatar;
+    if (charId && !ids.has(cardPortraitOperatorId(charId))) return fail(ERR.BAD_TARGET, 'unknown operator');
+    if (avatar && !ids.has(cardAvatarOperatorId(avatar))) return fail(ERR.BAD_TARGET, 'unknown operator');
+    const next = cleanPlayerCard({ charId, avatar }, (id) => ids.has(id));
+    const changed = next.charId !== previous.charId || next.avatar !== previous.avatar;
+    session.card = next;
+    const seat = room?.seatOf(session.playerId);
+    if (seat) seat.card = next;
+    if (changed && seat) this.broadcastState(room);
+    return OK;
+  }
+
+  /**
+   * room.skins (docs/SKINS.md): store the player's chosen operator appearances on the session and the seat, and hand
+   * them to a running match.
+   *
+   * `choices` = `{ [charId]: skinId }` (one entry per OPERATOR, so a normal, elite and 自选 piece of the same operator
+   * share it). `isSkinChoices` is the whole check: every key an operator charId, every value an outfit of THAT operator
+   * in shared/skin-catalogue.js, at most SKIN_LIMITS.choices entries — anything else is BAD_MSG and nothing is stored.
+   * 来源: Stardust-minus/Stronghold-Protocol @ fab1b97 server/lobby.js.
+   */
+  skins(session, { choices, skins } = {}) {
+    const room = this.roomOf(session);
+    // ours' field is `choices`, upstream 0.3.3's is `skins`: the same map, whichever arrives (shared/protocol.js).
+    // `choices` is checked against this fork's catalogue (shared/skin-catalogue.js); an upstream client's `skins` map
+    // is accepted structurally (a skin this install does not have simply draws the operator's default model), so a
+    // 0.3.3 page keeps working without knowing this fork's catalogue.
+    const sent = choices !== undefined
+      ? freezeSkins(choices)
+      : (skins && typeof skins === 'object' && !Array.isArray(skins) ? Object.freeze({ ...skins }) : null);
+    if (!sent) return fail(ERR.BAD_MSG, 'invalid skin choices');
+    // only the operators of the data the room plays (chessCharIds — the same list the client's picker draws from):
+    // another content's operator is dropped, never the whole map. A Lobby without data (unit tests) keeps the map as sent.
+    const data = this.dataFor(room);
+    const operators = chessCharIds(data);
+    const kept = operators.size
+      ? Object.freeze(Object.fromEntries(Object.entries(sent).filter(([charId]) =>
+        operators.has(charId) || Object.hasOwn(data.backups?.diy?.operators ?? {}, charId))))
+      : sent;
+    session.skins = kept;
+    if (!room) return OK;
+    const seat = room.seatOf(session.playerId);
+    if (!seat) return OK; // a spectator's skins stay on its session, never reaching the match
+    const changed = !sameSkins(seat.skins, kept);
+    seat.skins = kept;
+    // the waiting room's seat cards wear them (room.state seats[].skins, header); a match shows them in its m.public
+    if (changed && !room.match) this.broadcastState(room);
+    if (!room.match) return OK;
+    if (typeof room.match.setSkins !== 'function') return fail(ERR.ROOM_STARTED, 'stored for the next match');
+    let r;
+    try {
+      r = room.match.setSkins(session.playerId, kept);
+    } catch (e) {
+      this.log.error(`[lobby] ${room.code} match.setSkins threw`, e);
+      return fail(ERR.INTERNAL);
+    }
+    // a match in a match host answers later (header "Gameplay plugins"); so does one in a lane Worker
     if (r && typeof r.then === 'function') return Promise.resolve(r).then(matchAnswer, () => fail(ERR.INTERNAL));
     return matchAnswer(r);
   }
@@ -1197,7 +2276,7 @@ export class Lobby {
     const res = checkNotOwned(notOwned, (id) => lookup('chess', id, data));
     if (!res || res.error) return fail(ERR.BAD_MSG, res && res.detail);
     const list = Object.freeze(res.notOwned.slice());
-    const cs = this.csOf(room);
+    const cs = this.settingsCs(room, session.playerId);
     session.notOwned = list;
     session.notOwnedCs = cs;
     if (!room) return OK;
@@ -1217,7 +2296,7 @@ export class Lobby {
     const res = checkDiyPicks(picks, { data: this.dataFor(room), kitted: this.kittedFor(room) });
     if (!res || !('ok' in res)) return fail(ERR.BAD_MSG, res && res.detail);
     const kept = freezeDiy(res.picks);
-    const cs = this.csOf(room);
+    const cs = this.settingsCs(room, session.playerId);
     session.diy = kept;
     session.diyCs = cs;
     if (!room) return OK;
@@ -1228,34 +2307,26 @@ export class Lobby {
   }
 
   /**
-   * room.skins (docs/SKINS.md): store the appearances this player chose for their operators, on the session and the
-   * seat, and hand them to a running match.
-   *
-   * Unlike room.loadout there is no phase gate. The loadout is frozen at INFO_CHECK because it changes what a unit
-   * *does*; a skin changes only what it looks like, and it is public — a teammate switching model mid-match is
-   * harmless, and the next `m.public` broadcast carries it to everyone.
+   * The game data of a room's content (header "Gameplay plugins", "Official versions"): its content set's, else its
+   * version's — outside a room, the server's default version's —, else the server's. Another version's data that cannot
+   * be read is logged and nothing (every check then refuses), never 第二期下半's.
+   * @param {Room | null} room
    */
-  skins(session, { skins }) {
-    const room = this.roomOf(session);
-    const ids = operatorCharIds(this.dataFor(room));
-    const kept = freezeSkins(skins, (id) => ids.has(id));
-    if (!kept) return fail(ERR.BAD_MSG, 'bad skin selection');
-    session.skins = kept;
-    if (!room) return OK;
-    const seat = room.seatOf(session.playerId);
-    if (seat) seat.skins = kept;
-    if (!room.match || !seat) return OK;
-    if (typeof room.match.setSkins !== 'function') return fail(ERR.ROOM_STARTED, 'stored for the next match');
-    return matchAnswer(this.callMatch(room, 'setSkins', session.playerId, kept));
-  }
-
-  /** The game data of a room's content (header "Gameplay plugins"): its content set's, else the server's. @param {Room | null} room */
   dataFor(room) {
     if (room?.modded) {
       try {
         const d = this.plugins?.dataOf?.(room.content.cs);
         if (d) return d;
       } catch (e) { this.log.error(`[lobby] ${room.code} content data failed`, e); }
+    }
+    const v = room ? room.version : this.defaultVersion();
+    if (v !== DEFAULT_VERSION) {
+      try {
+        const d = this.versions?.data(v);
+        if (d) return d;
+        this.warnOnce(`[lobby] the data of ${v} is not available`);
+      } catch (e) { this.log.error(`[lobby] ${room?.code ?? '----'} the data of ${v} failed`, e); }
+      return Object.freeze({});
     }
     return this.safeData();
   }
@@ -1271,28 +2342,69 @@ export class Lobby {
     return KITTED_CHARS;
   }
 
-  /** The content a setting stored now is checked for: the room's cs, else the server's vanilla one. @param {Room | null} room */
-  csOf(room) { return room?.content?.cs ?? this.vanilla?.cs ?? null; }
+  /**
+   * The content a setting stored now is checked for: the room's cs, else (outside a room) the server's default version's
+   * — the vanilla one unless the server's default is another version. @param {Room | null} room
+   */
+  csOf(room) { return room?.content?.cs ?? this.baseContent(this.defaultVersion())?.cs ?? this.vanilla?.cs ?? null; }
+
+  /**
+   * The stamp of a setting a player sends now (loadout / ownership / diy): csOf(room) — but in a room whose pages must
+   * load its content (needsContent) only once the sender's page reported that content ready; before, UNVERIFIED_CS: the
+   * page may still show another version's data, whose chess ids name other operators (header "Official versions").
+   * @param {Room | null} room @param {string} playerId
+   */
+  settingsCs(room, playerId) {
+    if (!room || !room.needsContent) return this.csOf(room);
+    const seat = room.seatOf(playerId) || room.spectatorOf(playerId);
+    return seat && /** @type {any} */ (seat).content === 'ready' ? this.csOf(room) : UNVERIFIED_CS;
+  }
+
+  /**
+   * The data a setting stamped with `cs` was checked against: the vanilla data, a version's, a content set's — null when
+   * none is known (an unverified stamp, a set no longer kept). @param {string | null} cs
+   */
+  dataOfCs(cs) {
+    if (!cs || cs === UNVERIFIED_CS) return null;
+    if (this.vanilla && cs === this.vanilla.cs) return this.safeData();
+    try {
+      const v = this.versions?.dataOfCs?.(cs);
+      if (v) return v;
+      const p = this.plugins?.dataOf?.(cs);
+      if (p) return p;
+    } catch (e) { this.log.error(`[lobby] the data of content ${String(cs).slice(0, 8)} failed`, e); }
+    return null;
+  }
 
   /**
    * A human seat's stored settings for a match of `room` (header "Gameplay plugins", the design study's §6.9): kept as
    * they are when they were checked for the room's content; filtered to its data otherwise — an id it does not know is
-   * dropped, the rest kept (never the whole setting refused).
+   * dropped, the rest kept. Skill and module choices are scoped to the official version. Within one version's content
+   * sets, a loadout and 干员持有 lose chess ids whose operator changed. Ownership may follow the same operator across
+   * versions, and the shared potential and cultivation settings are filtered to the new roster.
    * @param {Room} room @param {Seat} s @param {Readonly<Record<string, any>>} data
    */
   seatSettings(room, s, data) {
     const cs = this.csOf(room);
-    const other = (checked) => !!cs && (checked ?? this.vanilla?.cs ?? null) !== cs;
+    const vanillaCs = this.vanilla?.cs ?? null;
+    const other = (checked) => !!cs && (checked ?? vanillaCs) !== cs;
+    const versioned = room.version !== DEFAULT_VERSION;
     let loadout = s.loadout || null;
     let ops = s.ops || null;
     let notOwned = s.notOwned || null;
     let diy = s.diy || null;
     const chess = (id) => lookup('chess', id, data);
+    /** the chess ids of `from` whose operator is the room data's too (null `from`: every id) */
+    const sameOperator = (from, id) => !from || (lookup('chess', id, from)?.charId ?? null) === (chess(id)?.charId ?? undefined);
     if (loadout && other(s.loadoutCs)) {
+      const from = this.dataOfCs(s.loadoutCs ?? vanillaCs);
       const keep = {};
-      for (const [id, e] of Object.entries(loadout)) {
-        const r = checkLoadout({ [id]: { skill: e.skill, ...(e.module != null ? { module: e.module } : {}) } }, chess);
-        if (r && !r.error && r.loadout[id]) keep[id] = r.loadout[id];
+      if (from ? versionOfData(from) === room.version : !versioned && s.loadoutCs !== UNVERIFIED_CS) {
+        for (const [id, e] of Object.entries(loadout)) {
+          if (!sameOperator(from, id)) continue;
+          const r = checkLoadout({ [id]: { skill: e.skill, ...(e.module != null ? { module: e.module } : {}) } }, chess);
+          if (r && !r.error && r.loadout[id]) keep[id] = r.loadout[id];
+        }
       }
       loadout = freezeLoadout(keep);
       const ids = opsCharIds(data);
@@ -1308,23 +2420,15 @@ export class Lobby {
       ops = freezeOps(keepOps);
     }
     if (notOwned && other(s.notOwnedCs)) {
-      const r = checkNotOwned([...notOwned], chess);
+      const from = this.dataOfCs(s.notOwnedCs ?? vanillaCs);
+      const r = from || !versioned ? checkNotOwned(notOwned.filter((id) => sameOperator(from, id)), chess) : null;
       notOwned = r && !r.error ? Object.freeze(r.notOwned.slice()) : null;
     }
     if (diy && other(s.diyCs)) {
       const r = checkDiyPicks({ ...diy }, { data, kitted: this.kittedFor(room) });
       diy = r && 'ok' in r ? freezeDiy(r.picks) : null;
     }
-    // 干员皮肤 (docs/SKINS.md): the skinId lives in a cosmetic overlay, not the content set, but the KEY is an operator
-    // of this room. A charId the content does not have is dropped; a map that is no longer a plain charId→skinId
-    // selection is left off the seat rather than handed to the match.
-    let skins = null;
-    if (s.skins && typeof s.skins === 'object') {
-      const ids = operatorCharIds(data);
-      const res = checkSkinSelection(s.skins, (id) => ids.has(id));
-      if (res.ok) skins = Object.freeze({ ...res.skins });
-    }
-    return { loadout, ops, notOwned, diy, skins };
+    return { loadout, ops, notOwned, diy };
   }
 
   /**
@@ -1341,6 +2445,15 @@ export class Lobby {
       // Catalogue metadata, never part of a room or match; omitted when no loaded plugin publishes a notice.
       if (this.plugins?.hasNotices?.()) info.content.notices = true;
     }
+    // this fork's welcome flag: whether chat is on for this server (m.chatState carries the rest)
+    info.chatEnabled = this.opts.chatEnabled;
+    // 大厅交流: the last lines of the server-wide chat, so a joiner reads the conversation immediately
+    info.lobbyChat = this.opts.chatEnabled ? this.lobbyChatMessages : [];
+    // the official versions (header "Official versions"): only when the server offers more than 第二期下半, so a
+    // welcome from a server narrowed to that version alone stays without `versions`
+    let versions = null;
+    try { versions = this.versions?.welcome?.() || null; } catch (e) { this.log.error('[lobby] the versions list failed', e); }
+    if (versions) info.versions = versions;
     // Omitted when the switch is off, so a welcome from a normal server stays identical.
     if (this.testEnabled === true) info.testMode = true;
     return info;
@@ -1352,12 +2465,122 @@ export class Lobby {
 
   /** @param {Room} room @param {string | null} [key] per-network limit key of the starter */
   startMatch(room, key = null) {
+    // a test room's match only while the process switch is on (server/testMode.js; the room keeps its flag)
     if (room.test && !this.testEnabled) return fail(ERR.TEST_DISABLED);
+    // another official version's match runs in that version's match host — never here, where every module singleton
+    // holds 第二期下半's data (header "Official versions"); a test that gave its own MatchClass runs it in place
+    const versioned = room.version !== DEFAULT_VERSION;
+    if (versioned && !this.versionHosts && this.MatchClass === DefaultMatch) {
+      this.log.error(`[lobby] ${room.code} has no match host for ${room.version}`);
+      return fail(ERR.INTERNAL, 'no match host for this version');
+    }
+    // (room.start refuses during a vote; a start from elsewhere voids it)
+    if (room.versionVote) this.voidVersionVote(room, 'members');
+    return this.startMatchWith(room, key, null);
+  }
+
+  /**
+   * The pool a match's simulation tasks run on. A RoomWorkerPool (opt-in room lanes, server/index.js) pins the room
+   * to its own lane queue; a plain SimulationPool has no assign and is passed through unchanged.
+   * @param {string} key the room code (stable per room, so its matches share one lane)
+   * @returns {object | null} the pool for the match's `workerPool` option
+   */
+  workerPoolFor(key) {
+    return this.workerPool?.assign ? this.workerPool.assign(key) : this.workerPool;
+  }
+
+  /**
+   * The room takes a match it now owns (a fresh one, local or from a lane Worker): it leaves the lobby, the previous
+   * replay is dropped and the match number advances. The caller announces it (log / audit / broadcastState).
+   * @param {Room} room @param {object} ctx @param {string | null} key @param {object} match
+   */
+  attachMatch(room, ctx, key, match) {
+    ctx.match = match;
+    room.match = match;
+    room.matchCtx = ctx;
+    room.matchKey = key;
+    room.replay = null;
+    room.matchCount++;
+    room.chatMessages = [];
+  }
+
+  /**
+   * A match hosted by a lane Worker (server/workers/matchPool.js): the pool answers with a RemoteMatch — every method of
+   * it is a call into that thread, so all of them return a Promise. A Match's closures cannot cross a thread boundary,
+   * so the pool's own hooks carry them; what arrives here is routed exactly like a local match's frames (matchSend /
+   * matchBroadcast / onMatchEnd).
+   *
+   * A failure before the match is ready answers like the local path does (a fail() the starter reads), so the caller
+   * never sees a half-started room.
+   * @param {Room} room @param {object} ctx @param {string | null} key @param {object} opts Match options (startMatchWith)
+   * @param {object | null} [checkpoint] a restart's checkpoint (server/match/snapshot.js), applied in the lane
+   * @returns {Promise<{ ok: true } | { error: string, detail?: string }>}
+   */
+  async startRemoteMatch(room, ctx, key, opts, checkpoint = null) {
+    const starter = this.registry.byId(room.hostId);
+    try {
+      const match = await this.matchWorkerPool.create(room.code, workerMatchOptions(opts), {
+        // the room sees the match from the moment its lane reserved it: a disconnect during the initialization queues
+        // behind it (the room's queue)
+        created: (m) => { ctx.match = m; room.match = m; room.matchCtx = ctx; room.matchKey = key; },
+        // the pool hands over the worker's own encoded bytes and, for state frames, the delta frame it already
+        // computed (stateTransport.attachWorkerState) — carrying both through is what makes the lane cheap
+        send: (playerId, msg, encoded) => { if (ctx.live) this.matchSend(room, ctx, playerId, msg, encoded); },
+        broadcast: (msg, encoded) => { if (ctx.live) this.matchBroadcast(room, ctx, msg, encoded); },
+        end: (summary) => this.onMatchEnd(room, ctx, summary),
+      }, checkpoint || null);
+      // a restored match keeps the room's match number: the same match, now in a thread (adoptRestoredMatch locally)
+      if (checkpoint) {
+        room.match = match;
+        room.matchCtx = ctx;
+        room.matchKey = key;
+        room.replay = null;
+        match.syncOfflinePause?.();
+        this.audit('match.restored', starter, room, { round: match.round, phase: match.phase, worker: true });
+        this.log.info(`[lobby] ${room.code} match #${room.matchCount} restored in a worker (round ${match.round}, ${match.phase})`);
+        this.broadcastState(room);
+        this.checkpoint(room.code, match);
+        return OK;
+      }
+      this.attachMatch(room, ctx, key, match);
+      this.log.info(`[lobby] ${room.code} match #${room.matchCount} starting in a worker (${room.mode}/${room.difficulty}, ${opts.seats.length} seats, seed ${opts.seed})`);
+      this.audit('match.started', starter, room, { matchCount: room.matchCount, mode: room.mode, difficulty: room.difficulty,
+        bots: opts.seats.filter((s) => s.isBot).length, worker: true });
+      this.broadcastState(room);
+      // its start is a call into that thread: the reply waits for it, so a failing start reaches the starter
+      await match.start();
+      this.checkpoint(room.code, match);
+    } catch (e) {
+      this.log.error(`[lobby] ${room.code} match failed to start in a worker`, e);
+      if (room.matchCtx === ctx) { room.match = null; room.matchCtx = null; room.matchKey = null; }
+      this.disposeMatchCtx(ctx);
+      this.broadcastState(room);
+      return fail(e && isErrCode(e.code) ? e.code : ERR.INTERNAL, 'match failed to start');
+    }
+    return OK;
+  }
+
+  /** Rebuild the lobby's rooms from a persisted document (server/matchRestore.js; `Room` is injected). */
+  restoreRooms(docs, options) { return restoreLobbyRooms(this, docs, { Room, ...options }); }
+
+  /**
+   * Rebuild a running match from a checkpoint (server/match/snapshot.js). Every seat of the checkpoint must still be in
+   * the room; otherwise nothing is restored and the room stays in the lobby (the players simply start a new match).
+   * @param {Room} room @param {object} checkpoint
+   * @returns {boolean} true when the match runs again
+   */
+  restoreMatch(room, checkpoint) { return restoreLobbyMatch(this, room, checkpoint); }
+
+  startMatchWith(room, key, checkpoint) {
+    const starter = this.registry.byId(room.hostId);
+    if (!checkpoint && !this.allowRoomAction(starter, 'start', room)) return fail(ERR.RATE, 'match start rate exceeded');
     const host = room.seatOf(room.hostId);
-    if (host) host.ready = true;
+    if (host && !checkpoint) host.ready = true;
     // the room's data: its content set's in a room with gameplay plugins (header "Gameplay plugins")
     const data = this.dataFor(room);
-    const seats = room.seats.filter(Boolean).map((s) => {
+    // a restored checkpoint carries the seats as the match left them (skins included, custom_docs/SKINS.md); a live room takes its
+    // own seats, a setting checked for another content filtered to this room's data (header "Gameplay plugins")
+    const seats = checkpoint ? seatEntries(room, checkpoint) : room.seats.filter(Boolean).map((s) => {
       // a setting checked for another content is filtered to this room's data (header "Gameplay plugins")
       const own = s.isBot ? null : this.seatSettings(room, s, data);
       return {
@@ -1369,15 +2592,32 @@ export class Lobby {
         notOwned: own ? own.notOwned : null,
         // 0.2.0 自选编队: the human's checked DIY picks (bots field no 自选 piece [ASSUMED])
         diy: own ? own.diy : null,
-        // 干员皮肤 (docs/SKINS.md): the appearances the human wears, keyed by operator charId (bots always default)
-        skins: own ? own.skins : null,
+        // 干员皮肤 (custom_docs/SKINS.md): the seat's choice rides into the Match, where PlayerState publishes it to teammates
+        skins: s.isBot ? null : (s.skins || null),
+        // room.setBotBand: an AI seat's designated strategy (absent when it picks by itself)
+        ...(s.isBot && s.band ? { band: s.band } : {}),
       };
     });
     // lastPublic / results: the latest m.public broadcast and the m.result frames (encoded), kept for the replay.
-    const ctx = { live: true, ended: false, disposed: false, match: null, lastPublic: null, sharedResult: null, results: new Map() };
-    let seed = 0;
+    // workerPoolKey names the room for a RoomWorkerPool lane (release in disposeMatchCtx); `key` above is only the
+    // starter's per-network limit key and would collide lanes across that network's rooms.
+    const ctx = { live: true, ended: false, disposed: false, match: null, lastPublic: null, status: null,
+      sharedResult: null, results: new Map(), workerPoolKey: room.code };
+    const matchNo = checkpoint ? Math.max(1, room.matchCount) : room.matchCount + 1;
+    let seed;
     try { seed = this.seedFn() >>> 0; } catch { seed = randomInt(2 ** 32); }
+    if (checkpoint && Number.isInteger(checkpoint.seed)) seed = checkpoint.seed >>> 0;
+    // 座位随机 (only when the match runs TWO OR MORE pool groups — 6 players up): a NEW match draws the occupied seat
+    // numbers at random, so the pool groups and the draft order follow a draw instead of who clicked a seat first. One
+    // group (up to five players) keeps its room seats. The match seed's own `seats` stream makes it reproducible from the
+    // log; a restored checkpoint already carries the seats it saved and is never reshuffled.
+    if (!checkpoint && poolGroupSizes(seats.length).length > 1) shuffleSeats(seats, createRng(deriveSeed(seed, 'seats')));
     const modded = room.modded;
+    // another official version (header "Official versions"): its match host, its registry id in the opts
+    const versioned = room.version !== DEFAULT_VERSION;
+    // the pool this room's simulation work runs on: its lane of a RoomWorkerPool (SP_ROOM_WORKERS) or the shared
+    // SimulationPool; null when the operator started none
+    const roomPool = this.workerPoolFor(room.code);
     try {
       const opts = {
         roomCode: room.code,
@@ -1387,47 +2627,74 @@ export class Lobby {
         modeId: room.content?.modeId || modeIdFor(room.mode, room.difficulty),
         // 「AI 队友最后选择」 (GitHub #338): fixed for the match
         aiPicksLast: room.mode !== 'solo' && room.aiPicksLast === true,
+        // 「鸭爵重复生效」: fixed for the whole match
+        duckStack: room.mode === 'coop' && room.capacity >= BASE_SEATS && room.duckStack === true,
+        // Developer console: the room's opt-in, fixed for the whole match (server/match/match/intents.js consoleGrant)
+        consoleEnabled: room.consoleEnabled === true,
         seats,
         // the spectator seats (header): watched like eliminated players, never players
         spectators: room.spectators.map((s) => s.playerId),
         // the room's host: the current executor of a delegated bot layout rehearsal (DESIGN §14; setHost follows a
         // migration while the match runs)
         hostId: room.hostId,
-        // only a room created as a test room; a normal match opts object does not grow a test key
-        ...(room.test === true ? { test: true } : {}),
         seed,
         // the room's match number: with the seed it keeps battleIds unique across the room's matches (DESIGN §14)
-        matchNo: room.matchCount + 1,
+        matchNo,
         // the room's content hash (header "Content identity"): copied into every BattleSpec; its visual set too (a
         // replay names the art), and with gameplay plugins a b.result must name the room's cs (header "Gameplay plugins")
         ...(room.content ? { cs: room.content.cs } : {}),
         ...(room.content?.vs ? { vs: room.content.vs } : {}),
-        ...(modded ? { requireCs: true } : {}),
+        ...(modded || versioned ? { requireCs: true } : {}),
+        // another official version (header "Official versions"): its registry id; a default room's opts keep their keys
+        ...(versioned ? { version: room.version } : {}),
+        // 「不限时」 (header): only while the room's flag is on, so a default match's opts keep their keys
+        ...(room.mode === 'solo' && room.soloUnlimited === true ? { soloUnlimited: true } : {}),
+        // a test room's match: only a room created with the flag (Match opts.test, shared/testMode.js)
+        ...(room.test === true ? { test: true } : {}),
         // The list the lobby just checked the picks with (kittedFor). Vanilla rooms omit it: setDiy stays on
         // KITTED_CHARS, and the worker payload / test journal of a normal match do not grow a key.
         ...(modded ? { kitted: this.kittedFor(room) } : {}),
         ...(room.content?.rules ? { rules: room.content.rules } : {}),
         data,
+        workerPool: roomPool,
+        rehearsalPressure: this.rehearsalPressure,
         log: this.log,
         now: this.now,
-        send: (playerId, msg) => (ctx.live ? this.matchSend(room, ctx, playerId, msg) : false),
-        broadcast: (msg) => { if (ctx.live) this.matchBroadcast(room, ctx, msg); },
+        // bot rehearsals on the server's own pool: upstream 0.3.3 calls it simPool, this fork's `workerPoolFor` hands
+        // the room its lane of a RoomWorkerPool (a plain SimulationPool is the pool itself) — the same pool the match's
+        // battle slices queue on, so a room never lands on two lanes. Unset: every rehearsal stays on this thread.
+        ...(!modded && !versioned && roomPool ? { simPool: roomPool } : {}),
+        send: (playerId, msg, encoded) => (ctx.live ? this.matchSend(room, ctx, playerId, msg, encoded) : false),
+        broadcast: (msg, encoded) => { if (ctx.live) this.matchBroadcast(room, ctx, msg, encoded); },
         onEnd: (summary) => this.onMatchEnd(room, ctx, summary),
+        onCheckpoint: (m) => this.checkpoint(room.code, m),
+        onAudit: (action, extra) => this.audit(action, this.registry.byId(room.hostId), room, extra),
       };
-      // a room with gameplay plugins plays in its content set's match host; every other room here, as always
-      const match = modded && this.hosts ? this.hosts.create(room.content.cs, opts) : new this.MatchClass(opts);
+      // a room with gameplay plugins plays in its content set's match host, a room of another official version in that
+      // version's; every other room here, as always — and, with the match worker pool on (SP_MATCH_WORKERS), a fresh
+      // match of a plain room runs in a lane Worker instead (server/workers/matchPool.js): that thread owns the timers,
+      // the AI and the state, this one routes its frames. It answers later (every call into a lane is a Promise), so it
+      // takes over from here — a restart's checkpoint included: the lane applies it before it answers ready
+      // (server/workers/matchWorker.js init).
+      if (!modded && !versioned && this.matchWorkerPool) return this.startRemoteMatch(room, ctx, key, opts, checkpoint);
+      const match = modded && this.hosts ? this.hosts.create(room.content.cs, opts)
+        : versioned && this.versionHosts ? this.versionHosts.create(room.content.cs, opts)
+          : new this.MatchClass(opts);
       ctx.match = match;
-      room.match = match;
-      room.matchCtx = ctx;
-      room.matchKey = key;
-      room.replay = null;
-      room.matchCount++;
-      this.log.info(`[lobby] ${room.code} match #${room.matchCount} starting (${room.mode}/${room.difficulty}, ${seats.length} seats, seed ${seed}${room.test ? ', test' : ''}${modded ? `, content ${room.content.cs.slice(0, 8)}${match.hosted ? ' in its match host' : ''}` : ''})`);
+      if (checkpoint) return adoptRestoredMatch(this, room, { match, ctx, key, starter, checkpoint });
+      this.attachMatch(room, ctx, key, match);
+      this.log.info(`[lobby] ${room.code} match #${room.matchCount} starting (${room.mode}/${room.difficulty}, ${seats.length} seats, seed ${seed}${room.test ? ', test' : ''}${modded ? `, content ${room.content.cs.slice(0, 8)}${match.hosted ? ' in its match host' : ''}` : ''}${versioned ? `, version ${room.version}${match.hosted ? ' in its match host' : ''}` : ''})`);
+      this.audit('match.started', starter, room, { matchCount: room.matchCount,
+        mode: room.mode, difficulty: room.difficulty, bots: seats.filter((s) => s.isBot).length });
       this.broadcastState(room);
       match.start();
+      this.checkpoint(room.code, match);
     } catch (e) {
       this.log.error(`[lobby] ${room.code} match failed to start`, e);
-      if (room.matchCtx === ctx) { room.match = null; room.matchCtx = null; room.matchKey = null; }
+      if (room.matchCtx === ctx) {
+        resetAiTakeover(room);
+        room.match = null; room.matchCtx = null; room.matchKey = null;
+      }
       this.disposeMatchCtx(ctx);
       this.broadcastState(room);
       // the match hosts refuse one content set more than they run (PLUGIN_BUSY: server/match/host/index.js)
@@ -1436,19 +2703,47 @@ export class Lobby {
     return OK;
   }
 
-  /** onEnd callback: return the room to LOBBY and dispose the match on the next macrotask. */
-  onMatchEnd(room, ctx, summary) {
+  /**
+   * A lane Worker died (server/workers/matchPool.js, onLaneFailure): its matches will never answer again, so each one is
+   * ended the way a normal end would — the room returns to its lobby, players stay, the last checkpoint stays on disk.
+   * @param {Error} error @param {object[]} matches the proxied matches that lane owned
+   * @returns {number} how many rooms were freed
+   */
+  handleLaneFailure(error, matches) {
+    const lost = new Set(matches || []);
+    let freed = 0;
+    for (const room of [...this.rooms.values()]) {
+      const ctx = room.matchCtx;
+      if (!ctx || ctx.disposed || !lost.has(ctx.match)) continue;
+      this.log.error(`[lobby] ${room.code} 对局线程失效：${error?.message || error}`);
+      // 空 summary：玩家看到的就是「这一局结束了」，而不是一张伪造的战绩页；存档留着，重启还能接回去
+      this.onMatchEnd(room, ctx, null, { keepCheckpoint: true });
+      freed++;
+    }
+    return freed;
+  }
+
+  /**
+   * onEnd callback: return the room to LOBBY and dispose the match on the next macrotask.
+   * `options.keepCheckpoint`: the match is over through no fault of its own (a lane Worker died) — keep the last
+   * checkpoint on disk, so a restart can still resume it instead of losing the round.
+   * @param {Room} room @param {object} ctx @param {object | null} summary @param {{ keepCheckpoint?: boolean } | null} [options]
+   */
+  onMatchEnd(room, ctx, summary, options = null) {
     if (ctx.ended || !ctx.live || room.matchCtx !== ctx || room.disposed) return;
     ctx.ended = true;
     room.lastSummary = summary ?? null;
+    resetAiTakeover(room);
     room.match = null;
     room.matchCtx = null;
     room.matchKey = null;
     room.replay = this.buildReplay(room, ctx);
     setImmediate(() => this.disposeMatchCtx(ctx));
-    // a match of gameplay plugins whose match host stopped (header "Gameplay plugins"; its members were told: proxy.js)
-    const why = summary && typeof summary.reason === 'string' && summary.reason.startsWith('plugin-') ? ` (${summary.reason}${summary.detail ? `: ${summary.detail}` : ''})` : '';
+    // a match of gameplay plugins, of an official version, or one whose lane Worker died, whose match host stopped
+    // (header "Gameplay plugins", "Official versions"; its members were told: proxy.js)
+    const why = summary && typeof summary.reason === 'string' && /^(?:plugin|version|worker)-/.test(summary.reason) ? ` (${summary.reason}${summary.detail ? `: ${summary.detail}` : ''})` : '';
     this.log.info(`[lobby] ${room.code} match #${room.matchCount} ended${why}`);
+    this.audit('match.ended', this.registry.byId(room.hostId), room);
     for (let i = 0; i < room.seats.length; i++) {
       const s = room.seats[i];
       if (!s || s.isBot) continue;
@@ -1465,22 +2760,29 @@ export class Lobby {
       // its plugins changed on disk during the match: the host can apply them again now
       if (room.pluginsChanged) this.tellPluginsChanged(room);
     }
+    if (!options?.keepCheckpoint) this.checkpoint(room.code, null);
   }
 
-  /** Match unicast; m.result frames are also kept for the replay. */
-  matchSend(room, ctx, playerId, msg) {
+  /**
+   * Match unicast; m.result frames are also kept for the replay.
+   * `encoded`: the bytes the lane already produced for this frame. Re-encoding here would cost a JSON.stringify per
+   * frame AND drop the worker's delta frame (stateTransport.attachedWorkerFrame only matches the same string).
+   */
+  matchSend(room, ctx, playerId, msg, encoded = null) {
+    let data = encoded;
     if (msg && msg.t === 'm.result') {
-      const data = encode(msg);
+      data ??= encode(msg);
       if (data != null) ctx.results.set(playerId, data);
     }
-    return this.sendToPlayer(room, playerId, msg);
+    return this.sendToPlayer(room, playerId, msg, data ?? undefined);
   }
 
   /** Match broadcast; the latest m.public and a broadcast m.result are also kept for the replay. */
-  matchBroadcast(room, ctx, msg) {
-    const data = this.broadcastRoom(room, msg);
+  matchBroadcast(room, ctx, msg, encoded = null) {
+    if (msg.t === 'm.public' && reconcileAiTakeover(this, room)) this.broadcastState(room);
+    const data = this.broadcastRoom(room, msg, encoded);
     if (data == null) return;
-    if (msg.t === 'm.public') ctx.lastPublic = data;
+    if (msg.t === 'm.public') { ctx.lastPublic = data; ctx.status = matchStatus(msg); }
     else if (msg.t === 'm.result') ctx.sharedResult = data;
   }
 
@@ -1541,6 +2843,8 @@ export class Lobby {
   /** @param {import('./net.js').Session} session */
   runResync(session) {
     if (!session.connected || this.registry.byId(session.playerId) !== session) return;
+    resetSocketState(session.ws);
+    this.sendChatState(session);
     const room = this.roomOf(session);
     if (!room) return;
     // in order with the room's messages when its match runs in a match host (header "Gameplay plugins")
@@ -1559,7 +2863,7 @@ export class Lobby {
       return;
     }
     const frames = this.replayFor(room, session.playerId);
-    if (frames) for (const frame of frames) sendRaw(session.ws, frame);
+    if (frames) for (const frame of frames) sendSession(session, JSON.parse(frame), frame);
   }
 
   clearResync(playerId) {
@@ -1591,6 +2895,49 @@ export class Lobby {
     return n;
   }
 
+  sendChatState(session, includeHistory = true) {
+    if (!this.opts.chatEnabled) return;
+    const room = this.roomOf(session);
+    sendSession(session, { t: 'm.chatState', enabled: this.opts.chatEnabled, mutedUntil: session.chatMutedUntil,
+      serverTime: this.now(), ...(includeHistory ? { messages: this.opts.chatEnabled ? room?.chatMessages || [] : [] } : {}) });
+  }
+
+  /**
+   * 大厅交流 (lobby.chat): one text line to every connected player of this server, no room needed. Like the room chat it
+   * is moderated (flagged lines are refused and climb the mute ladder) and kept in the last 50 lines a welcome replays.
+   */
+  lobbyChatSend(session, { text }) {
+    if (!this.opts.chatEnabled) return fail(ERR.CHAT_DISABLED);
+    const result = moderateChat(session, text, this.now());
+    if (result.error) { this.sendChatState(session, false); return fail(result.error); }
+    const message = { t: 'm.lobbyChat', id: ++this.lobbyChatSeq, playerId: session.playerId, name: session.name,
+      tag: session.account?.tag || null, avatar: session.account?.avatar || null,
+      text: result.text, at: this.now() };
+    this.chatLog?.record({ at: message.at, ip: session.addr, playerId: session.playerId,
+      name: session.name, roomCode: null, text });
+    this.sendLobbyChat(message);
+    return OK;
+  }
+
+  /** 大厅交流的表情: an official emote is a chat line too (the panel and the history draw the picture). */
+  lobbyEmoteSend(session, { id }) {
+    if (!this.opts.chatEnabled) return fail(ERR.CHAT_DISABLED);
+    const message = { t: 'm.lobbyChat', id: ++this.lobbyChatSeq, playerId: session.playerId, name: session.name,
+      tag: session.account?.tag || null, avatar: session.account?.avatar || null,
+      emote: id, at: this.now() };
+    this.chatLog?.record({ at: message.at, ip: session.addr, playerId: session.playerId,
+      name: session.name, roomCode: null, text: `[emote] ${id}` });
+    this.sendLobbyChat(message);
+    return OK;
+  }
+
+  /** Append one 大厅交流 line to the shared history and fan it out to every connected player of this server. */
+  sendLobbyChat(message) {
+    this.lobbyChatMessages.push(message);
+    if (this.lobbyChatMessages.length > 50) this.lobbyChatMessages.shift();
+    for (const other of this.registry.all()) if (other.connected && other.ws) sendSession(other, message);
+  }
+
   /**
    * Route a 'g.*' intent or a 'b.*' report (server/net.js) to the running match — on the room's queue when its match runs
    * in a match host (header "Gameplay plugins").
@@ -1604,27 +2951,66 @@ export class Lobby {
   routeGameNow(session, msg) {
     const room = this.roomOf(session);
     if (!room) return fail(ERR.NOT_IN_ROOM);
+    // Test commands (shared/testMode.js): only in a test room of a process whose switch is on; the match owns the rest.
+    // 开发者控制台 (Match.devCommands): an ordinary room may run them for its host (SP_DEV_COMMANDS=0 turns that off).
     if (msg.t === 'g.test') {
-      if (!this.testEnabled) return fail(ERR.TEST_DISABLED);
-      if (room.test !== true) return fail(ERR.TEST_FORBIDDEN);
+      const dev = !!(room.match && room.match.devCommands);
+      if (!dev && !this.testEnabled) return fail(ERR.TEST_DISABLED);
+      if (!dev && room.test !== true) return fail(ERR.TEST_FORBIDDEN);
     }
-    if (!room.match) return fail(ERR.WRONG_PHASE, 'no running match');
+    // 房间交流: the chat and the emotes already work in the waiting room, before a match exists (they continue into the
+    // match chat below: the same room.chatMessages history and the same m.chat stream)
+    const roomChat = msg.t === 'g.chat' || msg.t === 'g.emote';
+    if (!room.match && !roomChat) return fail(ERR.WRONG_PHASE, 'no running match');
     if (msg.t === 'g.leave') {
       this.removeMember(room, session.playerId);
       return OK;
     }
-    // a spectator only watches (header): nothing else of it ever reaches the match
-    if (msg.t !== 'g.watch' && !(room.test && msg.t === 'g.test') && room.spectatorOf(session.playerId)) return fail(ERR.SPECTATOR);
+    // a spectator only watches (header) — but a test room (or a room whose console grants the host dev commands) lets it
+    // use the test commands the match checks itself
+    if (msg.t !== 'g.watch' && !((room.test || (room.match && room.match.devCommands)) && msg.t === 'g.test') && room.spectatorOf(session.playerId)) return fail(ERR.SPECTATOR);
+    if (msg.t === 'g.chat') {
+      if (!this.opts.chatEnabled) return fail(ERR.CHAT_DISABLED);
+      // Flagged messages are refused outright (moderateChat returns the error); only clean ones broadcast.
+      const result = moderateChat(session, msg.text, this.now());
+      if (result.error) { this.sendChatState(session, false); return fail(result.error); }
+      const seat = room.seatOf(session.playerId);
+      const message = { t: 'm.chat', id: ++room.chatSeq, playerId: session.playerId, name: seat.name,
+        tag: session.account?.tag || null, avatar: session.account?.avatar || null, text: result.text, at: this.now() };
+      this.chatLog?.record({ at: message.at, ip: session.addr, playerId: session.playerId,
+        name: seat.name, roomCode: room.code, text: msg.text });
+      room.chatMessages.push(message);
+      if (room.chatMessages.length > 50) room.chatMessages.shift();
+      this.broadcastRoom(room, message);
+      this.sendChatState(session, false);
+      return OK;
+    }
+    // 房间交流的 emote, before a match: recorded in the room chat history (the panel and the match history draw it) and
+    // broadcast as m.emote for the bubble / 弹幕
+    if (msg.t === 'g.emote' && !room.match) {
+      if (!this.opts.chatEnabled) return fail(ERR.CHAT_DISABLED);
+      const seat = room.seatOf(session.playerId);
+      if (!seat) return fail(ERR.SPECTATOR);
+      const message = { t: 'm.chat', id: ++room.chatSeq, playerId: session.playerId, name: seat.name,
+        tag: session.account?.tag || null, avatar: session.account?.avatar || null, emote: msg.id, at: this.now() };
+      room.chatMessages.push(message);
+      if (room.chatMessages.length > 50) room.chatMessages.shift();
+      this.broadcastRoom(room, message);
+      this.broadcastRoom(room, { t: 'm.emote', playerId: session.playerId, id: msg.id, at: this.now() });
+      return OK;
+    }
     let res;
     try {
       res = room.match.handle(session.playerId, msg);
+      if (reconcileAiTakeover(this, room)) this.broadcastState(room);
     } catch (e) {
       this.log.error(`[lobby] ${room.code} match.handle(${msg.t}) threw`, e);
       return fail(ERR.INTERNAL);
     }
     if (res && typeof res.then === 'function') {
-      // a match in a match host answers later (header "Gameplay plugins"): the reply waits for it
-      if (room.match?.hosted === true) {
+      // a match in a match host answers later (header "Gameplay plugins"); so does one in a lane Worker (the pool's
+      // RemoteMatch methods are calls into that thread)
+      if (room.match?.hosted === true || room.match?.remote === true) {
         return Promise.resolve(res).then((r) => matchAnswer(r), (e) => {
           this.log.error(`[lobby] ${room.code} match.handle(${msg.t}) rejected`, e);
           return fail(ERR.INTERNAL);
@@ -1658,17 +3044,31 @@ export class Lobby {
     ctx.disposed = true;
     ctx.live = false;
     try { ctx.match?.dispose?.(); } catch (e) { this.log.error('[lobby] match.dispose threw', e); }
+    // RoomWorkerPool lanes: give the room's lane back when its match context dies. A plain SimulationPool has no
+    // release and stays a no-op; an unknown key is ignored too.
+    const key = ctx.workerPoolKey || ctx.match?.roomCode;
+    if (key) this.workerPool?.release?.(key);
+    // 对局线程池：把这条 lane 上的位置还回去（server/workers/matchPool.js；dispose 已经发过，这里只清账）
+    if (key) this.matchWorkerPool?.release?.(key, ctx.match);
   }
 
   safeData() {
     try { return this.getData(); } catch (e) { this.log.error('[lobby] getData failed', e); return Object.freeze({}); }
   }
 
-  /** How long a dropped solo run stays resumable (ms): the option, else data singleReconnectTime, else 24 h. */
-  soloResumeWindowMs() {
+  /**
+   * How long a dropped solo run stays resumable (ms): the option, else data singleReconnectTime — the room's version's
+   * (header "Official versions": 第一期 has none, so the 24 h figure below) —, else 24 h. The 24 h fallback is a
+   * carried-over convenience [ASSUMED]: 第一期's constData never gained singleReconnectTime, and M2 did not add it.
+   * The code path is unchanged (§35.23.10). It is not official 第一期 data, and it is not "because the solo is untimed"
+   * — a 第一期 solo is timed unless the room's 「不限时」 is on.
+   * @param {Room | null} [room]
+   */
+  soloResumeWindowMs(room = null) {
     const o = this.opts.soloReconnectWindowMs;
     if (typeof o === 'number' && Number.isFinite(o) && o > 0) return o;
-    const sec = this.safeData()?.config?.constants?.singleReconnectTime;
+    const data = room && room.version !== DEFAULT_VERSION ? this.dataFor(room) : this.safeData();
+    const sec = data?.config?.constants?.singleReconnectTime;
     return (typeof sec === 'number' && Number.isFinite(sec) && sec > 0 ? sec : SOLO_RECONNECT_FALLBACK_SEC) * 1000;
   }
 
@@ -1686,21 +3086,31 @@ export class Lobby {
     return room;
   }
 
-  /** @returns {Seat} */
-  humanSeat(idx, session) {
+  /**
+   * A human seat for `session` in `room`. The card is checked against the room's operators (header 名片干员): one the
+   * room's content lacks is left off the seat, never cleared from the session.
+   * @param {number} idx @param {any} session @param {Room} room
+   * @returns {Seat}
+   */
+  humanSeat(idx, session, room) {
+    const card = cardFor(session.card, chessCharIds(this.dataFor(room)));
     return {
       seat: idx, playerId: session.playerId, name: session.name, isBot: false, ready: false, connected: session.connected, left: false,
       loadout: session.loadout || null,
       ops: session.ops || null,
       notOwned: session.notOwned || null,
       diy: session.diy || null,
-      // 干员皮肤 (docs/SKINS.md): the appearances this player wears, keyed by operator charId (PUBLIC: the match
-      // publishes them to teammates)
+      // 干员皮肤 (custom_docs/SKINS.md): a seat carries the player's choice into the room and on into Match (PlayerState)
       skins: session.skins || null,
+      uiTheme: session.uiTheme || null,
+      // 名片干员 (room.card): the operator on this player's seat card (PUBLIC: room.state seats[].card)
+      card,
       // the content each was checked for (header "Gameplay plugins": filtered at the match start when it is another)
       loadoutCs: session.loadoutCs ?? null,
       notOwnedCs: session.notOwnedCs ?? null,
       diyCs: session.diyCs ?? null,
+      // 登录的账号 (server/net.js Session.account): the public #编号 and QQ avatar path the seat card shows
+      ...(session.account ? { tag: session.account.tag, avatar: session.account.avatar, namecardId: session.account.namecardId, nameStyleId: session.account.nameStyleId } : {}),
     };
   }
 
@@ -1711,12 +3121,14 @@ export class Lobby {
    */
   removeMember(room, playerId) {
     const session = this.registry.byId(playerId);
+    if (session) this.leaveQueue(session, 'cancelled');
     if (session && session.roomCode === room.code) session.roomCode = null;
     this.clearGrace(playerId);
     this.dropReplay(room, playerId);
     if (this.freeSpectatorSeat(room, playerId)) return;
     const seat = room.seatOf(playerId);
     if (!seat || seat.isBot || seat.left || room.disposed) return;
+    this.audit('room.left', session || { playerId, name: seat.name }, room);
     if (room.match) {
       seat.left = true;
       seat.connected = false;
@@ -1724,6 +3136,8 @@ export class Lobby {
       this.callMatch(room, 'onLeave', playerId);
     } else {
       room.seats[seat.seat] = null;
+      // a player seat freed: the version vote is void (header "Official versions")
+      if (room.versionVote) this.voidVersionVote(room, 'members');
     }
     if (room.disposed) return; // onLeave may have ended the match and emptied the room
     if (room.hostId === playerId) this.migrateHost(room);
@@ -1752,6 +3166,9 @@ export class Lobby {
     const prev = room.hostId;
     room.hostId = pick ? pick.playerId : null;
     if (pick && prev !== pick.playerId) this.log.info(`[lobby] ${room.code} host → ${pick.name}`);
+    // a host change voids the version vote (header "Official versions") — defensive: while a vote is open (no match) the
+    // host only changes by leaving, kick or grace timeout, whose freed seat voided it already (removeMember)
+    if (room.hostId !== prev && room.versionVote) this.voidVersionVote(room, 'members');
     // a running match follows the host change: its delegated bot rehearsals fall back to the server and later ones ask
     // the new host (DESIGN §14, Match.setHost)
     if (room.match && room.hostId !== prev) this.callMatch(room, 'setHost', room.hostId);
@@ -1787,9 +3204,18 @@ export class Lobby {
    */
   disposeRoom(room, reason) {
     if (room.disposed) return;
+    this.audit('room.disposed', this.registry.byId(room.hostId), room, { reason });
+    const queued = room.activeHumans().map((s) => this.registry.byId(s.playerId)).find((s) => s && this.matchmaking.has(s));
+    // A cohort under allocation keeps its tickets: server/matchmaking.js breaks the offer itself and reports the
+    // real reason, so the healthy accepted tickets survive a failed start for a retry.
+    if (queued && !room.queueCohort) this.leaveQueue(queued, 'cancelled');
     room.disposed = true;
-    if (this.rooms.get(room.code) === room) { this.trustedRuntime?.event('roomClosed',{room:room.toState()}); this.rooms.delete(room.code); }
+    for (const seat of room.seats) this.botPopulation.release(seat);
+    if (this.rooms.get(room.code) === room) { this.trustedRuntime?.event('roomClosed',{room:room.toState(this.opts.allowBots, this.now())}); this.rooms.delete(room.code); }
+    // an open version vote ends with the room (its timer)
+    if (room.versionVote) { clearTimeout(room.versionVote.timer); room.versionVote = null; }
     const ctx = room.matchCtx;
+    resetAiTakeover(room);
     room.match = null;
     room.matchCtx = null;
     room.matchKey = null;
@@ -1819,7 +3245,10 @@ export class Lobby {
     this.log.info(`[lobby] ${room.code} disposed (${reason})`);
   }
 
-  genCode() {
+  genCode(yieldingRoom = null) {
+    // create() may reuse its caller's sole-human room only after validation; no membership changes here.
+    const fixed = this.opts.roomCode || null;
+    if (fixed) return this.rooms.has(fixed) && this.rooms.get(fixed) !== yieldingRoom ? null : fixed;
     for (let attempt = 0; attempt < 1000; attempt++) {
       let code = '';
       for (let i = 0; i < ROOM_CODE_LEN; i++) code += CODE_ALPHABET[randomInt(CODE_ALPHABET.length)];
@@ -1843,8 +3272,9 @@ export class Lobby {
 
   broadcastState(room) {
     if (room.disposed) return;
+    reconcileAiTakeover(this, room);
     if (this.trustedRuntime) {
-      const state = room.toState(), prev = room.trustedPrevious;
+      const state = room.toState(this.now()), prev = room.trustedPrevious;
       const event = (name,extra={}) => this.trustedRuntime.event(name,{room:state,...extra});
       if (!prev) event('roomCreated');
       const before = new Set((prev?.seats || []).filter(Boolean).map(s => s.playerId));
@@ -1854,31 +3284,33 @@ export class Lobby {
       if (state.inMatch && !prev?.inMatch) event('matchStarted');
       room.trustedPrevious = state;
     }
-    const data = encode(room.toState());
-    for (const session of this.memberSessions(room)) sendRaw(session.ws, data);
+    const data = encode(room.toState(this.opts.allowBots, this.now()));
+    // Managed sockets share Network's send budget across rooms, with FIFO relative to match unicasts.
+    for (const session of this.memberSessions(room)) sendRaw(session.ws, data, { kind: 'room.state' });
   }
 
   sendState(room, session) {
-    sendSession(session, room.toState());
+    sendSession(session, room.toState(this.opts.allowBots, this.now()));
   }
 
-  /** Match broadcast: encode once, send to every connected member. @returns {string | null} the encoded frame */
-  broadcastRoom(room, msg) {
+  /** Match broadcast: encode once; Network slices member sends across rooms. @returns {string | null} the encoded frame */
+  broadcastRoom(room, msg, encoded = null) {
     if (room.disposed) return null;
-    const data = encode(msg);
+    const data = encoded ?? encode(msg);
     if (data == null) { this.log.error(`[lobby] ${room.code} unserializable broadcast ${msg && msg.t}`); return null; }
-    const droppable = isDroppable(msg);
-    for (const session of this.memberSessions(room)) sendRaw(session.ws, data, { droppable });
+    // per connection: sendSession runs the state transport, which owns each socket's delta baseline (and the
+    // droppable/backpressure rules) - one shared byte string in, one frame per member out
+    for (const session of this.memberSessions(room)) sendSession(session, msg, data);
     return data;
   }
 
   /** Match unicast. @returns {boolean} */
-  sendToPlayer(room, playerId, msg) {
+  sendToPlayer(room, playerId, msg, encoded = null) {
     if (room.disposed) return false;
     const seat = room.seatOf(playerId) || room.spectatorOf(playerId);
     if (!seat || seat.isBot || seat.left) return false;
     const session = this.registry.byId(playerId);
     if (!session || session.roomCode !== room.code) return false;
-    return sendSession(session, msg);
+    return sendSession(session, msg, encoded);
   }
 }

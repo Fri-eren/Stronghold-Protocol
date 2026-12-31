@@ -12,9 +12,13 @@
 //                 every local clock; `leaks`: { [fieldId]: counted leaks so far } of every normal field simulated
 //                 locally (the live LP of ui/hud.js liveLp, user playtest #3 item 2). Under client-side combat `field`
 //                 is published by the runner (the m.field shape of the battle on screen, `local: true`).
-//   ticker      – recent `m.ticker` lines, emotes – recent `m.emote` events
+//   ticker      – recent `m.ticker` lines, emotes – live avatar bubbles from `m.emote` and `m.chat`
 //   clock       – { offset, rtt } server clock correction: serverNow ≈ Date.now() + offset
 //   ui          – small bits of local UI state shared between screens
+//   versions    – welcome.versions (the official versions the server enables, versions.js sanitizeVersions) or null: the
+//                 lobby's version switch is off; lobbyVersion – this browser's choice (`sp.pref.lobby.version`, an id);
+//                 replayVersion – the version of the stored match
+//                 统计数据 replays while it is open (screens/stats.js; null otherwise) — versions.js
 //
 // The store is framework-agnostic (get/set/subscribe); `useStore(selector)` binds it to Preact.
 // Updates are immutable at the top level: `set` shallow-merges a patch object, `patch(key, obj)`
@@ -76,22 +80,27 @@ export const emptyMatch = () => ({ public: null, private: null, field: null, res
 
 /** Initial app state (exported for tests and resets). */
 export const initialState = Object.freeze({
-  connection: { status: 'idle', ping: null, attempt: 0, retryAt: 0, lastError: null, everOnline: false },
+  connection: { status: 'idle', ping: null, attempt: 0, retryAt: 0, lastError: null, gateRequired: false, everOnline: false },
   me: { playerId: null, name: '', token: null },
   content: null,
   // how many unofficial plugins the server has (DESIGN §32 P1a: /healthz or welcome `content.plugins`; content.js)
   installedPlugins: 0,
-  // A language-only installation may have announcements without an unofficial plugin count.
-  installedNotices: false,
   session: { entered: false },
   room: null,
-  // welcome.testMode (DESIGN §34.8). The server omits the key when the switch is off; the client cannot set it.
-  testMode: false,
+  matchmaking: null,
   match: emptyMatch(),
   ticker: [],
   emotes: [],
+  chat: { enabled: false, messages: [], mutedUntil: 0, deadline: 0 },
   clock: { offset: 0, rtt: null, synced: false },
-  ui: { pendingJoin: null, restoring: false, buildStale: false },
+  ui: { pendingJoin: null, restoring: false, buildStale: false, gateLost: false },
+  // official versions (DESIGN §35.23, versions.js): welcome.versions (null: the switch is off), this browser's lobby choice
+  // (the pref as stored — versions.js lobbyVersion checks it against the list) and the version of the stored match
+  // 统计数据 replays (null when none: the lobby preference is never changed to show one). A match's version is its frames'
+  // (versions.js matchFrameVersion; absent = 第二期下半), never remembered from the last room.
+  versions: null,
+  lobbyVersion: (() => { const v = loadPref('lobby.version', null); return typeof v === 'string' && v.length <= 40 ? v : null; })(),
+  replayVersion: null,
 });
 
 /** The app-wide store singleton. */
@@ -108,6 +117,7 @@ export function selectRoute(s) {
   const phase = s.match?.public?.phase;
   if (phase && phase !== PHASE.LOBBY) return 'game';
   if (s.room?.inMatch) return 'game'; // match starting: m.public is on its way
+  if (s.ui?.soloStarting) return 'lobby';
   if (s.room) return 'room';
   return 'lobby';
 }

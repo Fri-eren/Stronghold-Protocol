@@ -1,15 +1,18 @@
 // ui/gameLogic/placement.js — deploy maps and the canPlace mirror of the server rules. Re-exported from ../gameLogic.js.
 
 import { GEO } from '../../../../shared/constants.js';
+import { stageForKind } from '../../../../shared/stageVariant.js';
 import { attackRangeGrid } from '../../../../shared/loadoutRecord.js';
 import { meleeOnHighGround } from '../../../../shared/highGround.js';
 import { summonPlacementGrid } from '../../../../shared/summonPlacement.js';
 import { pieceDir, rangeTiles } from '../facing.js';
 import { isObj, tileKey } from './shared.js';
-import { boardTileOf, fieldTile } from './camera.js';
+import { buildDeployMap } from '../../../../shared/deployMap.js';
 import { deployedRecord, fieldsStandIn, standInOf } from './standIn.js';
 import { t } from '../../../../shared/i18n.js';
 import { morphSlotPolicy } from '../../../../shared/plugins/rules.js';
+import { equipSlotCap, equipmentRecipe } from '../../../../shared/equipSlots.js';
+import { freeBenchIndex, benchKind } from '../../../../shared/benchSlots.js';
 
 
 // ---- placement (canPlace mirror) ------------------------------------------------------------------------
@@ -38,28 +41,16 @@ export function deploySets(stage, field = 'normal', overrides = {}) {
     for (const t of Array.isArray(dt.rangedOnly) ? dt.rangedOnly : []) if (Array.isArray(t) && inField(t[0], t[1])) ranged.add(tileKey(t[0], t[1]));
     return { melee, ranged };
   }
-  // derive from the tile legend
-  const rows = Array.isArray(stage?.rows) ? stage.rows : [];
-  const tiles = isObj(stage?.tiles) ? stage.tiles : {};
-  for (let r = GEO.FIELD.r0; r <= GEO.FIELD.r1; r++) {
-    const line = typeof rows[r] === 'string' ? rows[r] : '';
-    for (let c = GEO.FIELD.c0; c <= GEO.FIELD.c1; c++) {
-      const t = tiles[line[c]];
-      if (!isObj(t)) continue;
-      const k = tileKey(r, c);
-      if (t.height === 'LOW' && (t.buildable === 'ALL' || t.buildable === 'MELEE')) { melee.add(k); ranged.add(k); }
-      else if (t.buildable === 'ALL' || t.buildable === 'RANGED') ranged.add(k);
-    }
-  }
+  // no precomputed deployTiles on the record: the same derivation the server uses (legend + active devices). A
+  // missing stage record still lights nothing on the page (the server's no-stage open board is a test / degraded-data
+  // fixture, not a board a player sees).
+  if (!stage) return { melee, ranged };
+  for (const [k, cls] of deployMap(stage)) { ranged.add(k); if (cls === 'melee') melee.add(k); }
   return { melee, ranged };
 }
 
 // ---- per-player stage overrides (terrain 机变 cards) ------------------------------------------------------
 
-const OBSTACLE_ROLES = new Set(['crate', 'mound']);
-const PLATFORM_ROLES = new Set(['platform']);
-/** 特制水上平台 (act1 m05, weight 0 this season): its 深水区 tile takes any unit ("在水上建立可以部署任意单位的平台"). */
-const WATER_PLATFORM_ROLES = new Set(['waterPlatform']);
 const hasKeys = (o) => isObj(o) && Object.keys(o).length > 0;
 
 /**
@@ -95,56 +86,15 @@ export function stageOverrides(priv, getEffect = () => null) {
 }
 
 /**
- * Deploy classes of the own board — mirror of server/match/board.js buildDeployMap (legend + active devices +
- * overrides, on deploy field `field`): 'melee' (melee and ranged) or 'ranged' (ranged only) per board 'r,c'.
+ * Deploy classes of the own board — the server's own derivation (shared/deployMap.js buildDeployMap: legend, active
+ * devices and the per-player overrides, on deploy field 'field'): 'melee' (melee and ranged) or 'ranged' (ranged
+ * only) per board tile 'r,c'. The preview and the rule cannot drift apart: it is one function.
  * @param {any} stage
- * @param {{ deviceOverrides?: Record<string, boolean>, tileOverrides?: Record<string, string>, field?: 'normal'|'bossL'|'bossR' }} [o]
+ * @param {{ deviceOverrides?: Record<string, boolean>, tileOverrides?: Record<string, string>,
+ *   field?: 'normal'|'bossL'|'bossR' }} [o]
  * @returns {Map<string, 'melee'|'ranged'>}
  */
-export function deployMap(stage, { deviceOverrides = {}, tileOverrides = {}, field = 'normal' } = {}) {
-  const F = GEO.FIELD;
-  const inField = (r, c) => Number.isInteger(r) && Number.isInteger(c) && r >= F.r0 && r <= F.r1 && c >= F.c0 && c <= F.c1;
-  const map = new Map();
-  const rows = Array.isArray(stage?.rows) ? stage.rows : null;
-  const legend = isObj(stage?.tiles) ? stage.tiles : {};
-  for (let r = F.r0; r <= F.r1; r++) {
-    for (let c = F.c0; c <= F.c1; c++) {
-      const [sr, sc] = fieldTile(field, r, c);
-      const line = rows && typeof rows[sr] === 'string' ? rows[sr] : null;
-      let cls = null;
-      if (line) {
-        const g = line[sc];
-        const t = g != null && Object.hasOwn(legend, g) ? legend[g] : null;
-        if (t) {
-          const b = t.buildable;
-          if (t.height === 'LOW' && (b === 'ALL' || b === 'MELEE')) cls = 'melee';
-          else if ((t.height === 'HIGH' && (b === 'ALL' || b === 'RANGED')) || (t.height === 'LOW' && b === 'RANGED')) cls = 'ranged';
-        }
-      } else if (!stage) cls = c === 9 ? null : 'melee';
-      if (cls) map.set(tileKey(r, c), cls);
-    }
-  }
-  for (const d of Array.isArray(stage?.devices) ? stage.devices : []) {
-    if (!isObj(d) || !Array.isArray(d.pos)) continue;
-    const [r, c] = boardTileOf(field, d.pos[0], d.pos[1]);
-    if (!inField(r, c)) continue;
-    let active;
-    if (d.alias != null && isObj(deviceOverrides) && Object.hasOwn(deviceOverrides, d.alias)) active = !!deviceOverrides[d.alias];
-    else if (typeof d.active === 'boolean') active = d.active;
-    else active = !d.hidden;
-    if (!active) continue;
-    if (OBSTACLE_ROLES.has(d.role)) map.delete(tileKey(r, c));
-    else if (PLATFORM_ROLES.has(d.role)) map.set(tileKey(r, c), 'ranged');
-    else if (WATER_PLATFORM_ROLES.has(d.role)) map.set(tileKey(r, c), 'melee');
-  }
-  for (const [k, v] of Object.entries(isObj(tileOverrides) ? tileOverrides : {})) {
-    const [r, c] = String(k).split(',').map(Number);
-    if (!inField(r, c)) continue;
-    if (v === 'melee' || v === 'ranged') map.set(tileKey(r, c), v);
-    else if (v === 'none') map.delete(tileKey(r, c));
-  }
-  return map;
-}
+export const deployMap = buildDeployMap;
 
 /**
  * The stage as this player's board looks with its overrides: devices switched by `deviceOverrides` carry the new
@@ -328,9 +278,18 @@ export function canPlace(ctx, uid, target) {
 
   if (target.area === 'hand') {
     const idx = target.idx;
-    if (!Number.isInteger(idx) || idx < 0 || idx >= GEO.HAND_SIZE) return no('BAD_TILE', t('无法放置在该位置'));
+    // the hand area's storage indices are the match's own hand array (server/match/player/placement.js move: idx <
+    // hand.length): the older seasons carry HAND_SIZE (10) slots, the third season's separate bench stores 10 operator +
+    // 5 equipment slots in the same array (shared/benchSlots.js handStorageSize → 15)
+    const handSize = Array.isArray(ctx.priv?.hand) && ctx.priv.hand.length > 0 ? ctx.priv.hand.length : GEO.HAND_SIZE;
+    if (!Number.isInteger(idx) || idx < 0 || idx >= handSize) return no('BAD_TILE', t('无法放置在该位置'));
+    if (Number.isInteger(target.benchSlot) && src.area === 'hand') {
+      return piece.benchSlot === target.benchSlot ? no('ALREADY', t('位置未变化')) : { ok: true, action: 'move' };
+    }
     if (src.area === 'hand' && src.idx === idx) return no('ALREADY', t('位置未变化'));
     const occ = ctx.handAt.get(idx);
+    if (src.area !== 'hand' && (!occ || benchKind(occ.piece) !== benchKind(piece)) && piece.kind !== 'item' && piece.kind !== 'token'
+      && freeBenchIndex(ctx.priv.hand, piece.kind) < 0 && !ctx.priv.hand.some(p => p?.kind === 'token' && p.ownerUid === piece.uid)) return no('HAND_FULL', t('整备区已满'));
     if (!occ) return { ok: true, action: 'move' };
     if (piece.kind === 'item') {
       if (occ.piece.kind === 'chess') return isMagic ? no('BAD_TARGET', t('该道具需要放置在战场上使用')) : equipCheck(ctx, piece, occ.piece);
@@ -343,10 +302,7 @@ export function canPlace(ctx, uid, target) {
         return { ok: true, action: 'swap' };
       }
       // Withdrawal removes the operator's own summon stacks, freeing their hand slots too.
-      const free = [...Array(GEO.HAND_SIZE).keys()].some((i) => {
-        const p = ctx.handAt.get(i)?.piece;
-        return !p || (p.kind === 'token' && p.ownerUid === piece.uid);
-      });
+      const free = freeBenchIndex(ctx.priv.hand, piece.kind) >= 0 || ctx.priv.hand.some(p => p?.kind === 'token' && p.ownerUid === piece.uid);
       return free ? { ok: true, action: 'move' } : no('HAND_FULL', t('整备区已满'));
     }
     return { ok: true, action: 'swap' };
@@ -420,14 +376,17 @@ const PROMOTE_KEYS = new Set(['use_equip_upgrade_char', 'equip_round_start_upgra
  */
 export function equipReplaces(ctx, uid, targetPiece) {
   const items = targetPiece?.items;
+  if (equipmentRecipe(items, ctx.pieces?.get(uid)?.piece, ctx.getItem)) return false;
+  // a 卫戍协议 special operator carries more than the room's 2 (chess record equipSlots)
+  const cap = equipSlotCap(ctx.getChess?.(targetPiece?.id), 2);
   if (ctx?.morphMode === 'plus') {
     if (!Array.isArray(items)) return false;
     const policy = morphSlotPolicy('plus', (it) => !!ctx.getItem?.(typeof it === 'string' ? it : it?.id)?.canGiveBond);
     const incoming = ctx.getItem?.(ctx.pieces?.get(uid)?.piece?.id);
     // a morph does not occupy a slot, so it never opens the replace dialog
     if (!policy.occupies(incoming)) return false;
-    if (policy.slotsUsed(items) < policy.slotCap(2)) return false;
-  } else if (!Array.isArray(items) || items.length < 2) return false;
+    if (policy.slotsUsed(items) < policy.slotCap(cap)) return false;
+  } else if (!Array.isArray(items) || items.length < cap) return false;
   const rec = ctx.getItem(ctx.pieces.get(uid)?.piece?.id);
   if (!consumedOnEquip(rec)) return !equipMerges(ctx, uid);
   const promotes = Array.isArray(rec.buffs) && rec.buffs.some((b) => PROMOTE_KEYS.has(b?.key));
@@ -494,7 +453,8 @@ export function dropIntent(ctx, uid, target) {
     // both slots used: the replace dialog picks the equipped item to destroy (g.equip replaceUid) — see equipReplaces
     return { t: 'g.equip', fields: { itemUid: uid, targetUid: occ.piece.uid }, confirmReplace: equipReplaces(ctx, uid, occ.piece) };
   }
-  const to = target.area === 'hand' ? { area: 'hand', idx: target.idx } : { area: 'board', row: target.row, col: target.col };
+  const to = target.area === 'hand' ? { area: 'hand', idx: target.idx,
+    ...(Number.isInteger(target.benchSlot) ? { benchSlot: target.benchSlot } : {}) } : { area: 'board', row: target.row, col: target.col };
   return { t: 'g.move', fields: { uid, to } };
 }
 
@@ -509,7 +469,7 @@ export function dropIntent(ctx, uid, target) {
  */
 export function dropFailureReason(ctx, uid, tile) {
   if (!ctx?.editable || !ctx.pieces?.get(uid) || !isObj(tile)) return null;
-  let target = null;
+  let target;
   if (tile.area === 'board') target = { area: 'board', row: tile.row, col: tile.col };
   else if (tile.area === 'hand') target = { area: 'hand', idx: Number.isInteger(tile.idx) ? tile.idx : tile.col };
   else if (tile.area === 'temp') return ctx.pieces.get(uid).area === 'temp' ? null : t('临时整备区无法放入单位');

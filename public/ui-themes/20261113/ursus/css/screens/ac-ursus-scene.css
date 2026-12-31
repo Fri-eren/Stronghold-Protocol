@@ -1,0 +1,16 @@
+/* 乌萨斯齐心团 —— 场景容器与节点（配合 acUrsusScene.js） */
+.u-scene { position: relative; width: var(--u-w, auto); height: var(--u-h, auto); }
+.u-scene > .u-stage {
+  position: absolute; left: 50%; top: 50%;
+  transform-origin: 50% 50%;
+  pointer-events: none;
+}
+.u-scene .u-node { position: absolute; transform-origin: 50% 50%; opacity: var(--u-node-alpha, 1); backface-visibility: hidden; }
+.u-scene .u-node img { width: 100%; height: 100%; display: block; object-fit: fill; user-select: none; -webkit-user-drag: none; }
+.u-scene .u-text {
+  position: absolute; z-index: 3; display: flex; align-items: center; justify-content: center;
+  font-family: "Bender", "Microsoft YaHei UI", sans-serif;
+  color: #f2c200; text-shadow: 0 0 8px rgba(242, 194, 0, .45), 0 2px 0 rgba(0, 0, 0, .8);
+  letter-spacing: .06em; line-height: 1; white-space: nowrap; pointer-events: none;
+}
+@media (prefers-reduced-motion: reduce) { .u-scene .u-node { animation: none !important; } }

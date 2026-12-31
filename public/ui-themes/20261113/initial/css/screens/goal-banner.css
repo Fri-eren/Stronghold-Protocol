@@ -1,0 +1,73 @@
+/* Preview fitLayer targets 72% of stage width, 70% of height, with the map centered at 48.3% / 44.76%. */
+.gbn {
+  --goal-unit: min(calc(72vw / 1048), calc(70dvh / 296));
+  position: fixed;
+  inset: 0;
+  z-index: 55;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  pointer-events: none;
+}
+.gbn__band {
+  position: relative;
+  width: calc(1280 * var(--goal-unit));
+  height: calc(720 * var(--goal-unit));
+  translate: -1.7vw calc(-5.24dvh + 9.9 * var(--goal-unit));
+}
+.gbn__part { position: absolute; translate: -50% -50%; }
+.gbn__details { position: absolute; inset: 0; }
+.gbn__part img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.gbn__map {
+  overflow: hidden;
+  mask-image: linear-gradient(transparent, #000 24%, #000 76%, transparent);
+}
+.gbn__map img { object-fit: cover; }
+.gbn__blank {
+  background: #279481;
+  mask: url("/assets/ui-share-20261112/theme-library/ac_n_initial/textures/common_blank.png") center / contain no-repeat;
+}
+.gbn__frame {
+  border: solid transparent;
+  border-width: calc(4 * var(--goal-unit)) 0;
+  border-image: url("/assets/ui-share-20261112/theme-library/ac_n_initial/textures/common_frame.png")
+    4 0 fill / calc(4 * var(--goal-unit)) 0 repeat;
+}
+.gbn__frame--right { scale: -1 1; }
+.gbn__tile::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  opacity: .12;
+  background: #000;
+  mask: url("/assets/ui-share-20261112/theme-library/ac_n_initial/textures/tile_line.png")
+    center / calc(31 * var(--goal-unit)) repeat;
+}
+.gbn__words {
+  font-family: 'ArkWide', 'ArkCN', var(--font-cjk, sans-serif);
+  line-height: 1;
+  font-weight: 900;
+  font-synthesis: none;
+  overflow: hidden;
+}
+.gbn__words > * {
+  position: absolute;
+  translate: -50% -50%;
+  display: flex;
+  align-items: center;
+  padding-inline-start: calc(2 * var(--goal-unit));
+  font-weight: inherit;
+}
+.gbn__words b {
+  font-size: max(10px, calc(27 * var(--goal-unit)));
+  color: #3fe0c8;
+}
+.gbn__words strong {
+  font-size: max(12px, calc(35 * var(--goal-unit)));
+  color: #fff;
+}

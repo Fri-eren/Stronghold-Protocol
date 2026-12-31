@@ -1,0 +1,572 @@
+/* 乌萨斯齐心团 —— 局内商店卡面 / LEVEL 卡（ac_n_iron 原素材）
+   官方 prefab：autochess_shop_card_item（155×187 卡 + 173×200 框）、panel_shop_main 的
+   group_upgrade（upgrade_normal 136×205、level_normal 85×25、frame1_normal 73×80、frame2_normal 89×41）。
+   这里只换皮，卡片仍是宿主的两击购买按钮（DOM 结构与逻辑不动）。 */
+
+/* 商店行按官方基准缩放：这一屏的 HUD 是 1:1（group_hud 贴图外框 597.7px 原样渲染），但商店面板
+   在客户端是另一张画布、基准 1440×810（2026-11-30 用官方整窗截图实测：卡宽 155→207px、DEPARTMENT 条
+   154→207px、卡距 162→219px，三处同比例 1.333，而我们的 --bu=1.2 只给到 186/197）。
+   所以在 .shopbar 里把 --bu 换成 1440×810 基准，其余屏（HUD/横幅/大板）不动。 */
+html[data-ui-profile="ursus"] .gm .shopbar {
+  --bu: min(calc(100vw / 1440), calc(100dvh / 810), calc((100vw - 16px) / (164 * var(--shop-slot-count, 4) + 330)));
+  --battle-card-width: calc(155 * var(--bu));
+  --ursus-card-h: calc(187 * var(--bu));
+}
+
+/* ---- 干员 / 装备卡：官方石纹卡框 + 底部红条 ---- */
+html[data-ui-profile="ursus"] .gm .scard {
+  width: var(--battle-card-width);
+  height: var(--ursus-card-h);
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  overflow: visible;
+  box-shadow: none;
+  clip-path: none;
+  isolation: auto;
+}
+/* 卡框：prefab group_frame/frame 的节点是 (-8,-2) 173x200，但 chess_frame_* 贴图本身是 171x200 ——
+   prefab 把贴图横向拉了 1.2%。按「贴图只许等比缩放」的硬规则这里用 171x200（宽高比 0.855 与素材一致，
+   check-aspect 之前报的 +1.2% 就是这个）。 */
+html[data-ui-profile="ursus"] .gm .scard__bg {
+  inset: auto;
+  left: calc(-8 * var(--bu));
+  top: calc(-2 * var(--bu));
+  width: calc(171 * var(--bu));
+  height: calc(200 * var(--bu));
+  z-index: 0;
+  background: url('/assets/ui-share-20261112/theme-library/ac_n_iron/textures/chess_frame_normal.png') 0 0 / 100% 100% no-repeat;
+}
+/* 网页那层深绿名字条 (#164b40) 与扫描线不属于乌萨斯卡面：官方卡框贴图自带红条 + DEPARTMENT 条。 */
+html[data-ui-profile="ursus"] .gm .scard__bg::after,
+html[data-ui-profile="ursus"] .gm .scard__body::after { display: none; }
+html[data-ui-profile="ursus"] .gm .scard--t5 .scard__bg { background-image: url('/assets/ui-share-20261112/theme-library/ac_n_iron/textures/chess_frame_level_five.png'); }
+html[data-ui-profile="ursus"] .gm .scard--t6 .scard__bg { background-image: url('/assets/ui-share-20261112/theme-library/ac_n_iron/textures/chess_frame_level_six.png'); }
+html[data-ui-profile="ursus"] .gm .scard--sold::before {
+  content: '';
+  position: absolute;
+  inset: calc(-2 * var(--bu)) auto auto calc(-8 * var(--bu));
+  width: calc(171 * var(--bu));
+  aspect-ratio: 171 / 200;
+  background: url('/assets/ui-share-20261112/theme-library/ac_n_iron/textures/card_empty.png') center / contain no-repeat;
+  pointer-events: none;
+}
+html[data-ui-profile="ursus"] .gm .scard--sold .scard__soldtxt { display: none; }
+/* 装备卡底纹：prefab group_equip/bg_deco = 卡内 (28,32) 99x99 → 相对卡框贴图 (−8,−2) 是 (36,34)。 */
+html[data-ui-profile="ursus"] .gm .scard--item .scard__bg::after {
+  content: '';
+  position: absolute;
+  left: calc(36 * var(--bu));
+  top: calc(34 * var(--bu));
+  width: calc(99 * var(--bu));
+  height: calc(99 * var(--bu));
+  transform: none;
+  background: url('/assets/ui-share-20261112/theme-library/ac_n_iron/textures/deco_item.png') 0 0 / 100% 100% no-repeat;
+  opacity: .85;
+  pointer-events: none;
+}
+/* 卡面水印 = 干员驻防能力图标（官方 prefab group_char/garrison_icon 的空图位：节点 70×70 @ 卡内 (5.5,27.5)）。
+   运行时装的是该干员的驻防能力小图 —— 素材库 sprites/common/s_icon_{bond,battle,gold,support}.png，
+   原生 31×21 / 31×30 / 32×26 / 32×32；颜色取 prefab 的 color (0.298,0.255,0.165)、alpha .502。
+   2026-11-30 用官方整窗截图复核：字形 bbox ≈ 54×35 设计 px，即**原生尺寸的 1.7 倍**、居中在节点中心
+   (40.5,62.5)（演示页 preview/shop.js 用 64 方框 + contain 得到同样的 55.7×35）。先按原生尺寸画会小一圈。
+   之前这里画的是 web 手描的 SVG「C」，既不随干员变化也不是官方图（用户报告「头像左边的图标应该是干员特质图标」）。 */
+html[data-ui-profile="ursus"] .gm .scard__water {
+  display: block;
+  position: absolute;
+  left: calc(40.5 * var(--bu));
+  top: calc(62.5 * var(--bu));
+  right: auto;
+  width: calc(53 * var(--bu));
+  height: calc(53 * var(--bu));
+  transform: translate(-50%, -50%);
+  /* 没拿到能力类型（理论上不会：宿主兜底成 bond）时保持透明，避免露出一个实心色块。 */
+  background-color: transparent;
+  opacity: .502;
+  z-index: 1;
+  pointer-events: none;
+  -webkit-mask: var(--u-ability) center / contain no-repeat;
+  mask: var(--u-ability) center / contain no-repeat;
+}
+html[data-ui-profile="ursus"] .gm .scard__water[data-ability] { background-color: rgb(76 65 42); }
+/* 四种驻防能力各用自己的官方小图；方框统一 53×53 + contain，字形大小随图标长宽比（bond 53×36、
+   battle 53×51、gold 53×43、support 53×53），与官方截图量到的 54×35 一致。 */
+html[data-ui-profile="ursus"] .gm .scard__water[data-ability="bond"] { --u-ability: url('/assets/ui-share-20261112/theme-library/sprites/common/s_icon_bond.png'); }
+html[data-ui-profile="ursus"] .gm .scard__water[data-ability="battle"] { --u-ability: url('/assets/ui-share-20261112/theme-library/sprites/common/s_icon_battle.png'); }
+html[data-ui-profile="ursus"] .gm .scard__water[data-ability="gold"] { --u-ability: url('/assets/ui-share-20261112/theme-library/sprites/common/s_icon_gold.png'); }
+html[data-ui-profile="ursus"] .gm .scard__water[data-ability="support"] { --u-ability: url('/assets/ui-share-20261112/theme-library/sprites/common/s_icon_support.png'); }
+html[data-ui-profile="ursus"] .gm .scard__water > svg,
+html[data-ui-profile="ursus"] .gm .scard__water > img { display: none; }
+html[data-ui-profile="ursus"] .gm .scard--item .scard__water { display: none; }
+
+/* 立绘：官方 char_portrait = 卡内 52.5,-29.5 112×224（1:2，pivot 右上），比卡还高；卡框的红条/名字条
+   在它下面，所以底部淡出在名字条上沿 (y=143)。 */
+html[data-ui-profile="ursus"] .gm .scard__art {
+  /* prefab root_char/char_portrait：pos (87,123)、size 112×224、pivot (1,1) → 卡内 52.5,-29.5 112×224。 */
+  left: calc(52.5 * var(--bu));
+  top: calc(-29.5 * var(--bu));
+  right: auto;
+  width: calc(112 * var(--bu));
+  height: calc(224 * var(--bu));
+  max-width: none;
+  object-fit: cover;
+  object-position: top center;
+  /* 卡框裁掉超出的立绘。椭圆遮罩从脸部向上、下、左渐隐，右侧仍贴合卡框。
+     椭圆顶部和底部与裁切边对齐，底部在名字条上沿前完全淡出。 */
+  clip-path: inset(calc(29.5 * var(--bu)) calc(9.5 * var(--bu)) calc(51.5 * var(--bu)) 0);
+  --ursus-portrait-mask: radial-gradient(ellipse calc(74 * var(--bu)) calc(71.5 * var(--bu)) at calc(74 * var(--bu)) calc(101 * var(--bu)),
+    #000 50%, rgb(0 0 0 / .85) 67%, transparent 100%);
+  -webkit-mask-image: var(--ursus-portrait-mask);
+  mask-image: var(--ursus-portrait-mask);
+  z-index: 1;
+}
+html[data-ui-profile="ursus"] .gm .scard--item .scard__art {
+  left: 14%; top: 8%; width: 72%; height: 66%;
+  object-fit: contain;
+  -webkit-mask-image: none; mask-image: none;
+}
+
+/* 底部红条：名字 + 盟约；官方 prefab 的 root_name 154×24 / bond_list 154×58 */
+/* prefab：bond_list (1,80) 154x58、root_name (1,143) 154x24、prof_icon (7,142) 22x22、
+   char_name (39,142) 100x22。整块从 y=80 到 167，绝对定位按 prefab 摆，不用网格估。 */
+html[data-ui-profile="ursus"] .gm .scard__body {
+  position: absolute;
+  left: calc(1 * var(--bu));
+  right: auto;
+  top: calc(80 * var(--bu));
+  bottom: auto;
+  width: calc(154 * var(--bu));
+  height: calc(87 * var(--bu));
+  padding: 0;
+  display: block;
+  background: none;
+  z-index: 2;
+}
+html[data-ui-profile="ursus"] .gm .scard__protocol { display: none; }
+/* 职业/子职业：web 卡面原来有一行，乌萨斯卡面之前把它藏了，导致干员信息只剩名字/盟约。
+   放到名字上方，占红条上方的一点位置。 */
+html[data-ui-profile="ursus"] .gm .scard__class {
+  position: absolute;
+  left: calc(6 * var(--bu));
+  top: calc(62 * var(--bu));
+  width: calc(22 * var(--bu));
+  height: calc(22 * var(--bu));
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  width: auto;
+  height: calc(15 * var(--bu));
+  font-size: 0;
+  line-height: 1;
+  color: #ffd9c4;
+  white-space: nowrap;
+  overflow: hidden;
+}
+/* 官方卡面红条里只画职业图标，职业名不写在卡上（详情面板里才有） */
+html[data-ui-profile="ursus"] .gm .scard__class > span { display: none; }
+html[data-ui-profile="ursus"] .gm .scard__class .scard__prof {
+  width: calc(22 * var(--bu));
+  height: calc(22 * var(--bu));
+  /* prefab group_char/root_name/prof_icon 的 color 是 (0.94,0.94,0.94)，官方红条上是白色剪影；
+     之前用 sepia/hue-rotate 染成赭红，与 prefab 不符（2026-11-30 按 prefab color 改回白）。 */
+  filter: none;
+  color: #f0f0f0;
+}
+html[data-ui-profile="ursus"] .gm .scard--item .scard__name { left: calc(28 * var(--bu)); }
+html[data-ui-profile="ursus"] .gm .scard--item .scard__class { display: none; }
+html[data-ui-profile="ursus"] .gm .scard__name {
+  position: absolute;
+  left: calc(38 * var(--bu));
+  top: calc(63 * var(--bu));
+  width: calc(100 * var(--bu));
+  height: calc(22 * var(--bu));
+  display: flex;
+  align-items: center;
+  /* 官方整窗截图卡面名字约 21px（我们 22.7 = 17bu）；bonds 行约 19px（我们 17.3 = 13bu）。 */
+  font-size: calc(15.7 * var(--bu));
+  line-height: 1;
+  font-weight: 700;
+  color: #fff5ea;
+  text-shadow: 0 1px 2px #160b08, 0 0 4px #160b08;
+  letter-spacing: .02em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+html[data-ui-profile="ursus"] .gm .scard__bonds {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: calc(154 * var(--bu));
+  height: calc(58 * var(--bu));
+  display: flex;
+  flex-direction: column;
+  flex-wrap: nowrap;
+  align-items: flex-start;
+  justify-content: flex-end;
+  gap: calc(2 * var(--bu));
+  margin: 0;
+  font-size: calc(14.25 * var(--bu));
+  line-height: 1;
+  color: #ffd9c4;
+  white-space: nowrap;
+  overflow: hidden;
+}
+html[data-ui-profile="ursus"] .gm .scard__bond { color: #ffd9c4; }
+html[data-ui-profile="ursus"] .gm .scard__bond .bglyph { width: calc(10 * var(--bu)); height: calc(10 * var(--bu)); }
+/* 贴图已含等级字形，卡面直接使用这张图。 */
+.scard__tier-art {
+  display: block;
+  width: calc(59 * var(--bu));
+  aspect-ratio: 59 / 34;
+  flex: none;
+}
+.scard__tier-art img { display: block; width: 100%; height: 100%; object-fit: contain; }
+/* prefab root_tier (12,-10) 40x40、img_chess_level (3,-7) 59x34 —— 品级章压在卡的左上角，上沿溢出 7px。 */
+html[data-ui-profile="ursus"] .gm .scard__top {
+  top: calc(-7 * var(--bu));
+  left: calc(3 * var(--bu));
+  right: calc(3 * var(--bu));
+}
+html[data-ui-profile="ursus"] .gm .scard__price { top: calc(2 * var(--bu)); }
+
+/* 冻结 / 禁用 / 已售：用官方 matte 与霜层压住卡框 */
+html[data-ui-profile="ursus"] .gm .scard.is-disabled .scard__bg { filter: grayscale(.55) brightness(.62); }
+html[data-ui-profile="ursus"] .gm .scard--sold .scard__soldtxt,
+html[data-ui-profile="ursus"] .gm .scard--empty .scard__soldtxt {
+  color: #e8d3bb;
+  text-shadow: 0 1px 3px #000;
+}
+html[data-ui-profile="ursus"] .gm .scard__soldtxt { font-size: calc(10 * var(--bu)); }
+
+/* Purchase confirmation: the supplied card layers and btn_double_check clip. */
+html[data-ui-profile="ursus"] .gm .scard.is-armed { box-shadow: none !important; }
+html[data-ui-profile="ursus"] .gm .scard.is-armed .scard__top { z-index: 5; }
+.scard__confirm.ursus-confirm {
+  --confirm-unit: calc(var(--battle-card-width) / 155);
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  display: block;
+  padding: 0;
+  background: none;
+  animation: none;
+  overflow: hidden;
+  pointer-events: none;
+}
+.ursus-confirm > span { position: absolute; }
+.ursus-confirm img { display: block; width: 100%; height: auto; }
+.ursus-confirm__matte,
+.ursus-confirm__glow { inset: auto 0 0; }
+.ursus-confirm__deco {
+  left: 0;
+  bottom: calc(10 * var(--confirm-unit));
+  width: calc(125 * var(--confirm-unit));
+}
+.ursus-confirm__character {
+  left: calc(51 * var(--confirm-unit));
+  bottom: calc(-1 * var(--confirm-unit));
+  width: calc(104 * var(--confirm-unit));
+}
+.ursus-confirm.is-no .ursus-confirm__character {
+  left: calc(49.66 * var(--confirm-unit));
+  bottom: calc(4 * var(--confirm-unit));
+  width: calc(107 * var(--confirm-unit));
+}
+.ursus-confirm__trim {
+  left: calc(3.5 * var(--confirm-unit));
+  bottom: calc(4 * var(--confirm-unit));
+  width: calc(148 * var(--confirm-unit));
+}
+.ursus-confirm__edge {
+  --confirm-edge: url('/assets/ui-share-20261112/theme-library/ac_n_iron/textures/bottom_bar.png') center / contain no-repeat;
+  left: 0;
+  bottom: calc(-10 * var(--confirm-unit));
+  width: calc(156 * var(--confirm-unit));
+  aspect-ratio: 156 / 17;
+  background: #bcfcea;
+  -webkit-mask: var(--confirm-edge);
+  mask: var(--confirm-edge);
+}
+.ursus-confirm.is-no .ursus-confirm__edge { background: #6f6f6f; }
+.ursus-confirm__label {
+  inset: auto 0 calc(23 * var(--confirm-unit));
+  display: grid;
+  justify-items: center;
+  color: #bcfcea;
+  font-size: calc(19 * var(--confirm-unit));
+  line-height: 1.15;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+.ursus-confirm.is-no .ursus-confirm__label { color: #eee; }
+.ursus-confirm__label b { padding: 0; font-size: inherit; letter-spacing: normal; }
+.ursus-confirm.is-no .ursus-confirm__label small {
+  padding-inline: calc(5 * var(--confirm-unit));
+  color: inherit;
+  font-size: calc(11 * var(--confirm-unit));
+  letter-spacing: normal;
+}
+
+/* LEVEL 卡的交互区为 112×190，柜体贴图为 136×205。 */
+html[data-ui-profile="ursus"] .gm .shopbar .lvcard {
+  box-sizing: border-box;
+  width: calc(112 * var(--bu));
+  height: calc(190 * var(--bu));
+  /* 官方 LEVEL 节点 (112 宽) 与第一张卡只隔 6.6px —— upgrade_normal 贴图 136 宽，右沿本来就压到卡下面；
+     行 gap 12 会把四张卡整体推右 5.4px（见文件末尾的行内间距说明）。 */
+  margin-right: calc(-4.05 * var(--bu));
+  padding: calc(20 * var(--bu)) calc(12 * var(--bu)) calc(26 * var(--bu));
+  gap: calc(5 * var(--bu));
+  border: 0;
+  border-radius: 0;
+  left: calc(-9.2 * var(--bu));
+  color: #f4efe2;
+  box-shadow: none;
+  clip-path: none;
+  isolation: isolate;
+}
+html[data-ui-profile="ursus"] .gm .shopbar .lvcard,
+html[data-ui-profile="ursus"] .gm .shopbar .lvcard:is(.is-disabled, .is-max) { background: none; }
+html[data-ui-profile="ursus"] .gm .shopbar .lvcard::before {
+  content: '';
+  position: absolute;
+  left: calc(-18.8 * var(--bu));
+  bottom: calc(-8 * var(--bu));
+  width: calc(136 * var(--bu));
+  aspect-ratio: 136 / 205;
+  z-index: -1;
+  background: url('/assets/ui-share-20261112/theme-library/ac_n_iron/textures/upgrade_normal.png') center / contain no-repeat;
+  pointer-events: none;
+}
+html[data-ui-profile="ursus"] .gm .shopbar .lvcard.is-disabled::before { background-image: var(--iron-level-disabled); }
+html[data-ui-profile="ursus"] .gm .shopbar .lvcard.is-max::before { background-image: var(--iron-level-max); }
+html[data-ui-profile="ursus"] .gm .shopbar .lvcard::after { content: none; }
+html[data-ui-profile="ursus"] .gm .shopbar .lvcard .lvcard__frame {
+  position: static;
+  width: auto;
+  height: auto;
+  padding: 0;
+  border: 0;
+  gap: 0;
+  background: none;
+}
+html[data-ui-profile="ursus"] .gm .shopbar .lvcard .lvcard__frame::before,
+html[data-ui-profile="ursus"] .gm .shopbar .lvcard .lvcard__frame::after { display: none; }
+/* 内部素材按参考图在柜体上居中排列。 */
+html[data-ui-profile="ursus"] .gm .shopbar .lvcard .lvcard__micro {
+  position: absolute;
+  left: calc(13.5 * var(--bu));
+  top: calc(17 * var(--bu));
+  visibility: visible;
+  width: calc(85 * var(--bu));
+  height: calc(25 * var(--bu));
+  font-size: 0;
+  background: url('/assets/ui-share-20261112/theme-library/ac_n_iron/textures/level_normal.png') center / 100% 100% no-repeat;
+}
+/* 不可用态和素材缺失时显示文字数字。 */
+html[data-ui-profile="ursus"] .gm .shopbar .lvcard .lvcard__num {
+  position: absolute;
+  left: calc(56 * var(--bu));
+  top: calc(75 * var(--bu));
+  transform: translate(-50%, -50%);
+  font-size: calc(58 * var(--bu));
+  line-height: 1;
+  font-weight: 400;
+  color: #f2efe6;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, .8);
+}
+html[data-ui-profile="ursus"] .gm .shopbar .lvcard .lvcard__num--art {
+  width: auto;
+  height: calc(42 * var(--bu));
+  top: calc(78 * var(--bu));
+  object-fit: contain;
+  filter: brightness(.86) sepia(.28) hue-rotate(100deg) saturate(1.2);
+}
+html[data-ui-profile="ursus"] .gm .shopbar .lvcard__frame1 {
+  position: absolute;
+  left: calc(20.5 * var(--bu));
+  top: calc(39 * var(--bu));
+  width: calc(73 * var(--bu));
+  height: calc(80 * var(--bu));
+  background: url('/assets/ui-share-20261112/theme-library/ac_n_iron/textures/frame1_normal.png') center / 100% 100% no-repeat;
+  pointer-events: none;
+}
+/* 「升级」牌：素材库 frame2_normal（89×41 的青色描边板）+ 官方 text_tip 的位置。 */
+html[data-ui-profile="ursus"] .gm .shopbar .lvcard__label {
+  position: absolute;
+  left: calc(11.5 * var(--bu));
+  top: calc(119 * var(--bu));
+  box-sizing: border-box;
+  width: calc(89 * var(--bu));
+  height: calc(41 * var(--bu));
+  padding: 0;
+  display: grid;
+  place-items: center;
+  border: 0;
+  background: url('/assets/ui-share-20261112/theme-library/ac_n_iron/textures/frame2_normal.png') center / 100% 100% no-repeat;
+  color: #eaf7f2;
+  font-size: calc(17 * var(--bu));
+  letter-spacing: .06em;
+  text-shadow: 0 1px 2px #000;
+}
+html[data-ui-profile="ursus"] .gm .shopbar .lvcard__key { display: none; }
+html[data-ui-profile="ursus"] .gm .shopbar .lvcard__price { top: calc(-8 * var(--bu)); }
+
+/* battle-reference.css（data-ui-theme="web"）给 LEVEL 卡叠的 web 皮肤在乌萨斯主题里要清掉：
+   label 被 translateY(-10bu) 抬走、价签带金色外发光、快捷键角标被重新 display:block ——
+   官方 group_upgrade 上没有这些（label 位置见上面的 prefab 几何）。 */
+html[data-ui-profile="ursus"] .gm .shopbar .lvcard .lvcard__label { transform: none; }
+html[data-ui-profile="ursus"] .gm .shopbar .lvcard .lvcard__key { display: none; }
+html[data-ui-profile="ursus"] .gm .shopbar .lvcard .lvcard__price.hex { filter: none; }
+
+/* 装备卡：官方 deco_item 箭头 + 居中的装备图；描述/角标不在卡面上 */
+/* prefab group_equip/root_equip/equip = (31,30.5) 93×93（root_equip 153×154 居中、equip pos (0,17)）。
+   网页那只 .scard__itemart 还带着 base 规则的 translateX(-50%)，所以之前图标被推到卡左沿之外
+   （实测 rel x −29）；这里按 prefab 给死位并清掉 transform。 */
+html[data-ui-profile="ursus"] .gm .scard__itemart {
+  position: absolute;
+  left: calc(31 * var(--bu));
+  top: calc(30.5 * var(--bu));
+  width: calc(93 * var(--bu));
+  height: calc(93 * var(--bu));
+  transform: none;
+  display: block;
+  z-index: 1;
+}
+html[data-ui-profile="ursus"] .gm .scard__itemart img {
+  width: 100%; height: 100%;
+  object-fit: contain;
+  object-position: center;
+}
+html[data-ui-profile="ursus"] .gm .scard__idesc { display: none; }
+html[data-ui-profile="ursus"] .gm .scard__itemmark {
+  display: block;
+  position: absolute;
+  left: 6%;
+  bottom: 4%;
+  width: 13%;
+  height: 13%;
+  object-fit: contain;
+  z-index: 3;
+  filter: none;
+  color: #f0f0f0;
+}
+html[data-ui-profile="ursus"] .gm .scard--item .scard__name { color: #fff5ea; }
+
+/* upgrade_disable / upgrade_max 贴图**自带**印刷体 LEVEL、X 框与「升级」按钮框：禁用 / 满级时这三层要关掉，
+   否则会在贴图上叠出第二份 LEVEL 和第二个按钮框（用户 2026-11-30 报告「升级 UI 没修好」）。
+   数字与「升级 / 已满级」文案仍由宿主绘制 —— prefab 的 root_num 与 text_tip 在三个状态里都在。 */
+html[data-ui-profile="ursus"] .gm .shopbar .lvcard.is-disabled .lvcard__micro,
+html[data-ui-profile="ursus"] .gm .shopbar .lvcard.is-max .lvcard__micro,
+html[data-ui-profile="ursus"] .gm .shopbar .lvcard.is-disabled .lvcard__frame1,
+html[data-ui-profile="ursus"] .gm .shopbar .lvcard.is-max .lvcard__frame1 { display: none; }
+/* 「升级」框仍要画 frame2_normal：官方 upgrade_disable 是**全灰**的印刷件，卡上那圈青色描边来自 frame2_normal
+   （prefab 位置与印刷框几乎重合，只差 4 设计 px）；关掉它反而少一圈青边。 */
+html[data-ui-profile="ursus"] .gm .shopbar .lvcard.is-disabled .lvcard__label { color: #eaf7f2; }
+html[data-ui-profile="ursus"] .gm .shopbar .lvcard.is-max .lvcard__label { color: #eaf7f2; }
+
+/* 第一击的「确认升级」态：官方换 group_normal/root_double_check 的 _certain 三件套
+   （level_certain / frame1_certain / frame2_certain，见 prefab），这里只换这三张贴图。 */
+html[data-ui-profile="ursus"] .gm .shopbar .lvcard.is-armed .lvcard__micro {
+  background-image: url('/assets/ui-share-20261112/theme-library/ac_n_iron/textures/level_certain.png');
+}
+html[data-ui-profile="ursus"] .gm .shopbar .lvcard.is-armed .lvcard__frame1 {
+  background-image: url('/assets/ui-share-20261112/theme-library/ac_n_iron/textures/frame1_certain.png');
+}
+html[data-ui-profile="ursus"] .gm .shopbar .lvcard.is-armed .lvcard__label {
+  background-image: url('/assets/ui-share-20261112/theme-library/ac_n_iron/textures/frame2_certain.png');
+  /* 「确认升级」四个字比「升级」宽一倍，仍用 19bu 会溢出 89 宽的按钮框（官方 text_double_check 同框 62×30）。 */
+  font-size: calc(15 * var(--bu));
+  letter-spacing: 0;
+}
+
+/* 卡片与「收起」块之间的间距：官方四张卡左沿 803 / 1022 / 1241 / 1459（卡宽 207、卡距 12），卡块右沿 1666；
+   「收起」块（.funds）右沿保持官方行右沿 1890.6；底图 btn_big_close 左沿有 3px 软边（50% alpha 在 x=5.5），
+   可见左沿正好 1690。所以卡块到「收起」块是 17.4px（行 gap 12 + 5.4）；收起胶囊 1745..1850（官方 1745..1849）不动。 */
+html[data-ui-profile="ursus"] .gm .shopbar__row.u-shop > .funds { margin-left: calc(4.05 * var(--bu)); }
+
+@media (max-width: 1100px) {
+  html[data-ui-profile="ursus"] .gm .shopbar { --battle-card-width: calc(150 * var(--bu)); }
+}
+
+/* 官方价签：素材库的 cost_bg_1（买得起）/ cost_bg_2（买不起），44x35，22px #ffc81e 数字居中。
+   prefab：root_cost (53,-12) 120x40，价签在容器里右对齐 → 右缘落在卡外 18px（贴图 44 宽的中心正好压在
+   卡的右沿，与官方整窗截图一致）。之前这里用 border-radius:50% + border + box-shadow 手画了一个圆章，
+   2026-11-30 换回素材库贴图。
+   尺寸按各自贴图的原始像素：cost_bg_1 是 44×36、cost_bg_2 是 44×35（原来统一写 35，gold 态被竖向
+   拉了 +2.9%）。两态差 1px，所以 height 分开写、不给 dark 态继承。 */
+html[data-ui-profile="ursus"] .gm .scard__price.hex,
+html[data-ui-profile="ursus"] .gm .lvcard__price.hex,
+html[data-ui-profile="ursus"] .gm .toolbtn > .hex {
+  width: calc(44 * var(--bu));
+  height: calc(36 * var(--bu));
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  clip-path: none;
+  background: url('/assets/ui-share-20261112/theme-library/sprites/battle/cost_bg_1.png') 0 0 / 100% 100% no-repeat;
+  box-shadow: none;
+  filter: none;
+}
+/* 买不起 / 不可用：官方换 cost_bg_2（灰底，贴图 44×35，比 gold 态矮 1px）。 */
+html[data-ui-profile="ursus"] .gm .hex--dark.scard__price,
+html[data-ui-profile="ursus"] .gm .hex--dark.lvcard__price,
+html[data-ui-profile="ursus"] .gm .toolbtn > .hex.hex--dark,
+html[data-ui-profile="ursus"] .gm .scard__price.is-poor {
+  background-image: url('/assets/ui-share-20261112/theme-library/sprites/battle/cost_bg_2.png');
+  height: calc(35 * var(--bu));
+}
+html[data-ui-profile="ursus"] .gm .scard__price.hex .hex__fill,
+html[data-ui-profile="ursus"] .gm .lvcard__price.hex .hex__fill,
+html[data-ui-profile="ursus"] .gm .toolbtn > .hex .hex__fill {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  background: none;
+  clip-path: none;
+}
+html[data-ui-profile="ursus"] .gm .scard__price.hex .hex__value,
+html[data-ui-profile="ursus"] .gm .lvcard__price.hex .hex__value,
+html[data-ui-profile="ursus"] .gm .toolbtn > .hex .hex__value {
+  color: #ffc81e;
+  font-size: calc(22 * var(--bu));
+  line-height: 1;
+  text-shadow: 0 1px 2px #000;
+}
+html[data-ui-profile="ursus"] .gm .hex--dark .hex__value { color: #d6d7d8; }
+html[data-ui-profile="ursus"] .gm .lvcard__price.is-free .hex__value {
+  color: #71ffe5;
+  font-family: Arial, sans-serif;
+}
+/* 价签压在卡片上沿，和相邻卡片之间留开距离。 */
+html[data-ui-profile="ursus"] .gm .scard__price.hex {
+  top: calc(-3.5 * var(--bu)) !important;
+  left: auto !important;
+  right: calc(17 * var(--bu)) !important;
+  transform: none !important;
+}
+/* LEVEL 卡的价签在 group_upgrade/root_cost (0,85) 120×40 里**居中**（节点 112 宽 → 中心 x=56），
+   徽章 y -8..28，所以只定 top。 */
+html[data-ui-profile="ursus"] .gm .lvcard__price.hex { top: calc(-5 * var(--bu)) !important; }
+html[data-ui-profile="ursus"] .gm .toolbtn > .hex { left: auto; right: calc(6 * var(--bu)); top: calc(-17 * var(--bu)); transform: none; }
+
+/* 装备卡的名字条在官方是蓝灰色（与干员卡的红条区分）：prefab root_name = 卡内 (1,143) 154x24，
+   相对卡框贴图 (−8,−2) 是 (9,145)。用一层覆盖片压掉卡框自带的红条。 */
+html[data-ui-profile="ursus"] .gm .scard--item .scard__bg::before {
+  content: '';
+  position: absolute;
+  left: calc(9 * var(--bu));
+  top: calc(145 * var(--bu));
+  width: calc(154 * var(--bu));
+  height: calc(24 * var(--bu));
+  background: linear-gradient(180deg, #66787c, #46565b);
+  border-top: 1px solid rgba(255, 255, 255, .18);
+  z-index: 1;
+  pointer-events: none;
+}

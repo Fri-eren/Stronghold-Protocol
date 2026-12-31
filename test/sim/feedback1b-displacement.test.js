@@ -255,6 +255,9 @@ test('B5 audit: every displacement source × ground / static air / dynamic air /
   assert.deepEqual(wrong, []);
 });
 
+// 琳琅诗怀雅 S3 的金币推击在 0.3.1 被上游撤回（金额币、推开、满币自动关闭一并去掉）——
+// 那条用例已删；她 S3 现在的行为见 test/sim/feedback3-swire-s3.test.js。
+
 test('B5 audit: 缪尔赛思 S3 — a melee 流形 copy\'s pulse reaches air units (PRTS 流形 "…可对空（包括近战流形）"), a static drone stays', REAL, () => {
   // the playtest #6 流形 layout (test/sim/playtest6-combat.test.js): the copy at (9,6) takes a melee guard's form
   const guard = chessRec({ id: 'test_guard_a', profession: 'WARRIOR', position: 'MELEE', stats: { atk: 500, blockCnt: 2, maxHp: 1e6, def: 0 }, skill: null });
@@ -312,8 +315,8 @@ test('B5: 刺胄之弹 / 斩胄之剑 / 破胄之锤 are 静态刚体 + 失衡�
       units: [{ chessId: 't_hi', row: 10, col: 6 }],
     });
     h.step();
-    const boss = h.spawn('enemy_9013_acstmk', { pos: [3, 10], routeIndex: 0, mods: { speedMul: 0 }, tag: 'boss' });
-    boss.profile.noAttack = true;
+    // 灭顶之灾 takes an attack's turn (DESIGN §35.29): the leader attacks
+    h.spawn('enemy_9013_acstmk', { pos: [3, 10], routeIndex: 0, mods: { speedMul: 0 }, tag: 'boss' });
     const shell = () => h.b.enemies.find((x) => x.defId === SHELL);
     assert.ok(h.runUntil(() => !!shell(), 60), 'the shell is fired');
     const s = shell();

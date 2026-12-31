@@ -1,0 +1,261 @@
+/* 乌萨斯齐心团 · 接入层：主题包商店柜体（js/ui/themes/ursus/acUrsusShop.js 的 .u-shop）
+   接到网页商店条上（js/ui/shopBar.js，ursus profile 才动态挂载）。
+   柜体包住 LEVEL 卡 + 装备卡 + 干员卡 + 资金/收起这一行；「剩余可放置角色 / 冻结 / 刷新」留在上方的工具行。
+   只在 ursus profile 生效：其他主题不加载这份 CSS，也不加载 acUrsusShop.js。 */
+
+/* 1) 柜体行 = .shopbar__row（mountUrsusShop 给它加 .u-shop，并在里面放四角铆钉 / 底部危险条纹）。
+   battle-reference.css 的 :where(html[data-ui-theme="web"]) .gm .shopbar__row 把这一行的底/边框/内投影清成了
+   "background:none; border:0; box-shadow:none"（:where() 权重为 0，这里用 html[data-ui-profile] 前缀压过它），
+   这里把 ac-ursus-shop.css 的钢板 + 金边 + 内投影还回这一行，并给卡片留出四周铆钉板留白。 */
+html[data-ui-profile="ursus"] .gm .shopbar__row.u-shop {
+  /* 官方的商店条没有整块黑色柜体：卡片直接压在场地/面板上。旧版给这一行铺了深色钢板，
+     卡片缩到 155 宽后左右/上方就露出一圈黑边（2026-11-30 反馈），这里改回透明。 */
+  padding: calc(14 * var(--bu)) 0 calc(4 * var(--bu));
+  background: none;
+  border: 0;
+  box-shadow: none;
+  clip-path: none !important;
+  /* 官方整窗截图里卡片是贴着屏幕下沿的（底边距屏底约 6px），行内还有 155 高的「收起」块，
+     所以卡片要底对齐而不是顶对齐。 */
+  align-items: flex-end;
+}
+
+/* ---- 商店展开时的左侧底板（prefab panel_shop_main/state_unfold/group_bg/deco_left = back_left 863×112）----
+   官方整条商店是铺满 1440×810 画布的一层：group_bg 横向铺满、贴底 209 高，deco_left 在它的左下角
+   （锚点/轴心 (0,0)、(0,0)，尺寸 863×112），所以它是屏幕左下角那块暗红斜切板，压在柜台/卡片下面。
+   之前这一层完全没画 —— 商品栏左边是一块空场（用户 2026-12-01 对照主题包演示页指出）。
+   用 .gm__hud::before 画：画布锚点 = 屏幕左下角；尺寸按商店画布的 --bu（1440×810 基准，不是全局 1600×900），
+   z-index 0 让它排在商店条/角按钮下面。收起商店（.shopbar-tab）或不在商店阶段时自动不出现。 */
+html[data-ui-profile="ursus"] .gm:has(.shopbar:not(.is-collapsed)) .gm__hud::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  width: calc(863 * min(calc(100vw / 1440), calc(100dvh / 810)));
+  height: calc(112 * min(calc(100vw / 1440), calc(100dvh / 810)));
+  background: url('/assets/ui-share-20261112/theme-library/ac_n_iron/textures/back_left.png') 0 0 / 100% 100% no-repeat;
+  pointer-events: none;
+  z-index: 0;
+}
+
+/* 收起海报是 185×207，127×157 的人物距海报左侧 47.5、底部 42。窄屏按同一比例缩放两层。 */
+html[data-ui-profile="ursus"] .gm .shopbar__row.u-shop > .funds {
+  --funds-art-unit: calc(155 / 185 * var(--bu));
+  flex: 0 0 calc(155 * var(--bu));
+  width: calc(155 * var(--bu));
+  height: calc(187 * var(--bu));
+  min-width: 0;
+  background:
+    url('/assets/ui-share-20261112/theme-library/ac_n_iron/textures/char_2.png') left calc(47.5 * var(--funds-art-unit)) bottom calc(42 * var(--funds-art-unit)) / calc(127 * var(--funds-art-unit)) auto no-repeat,
+    var(--battle-funds-open, url('/assets/ui-share-20261112/theme-library/ac_n_iron/textures/btn_big_close.png')) center bottom / contain no-repeat;
+}
+/* 灰剪影那张不是官方「收起」块的画，立绘改由上面的背景层画，img 关掉（仍留在 DOM 里给读屏/骨架用）。 */
+html[data-ui-profile="ursus"] .gm .shopbar__row.u-shop > .funds > .shop-figure { display: none; }
+/* 官方整窗截图里商店行的右沿在 1890（我们 1908），左边四张卡的左沿因此差 20px 对不上。 */
+html[data-ui-profile="ursus"] .gm .shopbar__row.u-shop {
+  margin-right: calc(13.5 * var(--bu));
+  padding-bottom: 0;
+}
+/* 官方整窗截图里卡片是贴着屏幕下沿的（底边 = 1080）；网页给 .shopbar 留了 10.7px 下边距。 */
+html[data-ui-profile="ursus"] .gm .shopbar {
+  bottom: 0;
+}
+
+/* 冻结态：商店条原来的冰蓝边框被上面这条规则盖掉了，这里只把柜体细边染成冰蓝（卡面自身仍有霜层，
+   冻结/解冻按钮也照旧）。 */
+html[data-ui-profile="ursus"] .gm .shopbar.is-frozen .shopbar__row.u-shop {
+  filter: drop-shadow(0 0 calc(10 * var(--bu)) rgba(159, 212, 255, .35));
+}
+
+/* 2) 底部危险条纹：主题把它放在行的下沿之外（bottom:-7px），这里收进柜体底部的留白里（官方商店条的危险
+   条纹本来就在卡片下沿之内），并让它不吃点击。 */
+html[data-ui-profile="ursus"] .gm .shopbar__row.u-shop > .u-shop__tape {
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: calc(5 * var(--bu));
+  pointer-events: none;
+}
+
+/* 3) 四角铆钉：跟柜体四角对齐（主题的 -4px 是给无边框板用的，这里板有 1px 金边，收进 1px 更贴角）。 */
+html[data-ui-profile="ursus"] .gm .shopbar__row.u-shop > .u-shop__corner--tl { left: 1px; top: 1px; }
+html[data-ui-profile="ursus"] .gm .shopbar__row.u-shop > .u-shop__corner--tr { right: 1px; top: 1px; }
+html[data-ui-profile="ursus"] .gm .shopbar__row.u-shop > .u-shop__corner--bl { left: 1px; bottom: 1px; }
+html[data-ui-profile="ursus"] .gm .shopbar__row.u-shop > .u-shop__corner--br { right: 1px; bottom: 1px; }
+
+/* 柜体四角铆钉 / 底部危险条纹在透明条上只会变成黑边碎片，隐藏（官方商店条没有这两层）。 */
+html[data-ui-profile="ursus"] .gm .shopbar__row.u-shop > .u-shop__corner,
+html[data-ui-profile="ursus"] .gm .shopbar__row.u-shop > .u-shop__tape { display: none; }
+
+/* ---- 官方「收起」胶囊（prefab panel_shop_main/btn_close）-----------------------------------
+   prefab 结构：btn_close = 78x25 设计像素；tip_bg = bg_close.png（32x25，浅灰胶囊，alpha 77/255，
+   Image.Type.Sliced）+ text "收起"（fontSize 18）+ open_arrow = arrow_close.png（6x13 白三角）。
+   官方整窗截图实测（game 坐标 = 截图 y − 32）：
+     胶囊  x 1745..1849, y 980..1013   （105x33，中心 1797,996.5）
+     文字  x 1773..1818, y 985..1007   （46x23，中心 1795.5,996，纯白 #fff）
+     箭头  x 1825..1832, y 988..1004   （8x17，中心 1828.5,996）= arrow_close 6x13 × 1.351，等比
+   本块 .funds 在 1683.8,849.5（206.8x231.5，--bu=1.3346），换算设计像素：
+     胶囊 left 45.9 / top 97.8 / 78.7x25；箭头距胶囊右沿 12.7；文字在胶囊里居中。
+   旧版只有白字 + Icon close 的「×」，没有底板和箭头（2026-11-30 按 prefab + 截图重做）。
+   底板用 border-image 九宫格：左右各切 12px（bg_close 的圆头），高度 25→25bu 纵向 1.334 等比，
+   只有中间 8px 的纯色段横向铺开——这正是 prefab 的 Sliced 铺法，圆头不会被压扁。 */
+html[data-ui-profile="ursus"] .gm .shopbar__row.u-shop > .funds > .funds__collapse {
+  position: absolute;
+  left: calc(45.9 * var(--bu));
+  top: calc(111.3 * var(--bu));
+  width: calc(78.7 * var(--bu));
+  height: calc(25 * var(--bu));
+  padding: 0;
+  transform: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  background: none;
+  color: #fff;
+  font-size: calc(18 * var(--bu));
+  font-weight: 500;
+  letter-spacing: 0;
+  line-height: 1;
+  text-shadow: 0 1px calc(2 * var(--bu)) rgba(0, 0, 0, .55);
+  box-shadow: none;
+  cursor: pointer;
+}
+/* 胶囊底板：bg_close.png 九宫格（左右 12、纵向整张），叠在文字下面。 */
+html[data-ui-profile="ursus"] .gm .shopbar__row.u-shop > .funds > .funds__collapse::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border: 0 solid transparent;
+  border-width: 0 calc(12 * var(--bu));
+  border-image-source: url('/assets/ui-share-20261112/theme-library/ac_n_iron/textures/bg_close.png');
+  border-image-slice: 0 12 0 12 fill;
+  border-image-width: 0 calc(12 * var(--bu));
+  border-image-repeat: stretch;
+  pointer-events: none;
+}
+/* 文字：纯白 19.5bu（官方墨迹 46x23，19.5bu CJK ≈ 46x23），压在底板之上。 */
+html[data-ui-profile="ursus"] .gm .shopbar__row.u-shop > .funds > .funds__collapse > .funds__caption {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0;
+  color: #fff;
+  pointer-events: none;
+}
+/* 旧版的 × 是 Icon close（SVG），官方的收起没有它 —— 换成贴图箭头。 */
+html[data-ui-profile="ursus"] .gm .shopbar__row.u-shop > .funds > .funds__collapse > .funds__caption .icon {
+  display: none;
+}
+/* 箭头：arrow_close.png（6x13）等比放到 6x13bu，距胶囊右沿 12.7bu、纵向居中。 */
+html[data-ui-profile="ursus"] .gm .shopbar__row.u-shop > .funds > .funds__collapse::after {
+  content: "";
+  position: absolute;
+  right: calc(12.7 * var(--bu));
+  top: 50%;
+  width: calc(6 * var(--bu));
+  height: calc(13 * var(--bu));
+  margin-top: calc(-6.5 * var(--bu));
+  background: url('/assets/ui-share-20261112/theme-library/ac_n_iron/textures/arrow_close.png') center / 100% 100% no-repeat;
+  pointer-events: none;
+}
+/* 按钮收缩成胶囊后，热键框（A）不再参与流式排版：挂到胶囊下方（官方 pc_key_holder 在块底部）。 */
+html[data-ui-profile="ursus"] .gm .shopbar__row.u-shop > .funds > .funds__collapse > kbd {
+  position: absolute;
+  left: 50%;
+  top: 100%;
+  margin-top: calc(8 * var(--bu));
+  transform: translateX(-50%);
+}
+
+/* 以 1440×810 商店坐标对齐宽屏的卡片、工具行和收起海报。 */
+@media (min-width: 1001px) and (min-height: 601px) {
+  html[data-ui-profile="ursus"] .gm .shopbar {
+    right: calc(5 * var(--bu));
+    bottom: calc(14 * var(--bu));
+    gap: 0;
+  }
+  html[data-ui-profile="ursus"] .gm .shopbar__row.u-shop {
+    margin-right: 0;
+    padding-top: calc(12 * var(--bu));
+  }
+  html[data-ui-profile="ursus"] .gm .shopbar__row.u-shop > .funds {
+    --funds-art-unit: var(--bu);
+    flex-basis: calc(185 * var(--bu));
+    width: calc(185 * var(--bu));
+    height: calc(207 * var(--bu));
+    margin-bottom: calc(-11 * var(--bu));
+    margin-left: calc(-7 * var(--bu));
+  }
+  html[data-ui-profile="ursus"] .gm .shopbar__row.u-shop > .funds .funds__hex {
+    width: calc(102 * var(--bu));
+    height: auto;
+    aspect-ratio: 110 / 37;
+    top: calc(-3 * var(--bu));
+    left: 53%;
+    background-size: contain;
+  }
+  html[data-ui-profile="ursus"] .gm .shopbar__row.u-shop > .funds > .funds__collapse {
+    left: 53%;
+    top: auto;
+    bottom: calc(52 * var(--bu));
+    transform: translateX(-50%);
+  }
+  html[data-ui-profile="ursus"] .gm .shopbar__row.u-shop > .funds > .funds__collapse > kbd {
+    margin-top: calc(12 * var(--bu));
+  }
+  html[data-ui-profile="ursus"] .gm .shopbar__tools {
+    margin-right: calc(11 * var(--bu));
+    gap: calc(36 * var(--bu)) calc(5 * var(--bu));
+  }
+  html[data-ui-profile="ursus"] .gm .shopbar__remain {
+    margin-right: calc(-16 * var(--bu));
+    padding: calc(4 * var(--bu)) calc(14 * var(--bu));
+    font-size: calc(18 * var(--bu));
+    line-height: 1.4;
+    color: #f1f1eb;
+  }
+  html[data-ui-profile="ursus"] .gm .shopbar .toolbtn {
+    width: calc(147 * var(--bu));
+    padding-inline-start: calc(52 * var(--bu));
+    font-size: calc(19 * var(--bu));
+  }
+  html[data-ui-profile="ursus"] .gm .shopbar .toolbtn > span:not(.hex, .toolbtn__free) {
+    align-self: start;
+  }
+  html[data-ui-profile="ursus"] .gm .shopbar .toolbtn > .hex {
+    left: 50%;
+    right: auto;
+    transform: translateX(-50%);
+  }
+}
+
+@media (min-width: 1001px) and (min-height: 601px) and (hover: hover) and (pointer: fine) {
+  html[data-ui-profile="ursus"] .gm :is(.gtop__exitkey, .readybtn__key, .shopbar .toolbtn > kbd, .shopbar .funds__collapse > kbd),
+  html[data-ui-profile="ursus"] .gm .shopbar .lvcard .lvcard__key {
+    display: grid;
+    place-items: center;
+    box-sizing: border-box;
+    min-width: calc(36 * var(--bu));
+    height: calc(28 * var(--bu));
+    padding: 0 calc(8 * var(--bu));
+    border: 2px solid #b8b8ae !important;
+    background: #353632e8 !important;
+    color: #fff !important;
+    font: 500 calc(19 * var(--bu))/1 var(--font-num);
+    white-space: nowrap;
+    text-shadow: none;
+    pointer-events: none;
+  }
+  html[data-ui-profile="ursus"] .gm .shopbar .toolbtn > kbd {
+    left: 50%;
+    top: calc(100% - 25 * var(--bu));
+    transform: translateX(-50%);
+  }
+  html[data-ui-profile="ursus"] .gm .shopbar .lvcard .lvcard__key {
+    bottom: calc(13 * var(--bu));
+  }
+  html[data-ui-profile="ursus"] .gm .shopbar .lvcard.is-max .lvcard__key { display: none; }
+}

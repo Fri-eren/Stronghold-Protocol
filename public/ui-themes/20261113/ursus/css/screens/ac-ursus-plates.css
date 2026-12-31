@@ -1,0 +1,286 @@
+/* 乌萨斯齐心团 —— 最终攻势 / 隐秘核心 / 结局 / 阵亡大板（web bplate 体系的主题外观）
+   四块板是 web 共用的 DOM（ui/matchPlates.js），乌萨斯没有对应 prefab，官方对局里只有顶栏 group_hud 的
+   trans_boss 提示条。这里把四块板从"手画配色"（linear-gradient 底板 + inset 阴影 + repeating-linear-gradient
+   斜纹 + 1px #8d3b2f 边框）换成 ac_n_iron/textures 的官方贴图，贴图一律等比（contain，或按原图像素比换算成
+   rem 平铺），不拉伸、不重绘：
+
+     层            贴图（原尺寸）              用法（官方 prefab 里的同一用法）
+     底板          matte.png 155×186           1:1 平铺（1.55×1.86rem）：官方卡面的黑噪点 matte
+     底板艺术      goal_bg.png 963×200         最终攻势的横幅底（game_start/container/bg 同款）
+                   bg.png 620×309             结局板的回合结束图（round_result · round_start/container/bg 同款）
+     标题条        text_bg.png 385×72          官方标题条（round_result/img_title 同款）
+     危险条纹      battle_repeatline.png 116×72 平铺（group_hud 的 root_stencil 也是 tiled）
+     节点框        boss_bg.png 59×53           group_hud/root_num 的同款框（官方按九宫格用，这里等比 contain）
+     角标          round_plus.png 20×19        round_start 的加号，替换原来手画的十字（背景渐变）
+     红光          img_light_last.png 349×194  替换 .bplate__ink 的 radial-gradient 红雾 / .endpl__side 的红渐变
+     辉光          text_matte.png 64×64        官方柔光，替换徽记与冲击波上的 radial-gradient
+     细线          hp_bar.png 195×13           .downpl__line / .downpl__tick（官方血条细线）
+     警告          icon_warn.png 29×26          .core__warn（原来是 clip-path 画的三角）
+     署名          bottom_deco.png 148×9        板角的 УРСУС 细条（原无）
+     头标          icon_boss.png 40×43         最终攻势小标题前的 boss 标记（原无）
+
+   素材库里没有对应图的部件，保留原实现（并去掉叠在上面的手画发光），注释里逐条标了"素材库无对应图"：
+     · .fa__line / .fa__comet（合力连线的 SVG 路径）、.fa__pulse（扩散光环）
+     · .bplate__grid（板面网格；ac_n_iron 没有网格贴图，压暗到 .12）
+     · 像素徽记（ui/pixbots.js 的 crest / core）、.crest__mark / .endpl__badge（✓/✕ 圆牌）
+     · .endpl__slash 的五道斜杠（形状保留，填的是官方危险条纹贴图）
+     · .downpl__btn 的按钮底色（纯色，不是图形） */
+
+/* ---- 共用：官方 matte 底板 + 角标 + 红光 ---------------------------------- */
+html[data-ui-profile="ursus"] .bplate--final .bplate__panel,
+html[data-ui-profile="ursus"] .bplate--core .bplate__panel,
+html[data-ui-profile="ursus"] .endpl__panel,
+html[data-ui-profile="ursus"] .downpl__panel {
+  background-color: #0f0a08;
+  background-image: url('/assets/ui-share-20261112/theme-library/ac_n_iron/textures/matte.png');
+  background-repeat: repeat;
+  background-position: 0 0;
+  background-size: 1.55rem 1.86rem;   /* 155×186：1:1 平铺，不缩放 */
+  box-shadow: 0 .2rem .8rem rgba(0, 0, 0, .65);   /* 只留投影，去掉 inset 手画内发光 */
+}
+html[data-ui-profile="ursus"] .bplate__x {
+  width: .2rem;
+  height: .19rem;                     /* 20×19：round_plus.png 原尺寸 */
+  opacity: .75;
+  background: url('/assets/ui-share-20261112/theme-library/ac_n_iron/textures/round_plus.png') center / contain no-repeat;
+}
+html[data-ui-profile="ursus"] .bplate__ink {
+  background: url('/assets/ui-share-20261112/theme-library/ac_n_iron/textures/img_light_last.png') center / contain no-repeat;
+  opacity: .3;
+  filter: none;
+}
+/* 板面网格：素材库没有网格贴图，保留 web 板原本的实现（不新增手画），压暗让贴图主导 */
+html[data-ui-profile="ursus"] .bplate__grid { opacity: .12; }
+
+/* 徽记辉光 / 冲击光：官方柔光贴图，替换 radial-gradient */
+html[data-ui-profile="ursus"] .crest__glow {
+  background: url('/assets/ui-share-20261112/theme-library/ac_n_iron/textures/text_matte.png') center / contain no-repeat;
+  opacity: .5;
+}
+
+/* ---- 标题条：官方 text_bg（385×72）跟着标题文字宽，实体色带压在文字底下 -------------
+   text_bg 的色带不在图中央：左侧 18% 是箭尾 + 一条浅色残条（真正的色带在 x 70..382），
+   色带上下也偏上（y 0..52，画布 72）。所以：
+     · 宽度跟标题文字走（left/right 相对标题内容盒：宽 = 文字宽 + 两侧 .8rem），
+       高度由 aspect-ratio 385:72 从宽度算出来，绝不单独拉伸（check-aspect: contain / dev 0）；
+     · 再用百分比 translate 把"色带中心"（图宽 58.7%、图高 36.1%）挪回文字中心——
+       百分比相对橙条自身尺寸，长标题短标题都自动对齐，四块板同一套规则。
+   .downpl__title 另外要 max-content：它原本被 .downpl__words 的 align-items:stretch 拉满，
+   橙条就会按整列而不是按文字居中（旧版偏右的主因）。 */
+html[data-ui-profile="ursus"] .fa__title,
+html[data-ui-profile="ursus"] .core__title,
+html[data-ui-profile="ursus"] .endpl__title,
+html[data-ui-profile="ursus"] .downpl__title {
+  position: relative;
+  isolation: isolate;                 /* 让 z-index:-1 的标题条留在标题的层里 */
+  color: #fff1dc;
+  text-shadow: 0 2px 0 rgba(0, 0, 0, .6);
+}
+html[data-ui-profile="ursus"] .fa__title::before,
+html[data-ui-profile="ursus"] .core__title::before,
+html[data-ui-profile="ursus"] .endpl__title::before,
+html[data-ui-profile="ursus"] .downpl__title::before {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  left: -.8rem;                       /* 文字两侧各留 .8rem，宽度跟着文字 */
+  right: -.8rem;
+  top: 50%;
+  aspect-ratio: 385 / 72;             /* 高度 = 宽度 × 72/385，等比 */
+  /* 色带中心在图宽 58.7% / 图高 36.1% 处；-34.5% 比 -36.1% 再低 1.6%，让字形（而不是行盒）
+     在色带里上下居中（CJK 行盒的下半截是留给降部的空白）。 */
+  transform: translate(-8.7%, -34.5%);
+  background: url('/assets/ui-share-20261112/theme-library/ac_n_iron/textures/text_bg.png') center / contain no-repeat;
+  pointer-events: none;
+}
+/* 模拟中断只有四个字、字号还被 .5rem 放大：橙条要再宽一点，色带才高过文字 */
+html[data-ui-profile="ursus"] .endpl--abort .endpl__title::before { left: -1.2rem; right: -1.2rem; }
+/* 最终攻势的小标题（最终攻势 / boss 标记）紧贴标题上方，橙条收窄 .2rem 让出这一行，
+   否则色带顶边会压到小字上；收窄后上下留白仍对称（同一套 translate 百分比）。 */
+html[data-ui-profile="ursus"] .bplate--final .fa__title::before { left: -.6rem; right: -.6rem; transform: translate(-11.3%, -34.5%); }
+/* 这两块板的标题固定以全角「！」收尾：那个字的字面只占字宽一小半，右半边是空的，
+   按字宽居中会显得橙条偏左，所以再补半个空档（布局仍对称，测的是字面留白）。 */
+html[data-ui-profile="ursus"] .endpl--allClear .endpl__title::before,
+html[data-ui-profile="ursus"] .endpl--clear .endpl__title::before { transform: translate(-11.5%, -34.5%); }
+/* 阵亡板的标题原先被 .downpl__words 的 align-items:stretch 拉满整列，橙条按列居中而不是按文字
+   （旧版整体偏右就出在这），恢复成按文字宽。两侧只放 .7rem：这块板左边紧挨着像素脸，
+   对称留白 = (色带宽 − 文字宽)/2 会随橙条一起变宽，放 .8rem 就压到脸上了。 */
+html[data-ui-profile="ursus"] .downpl__title { width: max-content; }
+html[data-ui-profile="ursus"] .downpl__title::before {
+  left: -.7rem;
+  right: -.7rem;
+  /* 这块板左边就是像素脸，贴图自带的箭尾会压上去：把标题条水平镜像（不是拉伸），
+     箭尾甩到右边的空白处，色带仍按同一套百分比居中。 */
+  transform: translate(8.7%, -34.5%) scaleX(-1);
+}
+html[data-ui-profile="ursus"] .endpl__title em { color: #3b1208; text-shadow: none; }   /* 橙条上压深赭，保证可读 */
+
+/* ---- 最终攻势 1240×400 ---------------------------------------------------- */
+/* 底板：官方 goal_bg（963×200，game_start 的横幅）等比铺在中间，留出上下暗边 */
+html[data-ui-profile="ursus"] .bplate--final .bplate__panel::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  height: 2.58rem;                    /* 1240×258：963:200 按 12.4rem 宽换算 */
+  transform: translateY(-50%);
+  background: url('/assets/ui-share-20261112/theme-library/ac_n_iron/textures/goal_bg.png') center / contain no-repeat;
+  opacity: .8;
+  pointer-events: none;
+}
+/* 底边危险条纹：battle_repeatline 1:1 平铺（1.16×0.72rem），只裁高度不缩放。
+   高度停在 .5rem，让出标题条的下沿（goals 的橙条 y 约 254..348），不压在一起。 */
+html[data-ui-profile="ursus"] .bplate--final .bplate__panel::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: .5rem;
+  background: url('/assets/ui-share-20261112/theme-library/ac_n_iron/textures/battle_repeatline.png') 0 0 / 1.16rem .72rem repeat-x;
+  opacity: .38;
+  pointer-events: none;
+}
+/* 红光层（.bplate__ink = img_light_last）压到上半区：它的红色斜带原来正好横穿标题条，
+   和橙条打架，现在留在节点/徽记那一带，标题条下面只剩纯 matte 底。 */
+html[data-ui-profile="ursus"] .bplate--final .bplate__ink { top: 2%; height: 56%; }
+/* 合力节点：boss_bg（59×53）等比套在方框里，去掉手画边框与发光 */
+html[data-ui-profile="ursus"] .fa__box {
+  border: 0;
+  background: transparent url('/assets/ui-share-20261112/theme-library/ac_n_iron/textures/boss_bg.png') center / contain no-repeat;
+  box-shadow: none;
+  color: #ffd9a6;
+}
+html[data-ui-profile="ursus"] .fa__ring {
+  border-color: rgba(255, 150, 90, .55);
+  background: url('/assets/ui-share-20261112/theme-library/ac_n_iron/textures/img_light_last.png') center / contain no-repeat;
+  box-shadow: none;                   /* 素材库没有光环贴图：不再叠手画发光 */
+}
+html[data-ui-profile="ursus"] .fa__pulse { border-color: rgba(255, 176, 96, .7); box-shadow: none; }   /* 光环：素材库无对应图，保留原实现 */
+html[data-ui-profile="ursus"] .fa__comet { fill: #ffcf6a; }                                       /* 连线拖尾：同上，保留原实现 */
+/* 冲击光：官方柔光 */
+html[data-ui-profile="ursus"] .fa__burst {
+  background: url('/assets/ui-share-20261112/theme-library/ac_n_iron/textures/text_matte.png') center / contain no-repeat;
+}
+html[data-ui-profile="ursus"] .fa__line { stroke: #93402f; }      /* SVG 连线：素材库无对应图，保留原实现 */
+/* 行首缩略图：官方 skill_target_selected（136×136 方框），替掉原来的白色描边 */
+html[data-ui-profile="ursus"] .fa__row .fa__ava { border-color: transparent; }
+html[data-ui-profile="ursus"] .fa__row .fa__ava::after {
+  content: '';
+  position: absolute;
+  inset: -.05rem;
+  pointer-events: none;
+  background: url('/assets/ui-share-20261112/theme-library/ac_n_iron/textures/skill_target_selected.png') center / contain no-repeat;
+  opacity: .8;
+}
+html[data-ui-profile="ursus"] .fa__total { color: #ffcf6a; }
+html[data-ui-profile="ursus"] .fa__lp { color: #ffe9cf; }
+/* 小标题前挂官方 boss 标记（40×43） */
+html[data-ui-profile="ursus"] .fa__micro {
+  display: inline-flex;
+  align-items: center;
+  gap: .08rem;
+  color: #f0a273;
+}
+html[data-ui-profile="ursus"] .fa__micro::before {
+  content: '';
+  width: .4rem;
+  height: .43rem;
+  background: url('/assets/ui-share-20261112/theme-library/ac_n_iron/textures/icon_boss.png') center / contain no-repeat;
+}
+/* 板角署名：官方 bottom_deco（148×9，右端是 УРСУС 字样） */
+html[data-ui-profile="ursus"] .bplate--final .bplate__panel .fa__crestwrap::after {
+  content: '';
+  position: absolute;
+  right: -.62rem;
+  top: -.2rem;
+  width: 2.2rem;
+  height: .13rem;                     /* 148:9 → 2.2:.134 同比例 */
+  background: url('/assets/ui-share-20261112/theme-library/ac_n_iron/textures/bottom_deco.png') center / contain no-repeat;
+  opacity: .8;
+}
+
+/* ---- 隐秘核心 920×350 ----------------------------------------------------- */
+/* 核心徽记后面换成官方红光（原来 ::before 是 radial-gradient 红雾） */
+html[data-ui-profile="ursus"] .core__crestwrap::before {
+  background: url('/assets/ui-share-20261112/theme-library/ac_n_iron/textures/img_light_last.png') center / contain no-repeat;
+  border-radius: 0;
+  opacity: .6;
+  animation: core-halo 900ms ease-out both;
+}
+html[data-ui-profile="ursus"] .core__crest { filter: none; }      /* 像素徽记：素材库无对应图，保留 */
+html[data-ui-profile="ursus"] .core__warn {
+  width: .29rem;
+  height: .26rem;                     /* 29×26：icon_warn.png 原尺寸 */
+  background: url('/assets/ui-share-20261112/theme-library/ac_n_iron/textures/icon_warn.png') center / contain no-repeat;
+  clip-path: none;
+  filter: none;
+}
+html[data-ui-profile="ursus"] .core__warn::after { content: none; }   /* 图标自带感叹号，不再画 */
+html[data-ui-profile="ursus"] .core__sub { color: #d08a72; }
+
+/* ---- 结局 940×360 --------------------------------------------------------- */
+/* 胜利板：官方回合结束图 bg（620×309）等比铺满高度，左右留暗边 */
+html[data-ui-profile="ursus"] .endpl--allClear .endpl__panel::before,
+html[data-ui-profile="ursus"] .endpl--clear .endpl__panel::before {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 6.2rem;
+  height: 3.09rem;                    /* 620×309 原比例 */
+  transform: translate(-50%, -50%);
+  background: url('/assets/ui-share-20261112/theme-library/ac_n_iron/textures/bg.png') center / contain no-repeat;
+  opacity: .42;
+  pointer-events: none;
+}
+/* 两侧红光：原来手画的 linear-gradient，换成官方 img_light_last 等比 */
+html[data-ui-profile="ursus"] .endpl__side {
+  width: 3.5rem;
+  background: url('/assets/ui-share-20261112/theme-library/ac_n_iron/textures/img_light_last.png') center / contain no-repeat;
+}
+html[data-ui-profile="ursus"] .endpl.is-win .endpl__side { opacity: .45; }
+/* 未击破隐秘核心：68% 的橙色带换成 battle_repeatline 平铺（危险条纹） */
+html[data-ui-profile="ursus"] .endpl--coreFail .endpl__panel::before {
+  background: url('/assets/ui-share-20261112/theme-library/ac_n_iron/textures/battle_repeatline.png') 0 0 / 1.16rem .72rem repeat;
+  opacity: .5;
+}
+html[data-ui-profile="ursus"] .endpl--coreFail .endpl__title { color: #ffe6c6; }
+html[data-ui-profile="ursus"] .endpl__crest.is-dim { color: #4a2a1c; }
+html[data-ui-profile="ursus"] .endpl__ava { border-color: rgba(255, 206, 168, .7); }
+html[data-ui-profile="ursus"] .endpl__sub { color: #d08a72; }
+html[data-ui-profile="ursus"] .endpl__sub i { background: #d08a72; }
+html[data-ui-profile="ursus"] .endpl__slash i {      /* 五道斜杠本身是 web 板的形状（素材库无对应图），填官方危险条纹 */
+  background: url('/assets/ui-share-20261112/theme-library/ac_n_iron/textures/battle_repeatline.png') center / 1.16rem .72rem no-repeat;
+  box-shadow: none;
+}
+
+/* ---- 阵亡 1200×280 -------------------------------------------------------- */
+/* 面板的暗层（.downpl__panel::before，原有开合动画）换成 matte 平铺 */
+html[data-ui-profile="ursus"] .downpl__panel::before {
+  background-color: #0f0a08;
+  background-image: url('/assets/ui-share-20261112/theme-library/ac_n_iron/textures/matte.png');
+  background-repeat: repeat;
+  background-position: 0 0;
+  background-size: 1.55rem 1.86rem;
+  box-shadow: none;
+}
+html[data-ui-profile="ursus"] .downpl__panel .bplate__ink { opacity: .22; animation-delay: 520ms; }
+/* 两条红线与角标：官方 hp_bar（195×13）细线，去掉手画 box-shadow */
+html[data-ui-profile="ursus"] .downpl__line {
+  width: 3.1rem;
+  height: .26rem;
+  background: url('/assets/ui-share-20261112/theme-library/ac_n_iron/textures/hp_bar.png') center / contain no-repeat;
+  box-shadow: none;
+}
+html[data-ui-profile="ursus"] .downpl__tick {
+  width: .5rem;
+  height: .13rem;
+  background: url('/assets/ui-share-20261112/theme-library/ac_n_iron/textures/hp_bar.png') left center / contain no-repeat;
+}
+html[data-ui-profile="ursus"] .downpl__title { color: #ffe0cf; }
+html[data-ui-profile="ursus"] .downpl__sub { color: #d08a72; }
+html[data-ui-profile="ursus"] .downpl__sub i { background: #d08a72; }
+html[data-ui-profile="ursus"] .downpl__btn--watch { background: #6f302d; border-color: #8d3b2f; color: #ffecd6; }
+html[data-ui-profile="ursus"] .downpl__btn--settle { background: #2a1a15; border-color: #8d3b2f; color: #ffecd6; }

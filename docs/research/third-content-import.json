@@ -1,0 +1,543 @@
+{
+  "season": "act3autochess@V3_1",
+  "bands": 61,
+  "items": 116,
+  "enemies": 93,
+  "assetsRegistered": 207,
+  "downloads": 0,
+  "pendingMechanics": [
+    {
+      "kind": "band",
+      "id": "band_sarkazb",
+      "effectId": "aceffect_band_7"
+    },
+    {
+      "kind": "band",
+      "id": "band_survive",
+      "effectId": "aceffect_band_101"
+    },
+    {
+      "kind": "band",
+      "id": "band_price",
+      "effectId": "aceffect_band_73"
+    },
+    {
+      "kind": "band",
+      "id": "band_transfer",
+      "effectId": "aceffect_band_92"
+    },
+    {
+      "kind": "band",
+      "id": "band_dance",
+      "effectId": "aceffect_band_107"
+    },
+    {
+      "kind": "band",
+      "id": "band_copy",
+      "effectId": "aceffect_band_96"
+    },
+    {
+      "kind": "band",
+      "id": "band_jenga",
+      "effectId": "aceffect_band_88"
+    },
+    {
+      "kind": "band",
+      "id": "band_evolve",
+      "effectId": "aceffect_band_102"
+    },
+    {
+      "kind": "band",
+      "id": "band_jesica",
+      "effectId": "aceffect_band_18"
+    },
+    {
+      "kind": "band",
+      "id": "band_smith",
+      "effectId": "aceffect_band_77"
+    },
+    {
+      "kind": "band",
+      "id": "band_weakness",
+      "effectId": "aceffect_band_12"
+    },
+    {
+      "kind": "band",
+      "id": "band_fang",
+      "effectId": "aceffect_band_19"
+    },
+    {
+      "kind": "band",
+      "id": "band_treasure",
+      "effectId": "aceffect_band_100"
+    },
+    {
+      "kind": "band",
+      "id": "band_upgrade",
+      "effectId": "aceffect_band_99"
+    },
+    {
+      "kind": "band",
+      "id": "band_breakaway",
+      "effectId": "aceffect_band_91"
+    },
+    {
+      "kind": "band",
+      "id": "band_fund",
+      "effectId": "aceffect_band_80"
+    },
+    {
+      "kind": "band",
+      "id": "band_gain",
+      "effectId": "aceffect_band_97"
+    },
+    {
+      "kind": "band",
+      "id": "band_prepfin",
+      "effectId": "aceffect_band_90"
+    },
+    {
+      "kind": "band",
+      "id": "band_mess",
+      "effectId": "aceffect_band_111"
+    },
+    {
+      "kind": "band",
+      "id": "band_protect",
+      "effectId": "aceffect_band_93"
+    },
+    {
+      "kind": "band",
+      "id": "band_random",
+      "effectId": "aceffect_band_72"
+    },
+    {
+      "kind": "band",
+      "id": "band_substitute",
+      "effectId": "aceffect_band_98"
+    },
+    {
+      "kind": "band",
+      "id": "band_sell",
+      "effectId": "aceffect_band_105"
+    },
+    {
+      "kind": "band",
+      "id": "band_support",
+      "effectId": "aceffect_band_74"
+    },
+    {
+      "kind": "band",
+      "id": "band_high",
+      "effectId": "aceffect_band_106"
+    },
+    {
+      "kind": "band",
+      "id": "band_equipment",
+      "effectId": "aceffect_band_78"
+    },
+    {
+      "kind": "band",
+      "id": "band_pudd",
+      "effectId": "aceffect_band_86"
+    },
+    {
+      "kind": "band",
+      "id": "band_closeout",
+      "effectId": "aceffect_band_75"
+    },
+    {
+      "kind": "band",
+      "id": "band_limit",
+      "effectId": "aceffect_band_87"
+    },
+    {
+      "kind": "band",
+      "id": "band_bonus",
+      "effectId": "aceffect_band_76"
+    },
+    {
+      "kind": "band",
+      "id": "band_yan2",
+      "effectId": "aceffect_band_83"
+    },
+    {
+      "kind": "band",
+      "id": "band_yan",
+      "effectId": "aceffect_band_79"
+    },
+    {
+      "kind": "band",
+      "id": "band_sargon",
+      "effectId": "aceffect_band_69"
+    },
+    {
+      "kind": "band",
+      "id": "band_victoria",
+      "effectId": "aceffect_band_66"
+    },
+    {
+      "kind": "band",
+      "id": "band_egir",
+      "effectId": "aceffect_band_67"
+    },
+    {
+      "kind": "band",
+      "id": "band_kazimier",
+      "effectId": "aceffect_band_62"
+    },
+    {
+      "kind": "band",
+      "id": "band_kjerag2",
+      "effectId": "aceffect_band_104"
+    },
+    {
+      "kind": "band",
+      "id": "band_kjerag",
+      "effectId": "aceffect_band_81"
+    },
+    {
+      "kind": "band",
+      "id": "band_siracusa",
+      "effectId": "aceffect_band_65"
+    },
+    {
+      "kind": "band",
+      "id": "band_bond",
+      "effectId": "aceffect_band_82"
+    },
+    {
+      "kind": "band",
+      "id": "band_lethania",
+      "effectId": "aceffect_band_70"
+    },
+    {
+      "kind": "band",
+      "id": "band_ursus",
+      "effectId": "aceffect_band_71"
+    },
+    {
+      "kind": "band",
+      "id": "band_iberia",
+      "effectId": "aceffect_band_84"
+    },
+    {
+      "kind": "item",
+      "id": "chess_item_3_11_e_a",
+      "effectId": "eff_acarm157"
+    },
+    {
+      "kind": "item",
+      "id": "chess_item_3_11_e_b",
+      "effectId": "eff_acgarm157"
+    },
+    {
+      "kind": "item",
+      "id": "chess_item_1_06_e_a",
+      "effectId": "eff_acarm126"
+    },
+    {
+      "kind": "item",
+      "id": "chess_item_1_07_e_a",
+      "effectId": "eff_acarm127"
+    },
+    {
+      "kind": "item",
+      "id": "chess_item_2_08_e_a",
+      "effectId": "eff_acarm128"
+    },
+    {
+      "kind": "item",
+      "id": "chess_item_2_09_e_a",
+      "effectId": "eff_acarm136"
+    },
+    {
+      "kind": "item",
+      "id": "chess_item_2_10_e_a",
+      "effectId": "eff_acarm132"
+    },
+    {
+      "kind": "item",
+      "id": "chess_item_3_12_e_a",
+      "effectId": "eff_acarm138"
+    },
+    {
+      "kind": "item",
+      "id": "chess_item_3_13_e_a",
+      "effectId": "eff_acarm131"
+    },
+    {
+      "kind": "item",
+      "id": "chess_item_3_14_e_a",
+      "effectId": "eff_acarm133"
+    },
+    {
+      "kind": "item",
+      "id": "chess_item_3_15_e_a",
+      "effectId": "eff_acarm129"
+    },
+    {
+      "kind": "item",
+      "id": "chess_item_4_09_e_a",
+      "effectId": "eff_acarm134"
+    },
+    {
+      "kind": "item",
+      "id": "chess_item_4_11_e_a",
+      "effectId": "eff_acarm137"
+    },
+    {
+      "kind": "item",
+      "id": "chess_item_4_15_e_a",
+      "effectId": "eff_acarm130"
+    },
+    {
+      "kind": "item",
+      "id": "chess_item_5_06_e_a",
+      "effectId": "eff_acarm139"
+    },
+    {
+      "kind": "item",
+      "id": "chess_item_5_07_e_a",
+      "effectId": "eff_acarm140"
+    },
+    {
+      "kind": "item",
+      "id": "chess_item_5_08_e_a",
+      "effectId": "eff_acarm141"
+    },
+    {
+      "kind": "item",
+      "id": "chess_item_5_09_e_a",
+      "effectId": "eff_acarm142"
+    },
+    {
+      "kind": "item",
+      "id": "chess_item_5_10_e_a",
+      "effectId": "eff_acarm158"
+    },
+    {
+      "kind": "item",
+      "id": "chess_item_4_12_e_a",
+      "effectId": "eff_acarm144"
+    },
+    {
+      "kind": "item",
+      "id": "chess_item_5_12_e_a",
+      "effectId": "eff_acarm143"
+    },
+    {
+      "kind": "item",
+      "id": "chess_item_6_05_e_a",
+      "effectId": "eff_acarm145"
+    },
+    {
+      "kind": "item",
+      "id": "chess_item_3_16_e_a",
+      "effectId": "eff_acarm146"
+    },
+    {
+      "kind": "item",
+      "id": "chess_item_5_11_e_a",
+      "effectId": "eff_acarm147"
+    },
+    {
+      "kind": "item",
+      "id": "chess_item_6_06_e_a",
+      "effectId": "eff_acarm148"
+    },
+    {
+      "kind": "item",
+      "id": "chess_item_6_07_e_a",
+      "effectId": "eff_acarm149"
+    },
+    {
+      "kind": "item",
+      "id": "chess_item_4_13_e_a",
+      "effectId": "eff_acarm150"
+    },
+    {
+      "kind": "item",
+      "id": "chess_item_6_08_e_a",
+      "effectId": "eff_acarm151"
+    },
+    {
+      "kind": "item",
+      "id": "chess_item_4_14_e_a",
+      "effectId": "eff_acarm152"
+    },
+    {
+      "kind": "item",
+      "id": "chess_item_6_09_e_a",
+      "effectId": "eff_acarm153"
+    },
+    {
+      "kind": "item",
+      "id": "chess_item_6_10_e_a",
+      "effectId": "eff_acarm154"
+    },
+    {
+      "kind": "item",
+      "id": "chess_item_6_11_e_a",
+      "effectId": "eff_acarm155"
+    },
+    {
+      "kind": "item",
+      "id": "chess_item_6_12_e_a",
+      "effectId": "eff_acarm156"
+    },
+    {
+      "kind": "item",
+      "id": "chess_item_1_06_e_b",
+      "effectId": "eff_acgarm126"
+    },
+    {
+      "kind": "item",
+      "id": "chess_item_1_07_e_b",
+      "effectId": "eff_acgarm127"
+    },
+    {
+      "kind": "item",
+      "id": "chess_item_2_08_e_b",
+      "effectId": "eff_acgarm128"
+    },
+    {
+      "kind": "item",
+      "id": "chess_item_2_09_e_b",
+      "effectId": "eff_acgarm136"
+    },
+    {
+      "kind": "item",
+      "id": "chess_item_2_10_e_b",
+      "effectId": "eff_acgarm132"
+    },
+    {
+      "kind": "item",
+      "id": "chess_item_3_12_e_b",
+      "effectId": "eff_acgarm138"
+    },
+    {
+      "kind": "item",
+      "id": "chess_item_3_13_e_b",
+      "effectId": "eff_acgarm131"
+    },
+    {
+      "kind": "item",
+      "id": "chess_item_3_14_e_b",
+      "effectId": "eff_acgarm133"
+    },
+    {
+      "kind": "item",
+      "id": "chess_item_4_09_e_b",
+      "effectId": "eff_acgarm134"
+    },
+    {
+      "kind": "item",
+      "id": "chess_item_4_11_e_b",
+      "effectId": "eff_acgarm137"
+    },
+    {
+      "kind": "item",
+      "id": "chess_item_4_15_e_b",
+      "effectId": "eff_acgarm130"
+    },
+    {
+      "kind": "item",
+      "id": "chess_item_5_07_e_b",
+      "effectId": "eff_acgarm140"
+    },
+    {
+      "kind": "item",
+      "id": "chess_item_5_08_e_b",
+      "effectId": "eff_acgarm141"
+    },
+    {
+      "kind": "item",
+      "id": "chess_item_5_10_e_b",
+      "effectId": "eff_acgarm158"
+    }
+  ],
+  "missingAssets": [],
+  "removedLegacyReferences": [
+    {
+      "owner": "chess_item_4_05_e_a",
+      "field": "big_hammer",
+      "trapId": "trap_1079_acarm079"
+    },
+    {
+      "owner": "chess_item_4_05_e_a",
+      "field": "big_hammer",
+      "trapId": "trap_1079_acarm079"
+    },
+    {
+      "owner": "chess_item_3_08_e_a",
+      "field": "big_hammer",
+      "trapId": "trap_1079_acarm079"
+    },
+    {
+      "owner": "chess_item_3_08_e_a",
+      "field": "big_hammer",
+      "trapId": "trap_1079_acarm079"
+    },
+    {
+      "owner": "chess_item_3_09_e_a",
+      "field": "big_hammer",
+      "trapId": "trap_1079_acarm079"
+    },
+    {
+      "owner": "chess_item_3_09_e_a",
+      "field": "big_hammer",
+      "trapId": "trap_1079_acarm079"
+    },
+    {
+      "owner": "chess_item_2_03_e_a",
+      "field": "big_hammer",
+      "trapId": "trap_1079_acarm079"
+    },
+    {
+      "owner": "chess_item_2_03_e_a",
+      "field": "big_hammer",
+      "trapId": "trap_1079_acarm079"
+    },
+    {
+      "owner": "chess_item_4_05_e_b",
+      "field": "big_hammer",
+      "trapId": "trap_1079_acarm079"
+    },
+    {
+      "owner": "chess_item_4_05_e_b",
+      "field": "big_hammer",
+      "trapId": "trap_1079_acarm079"
+    },
+    {
+      "owner": "chess_item_3_08_e_b",
+      "field": "big_hammer",
+      "trapId": "trap_1079_acarm079"
+    },
+    {
+      "owner": "chess_item_3_08_e_b",
+      "field": "big_hammer",
+      "trapId": "trap_1079_acarm079"
+    },
+    {
+      "owner": "chess_item_3_09_e_b",
+      "field": "big_hammer",
+      "trapId": "trap_1079_acarm079"
+    },
+    {
+      "owner": "chess_item_3_09_e_b",
+      "field": "big_hammer",
+      "trapId": "trap_1079_acarm079"
+    },
+    {
+      "owner": "chess_item_2_03_e_b",
+      "field": "big_hammer",
+      "trapId": "trap_1079_acarm079"
+    },
+    {
+      "owner": "chess_item_2_03_e_b",
+      "field": "big_hammer",
+      "trapId": "trap_1079_acarm079"
+    }
+  ]
+}

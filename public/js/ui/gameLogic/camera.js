@@ -1,7 +1,6 @@
 // ui/gameLogic/camera.js — prep camera, boss-field tile mapping, owner band. Re-exported from ../gameLogic.js.
 
 import { GEO, PHASE } from '../../../../shared/constants.js';
-import { BOSS_ROW_SHIFT, MAX_COL } from '../../render/prepfield.js';
 import { int, isObj } from './shared.js';
 
 /** Server-owned random pairs. Seat inference is only for an older server without the field. */
@@ -179,20 +178,9 @@ export function deployFieldOf(pub, myId) {
   return cam.kind === 'bossPrep' ? (cam.opts.side === 'R' ? 'bossR' : 'bossL') : 'normal';
 }
 
-/**
- * The stage tile [row, col] of board tile (r, c) on deploy field `field` (server/match/board.js fieldTile): the boss
- * prep's display transform (render/prepfield.js bossPrepField: row − 7, the right half mirrored col c → 20 − c).
- */
-export function fieldTile(field, r, c) {
-  if (field !== 'bossL' && field !== 'bossR') return [r, c];
-  return [r + BOSS_ROW_SHIFT, field === 'bossR' ? MAX_COL - c : c];
-}
-
-/** The board tile of stage tile (r, c) on deploy field `field` (server/match/board.js boardTileOf). */
-export function boardTileOf(field, r, c) {
-  if (field !== 'bossL' && field !== 'bossR') return [r, c];
-  return [r - BOSS_ROW_SHIFT, field === 'bossR' ? MAX_COL - c : c];
-}
+// The board ↔ boss-field tile mapping is shared/deployMap.js, next to the deploy map itself: the client preview reads
+// exactly the transform the server applies (server/match/board.js re-exports the same two functions).
+export { fieldTile, boardTileOf } from '../../../../shared/deployMap.js';
 
 /** The band (策略) a player picked, from m.public.players[].bandId (Match.js marksPublic) — the detail card shows it
  *   on a teammate's unit (user playtest #2 item 2: watching a teammate revealed nothing about their 策略). */

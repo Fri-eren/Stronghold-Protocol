@@ -19,6 +19,7 @@ import { projectileParts, paracurve, arcHeight, wobble } from '../../public/js/r
 import { FxWiring, pickAttacks, modeVariant } from '../../public/js/render/vfx/wiring.js';
 import { quatRotate } from '../../public/js/render/vfx/math.js';
 import { installFakePixi, fakeViewCtx } from './fakepixi.js';
+import { skillAttackMode } from '../../public/js/render/skillAttack.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const GRAPHIC = [-0.258819, 0, 0, 0.965926];
@@ -268,6 +269,8 @@ const DEFS = {
   stun_loop: { spawn: 4, follow: { mount: 3, keepRot: true } },        // buff_stun: HEAD, its own (pre-tilted) rotation
   muzzle_norot: { spawn: 6 }, flip_follow: { spawn: 0, rotateType: 1, rotY: -1, follow: { mount: 2, keepRot: false } },
   owner_flash: { spawn: 3, follow: { mount: 0, keepRot: true, owner: true } }, // amgoat_attack_01_start: FollowOwner, MUZZLE_POINT
+  char_acrbot_attack_start_01: { spawn: 8, follow: { mount: 5, keepRot: false } },
+  char_acrbot_skill_02_start_01: { spawn: 10 },
 };
 
 function fakeOfx(index) {
@@ -302,6 +305,38 @@ async function setup() {
 const run = (h, t) => { h.fx.time = t; h.opts.track?.(h.fx); };
 
 describe('the wiring places shots and weapon effects on the drawn model', () => {
+  test('暴躁铁皮 follows the saw on both faces and switches to the cannon effect with Sk1', async () => {
+    const { index, ofx, view } = await setup();
+    const charId = 'char_618_acrbot';
+    const sk = { skillId: 'sktok_acrbot_1', index: 0 };
+    const rec = { charId, skill: sk };
+    index.units[charId] = {
+      kind: 'char',
+      skills: { skchr_acrbot_1: { rootClass: 'CastSkill', mode: null } },
+      modes: [{ name: 'Default', attack: { animKey: 'Attack' } },
+        { name: 'Sk1', attack: { animKey: 'Skill', cast: [{ effects: ['char_acrbot_skill_02_start_01'] }] } }],
+    };
+    const w = new FxWiring(ofx, { record: () => rec });
+    await w.ready();
+    for (const [back, flip] of [[false, 1], [true, -1]]) {
+      const bones = boneView({ S_R_Saw: { x: 0.5, up: 0.8 }, S_Cannon_T: { x: 0.2, up: 1.2 } }, flip);
+      const src = view(back ? 2 : 1, charId, 4, 11, { boneOffset: bones.boneOffset, visFacing: flip, entryBack: back,
+        _wantsBack: () => back });
+      src.info.skillIndex = 0;
+      const saw = w.playOn('char_acrbot_attack_start_01', src);
+      nearV(saw.place.pos, [-6 + flip * 0.5, 2 + 0.8 * C30, -0.8 * S30], 1e-9, 'the saw bone sets the anchor');
+      bones.bones.S_R_Saw = { x: 0.25, up: 0.65, angle: 90 };
+      run(saw, 0.1);
+      nearV(saw.fx.anchor, [-6 + flip * 0.25, 2 + 0.65 * C30, -0.65 * S30], 1e-9, 'the anchor follows the swing');
+      nearV(quatRotate(saw.fx.mountRot, [1, 0, 0]), [0, C30, -S30], 1e-6, 'the effect rotates with the saw');
+      assert.equal(w.mode(w.unitOf(src), src, false).name, 'Default');
+      assert.equal(w.mode(w.unitOf(src), src, true).name, 'Sk1');
+      assert.deepEqual(skillAttackMode(index, { info: src.info, rec }), { animKey: 'Skill' });
+      const cannon = w.playOn('char_acrbot_skill_02_start_01', src);
+      nearV(cannon.place.pos, [-6 + flip * 0.2, 2 + 1.2 * C30, -1.2 * S30], 1e-9, 'the skill flash starts on the barrel');
+    }
+  });
+
   test('a shot leaves the attack clip\'s strike-frame muzzle and lobs along the client\'s arc onto the target', async () => {
     const { w, spawned, view } = await setup();
     const bones = boneView({ F_Muzzle: { x: 0.97, up: 0.62, angle: 16 } });

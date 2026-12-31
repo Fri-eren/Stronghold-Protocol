@@ -1,0 +1,474 @@
+/* 乌萨斯齐心团 · 接入层：顶栏（group_hud）+ 倒计时（panel_countdown）的宿主布局。
+   只作用于 TopBar 的 ursus 分支（js/ui/hud.js UrsusTopBar → .gtop--ursus），initial / closure 不生成这个节点。
+   几何：1922×1080 下 --bu = 1.2，主题场景按 1.15 缩放（--u-hud-s，由 UrsusTopBar 写在宿主上）。
+   官方参考：.tmp-bond-audit/ursus-diff-topbar.png（上官方 / 下我们改前）。 */
+
+/* ---- 顶栏外框 ------------------------------------------------------------------------------------ */
+html[data-ui-profile="ursus"] .gm .gtop--ursus {
+  height: calc(104 * var(--bu));
+  padding: 0;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: start;
+}
+
+/* ---- 左：退出 / 网络 / 难度 / 工具（沿用 WebTopBar 的子组件） ------------------------------------ */
+html[data-ui-profile="ursus"] .gm .gtop--ursus .gtop__left {
+  position: absolute;
+  left: calc(25 * var(--bu));
+  top: calc(17 * var(--bu));
+  align-items: flex-start;
+  gap: calc(14 * var(--bu));
+  max-width: calc(330 * var(--bu));
+}
+html[data-ui-profile="ursus"] .gm .gtop--ursus .gtop__exit {
+  width: calc(83 * var(--bu));
+  height: auto;
+  aspect-ratio: 83 / 79;
+  min-width: 0;
+  min-height: 0;
+  border: 0;
+  border-radius: 0;
+  background: url('/assets/ui-share-20261112/theme-library/sprites/battle/btn_exit.png') center / contain no-repeat;
+  box-shadow: none;
+}
+html[data-ui-profile="ursus"] .gm .gtop--ursus .gtop__exit:hover { filter: brightness(1.12); }
+html[data-ui-profile="ursus"] .gm .gtop--ursus .gtop__exit .btn__icon { display: none; }
+html[data-ui-profile="ursus"] .gm .gtop--ursus .gtop__exitwrap { position: relative; flex: none; }
+html[data-ui-profile="ursus"] .gm .gtop--ursus .gtop__exitkey { display: none; }
+html[data-ui-profile="ursus"] .gm .gtop--ursus .gtop__meta { gap: calc(7 * var(--bu)); }
+html[data-ui-profile="ursus"] .gm .gtop--ursus .gtop__identity {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: calc(6 * var(--bu));
+}
+html[data-ui-profile="ursus"] .gm .gtop--ursus .gtop__utilities { display: flex; align-items: center; gap: calc(6 * var(--bu)); }
+html[data-ui-profile="ursus"] .gm .gtop--ursus .gtop__utilities .gm__gear {
+  width: calc(30 * var(--bu));
+  height: calc(30 * var(--bu));
+  min-width: 30px;
+  min-height: 30px;
+  padding: 0;
+}
+html[data-ui-profile="ursus"] .gm .gtop--ursus .gtop__net { gap: calc(8 * var(--bu)); }
+html[data-ui-profile="ursus"] .gm .gtop--ursus .gtop__net .ping {
+  background: rgba(20, 18, 14, .55);
+  border: 1px solid rgba(150, 132, 100, .45);
+  border-radius: 999px;
+  padding: 1px calc(12 * var(--bu));
+  font-size: calc(19 * var(--bu));
+}
+
+/* ---- 中：group_hud + 两个 🔍 按钮（绝对定位，按屏幕中线对标官方） --------------------------------- */
+html[data-ui-profile="ursus"] .gm .gtop--ursus .gtop__center {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  margin: 0;
+  filter: none;
+  animation: none;
+  pointer-events: none;
+  z-index: 3;
+}
+html[data-ui-profile="ursus"] .gm .gtop--ursus .gtop__ursushud {
+  position: absolute;
+  /* the scene root (phase plate) must land on the screen centre: box centre - 63.85 design px × scale */
+  left: calc(50% - 298.85px - 63.85px * var(--u-hud-s, 1.35));
+  /* 竖直：场景以宿主容器中心为缩放原点，root 在 k=1 时位于容器上方 1.8px，故
+     root_top(k) = top(k) + 26.5 − 28.15·k。官方 1922×1080 实测 root 上沿 = −0.7（bg_round 顶格
+     32 − 24.5·1.35，icon_hp 顶 31 − 23.5·1.35 互相印证），反解 top(k) = 27.95·k − 27.2 → k=1.35 时 10.5。 */
+  top: calc(-27.2px + 27.95px * var(--u-hud-s, 1.35));
+  z-index: 2;
+}
+/* 贴图只能等比缩放：场景内核按 prefab 节点矩形铺图，而部分节点矩形和贴图原始像素不一致
+   （如 icon_rest 节点 35×56 vs 贴图 35×44）。contain 让画出来的永远是
+   贴图自身比例，多出来的地方留空，不会横向拉长。 */
+html[data-ui-profile="ursus"] .gm .gtop--ursus .gtop__ursushud .u-node > img {
+  object-fit: contain;
+  object-position: center;
+}
+/* 休整徽记按贴图的原始高度对齐。 */
+html[data-ui-profile="ursus"] .gm .gtop--ursus .gtop__ursushud [data-path$="root_icon/icon"] {
+  height: 44px !important;
+  /* 官方模板匹配：icon_rest 贴图左上角在 (884,9)，即设计像素 y = (9 − root 上沿 −0.8) / 1.35 = 7.3，
+     该节点父级 root_icon 在设计 y 12 → 节点上沿 −4.75（保持水平不变）。 */
+  top: -4.75px !important;
+}
+/* 联防入场的那条虫：prefab 节点 57.1×25、贴图 trans_worm2 是 58×26（宽高比差 2.2%）→ 按贴图收正。 */
+html[data-ui-profile="ursus"] .gm .gtop--ursus .gtop__ursushud [data-path$="group_coop/root_mask/group_trans/root_stage1/worm"] {
+  width: 58px !important;
+  height: 26px !important;
+  left: 76.15px !important;
+  top: 8px !important;
+}
+/* 注：阶段横幅的"破旧橙横幅 + 黄色圆环徽记"来自 root_bg/bg_1 那张 446×52 的横翼（bg_1_2.png，见
+   acUrsusHud.js 的贴图替换）：官方实测圆环 857..951，按 1.35 倍推算 bg_1_2 的圆环落在 861..960。
+   它的兄弟节点 desc（bg_2_desc 166×52，另一枚圆环 + ЧЕРНЫЙ 淡字）在 trans_rest 里随父节点 bg_2_boss
+   一起被压成 opacity 0 —— 官方休息阶段那里确实空着（desc 的布局位置在 609..751，截图上没有东西），
+   所以这里不"叫醒"它，保持 clip 原样。 */
+/* 两个 🔍 按钮跟场景共用 --u-hud-s（官方 1922 宽时 1.35），不再用 --bu：
+   模板匹配实测官方 btn_check_player_normal 落在 (511,22) 89×45、btn_check_enemy 落在 (1330,20) 90×47，
+   即 66×33 / 66×34 的 1.35 倍；按钮中心 555.5 / 1375 → 相对屏幕中线 −405.5 / +414 屏幕像素，
+   除以 1.35 换成设计像素 −300.35 / +306.6。 */
+html[data-ui-profile="ursus"] .gm .gtop--ursus .gtop__ursuschk {
+  position: absolute;
+  top: calc(16.3px * var(--u-hud-s, 1.35));
+  pointer-events: auto;
+  z-index: 4;
+  line-height: 0;
+}
+html[data-ui-profile="ursus"] .gm .gtop--ursus .gtop__ursuschk--l { left: calc(50% - 300.35px * var(--u-hud-s, 1.35)); }
+html[data-ui-profile="ursus"] .gm .gtop--ursus .gtop__ursuschk--r { left: calc(50% + 306.6px * var(--u-hud-s, 1.35)); }
+html[data-ui-profile="ursus"] .gm .gtop--ursus .gtop__ursuschkbtn {
+  /* btn_check_player_normal 是 66×33、btn_check_enemy 是 66×34：两张图差 1 像素，不能共用一个高度
+     （旧值 34 把 player 那张拉高了 3%）。尺寸同样按 1.125 倍（官方 1922 宽下 89×45）。 */
+  width: calc(66px * var(--u-hud-s, 1.35));
+  height: calc(33px * var(--u-hud-s, 1.35));
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: url('/assets/ui-share-20261112/theme-library/ac_n_iron/textures/btn_check_player_normal.png') center / 100% 100% no-repeat;
+  color: transparent;
+  box-shadow: none;
+  filter: drop-shadow(0 calc(3 * var(--bu)) calc(5 * var(--bu)) rgba(0, 0, 0, .6));
+  transform: translateX(-50%);
+  transition: filter .12s, transform .12s;
+}
+html[data-ui-profile="ursus"] .gm .gtop--ursus .enemybtn.gtop__ursuschkbtn {
+  background-image: url('/assets/ui-share-20261112/theme-library/ac_n_iron/textures/btn_check_enemy.png');
+  height: calc(34px * var(--u-hud-s, 1.35));
+}
+html[data-ui-profile="ursus"] .gm .gtop--ursus .gtop__ursuschkbtn .icon,
+html[data-ui-profile="ursus"] .gm .gtop--ursus .gtop__ursuschkbtn .enemybtn__chev { display: none; }
+html[data-ui-profile="ursus"] .gm .gtop--ursus .gtop__ursuschkbtn:hover { filter: brightness(1.18) drop-shadow(0 0 calc(8 * var(--bu)) rgba(242, 194, 0, .45)); }
+html[data-ui-profile="ursus"] .gm .gtop--ursus .gtop__ursuschkbtn:active { transform: translateX(-50%) scale(.95); }
+html[data-ui-profile="ursus"] .gm .gtop--ursus .gtop__ursuschkbtn.is-on { filter: brightness(1.22) drop-shadow(0 0 calc(9 * var(--bu)) rgba(242, 194, 0, .55)); }
+html[data-ui-profile="ursus"] .gm .gtop--ursus .gtop__ursuschkbtn.is-grey { filter: grayscale(1) brightness(.62); cursor: default; }
+html[data-ui-profile="ursus"] .gm .gtop--ursus .gtop__ursuschkbtn.is-grey:hover { filter: grayscale(1) brightness(.62); }
+
+/* ---- 右：倒计时胶囊 + 准备就绪 / 超时警告 / 暂停 ------------------------------------------------- */
+html[data-ui-profile="ursus"] .gm .gtop--ursus .gtop--ursus__clockwrap {
+  position: absolute;
+  top: 0;
+  right: calc(24 * var(--bu));
+  z-index: 1;
+  pointer-events: none;
+  line-height: 0;
+}
+html[data-ui-profile="ursus"] .gm .gtop--ursus .gtop--ursus__clock {
+  position: relative;
+  overflow: visible;
+  pointer-events: none;
+}
+html[data-ui-profile="ursus"] .gm .gtop--ursus .gtop--ursus__clock[data-empty="true"] { visibility: hidden; }
+/* 静态态：数字组（content_multi）常显、切换用的箭头组（state）与单人模式的描述组隐藏；
+   countdown_continue_switch / countdown_mode_switch 会把 mode 的 opacity 打到 0，这里按重要级压回去。 */
+html[data-ui-profile="ursus"] .gm .gtop--ursus .gtop--ursus__clock [data-path$="group_countdown/mode"],
+html[data-ui-profile="ursus"] .gm .gtop--ursus .gtop--ursus__clock [data-path$="group_countdown/mode/content_multi"] {
+  opacity: 1 !important;
+}
+html[data-ui-profile="ursus"] .gm .gtop--ursus .gtop--ursus__clock [data-path$="group_countdown/state"],
+html[data-ui-profile="ursus"] .gm .gtop--ursus .gtop--ursus__clock [data-path$="group_countdown/mode/content_single"] {
+  display: none !important;
+}
+/* 大底板/光晕/雷达：官方就是这三层贴图（bg_back / bg_1 / bg_2）拼的，2026-11-30 恢复显示。
+   旧版以为导出丢了锚点把它们关掉，实际是整块被 fit 进 280x160 后翼被裁 —— 见 acUrsusCounter.js 的 fit 改动。 */
+html[data-ui-profile="ursus"] .gm .gtop--ursus .gtop--ursus__clock [data-path$="auto_chess_countdown_view/bg"] { display: block; }
+/* 三鼓数字层（count_num_back / 数字 / count_num_front 都挂在 content_multi 下）：
+   ac-ursus-counter.css 给它留了 translate(-47px, 40px) scale(1.3) 的旧校准（那是按 1:1 渲染时代调的），
+   官方 1922×1080 实测这一层没有额外位移——去掉后三鼓 107×61 正好落在官方 (1733,50) 大小 144×82。
+   动画 countdown_continue_switch 会往这个节点写 transform，!important 才能压住动画的终态。 */
+html[data-ui-profile="ursus"] .gm .gtop--ursus .gtop--ursus__clock [data-path$="group_countdown/mode/content_multi"] {
+  transform: none !important;
+}
+html[data-ui-profile="ursus"] .gm .gtop--ursus .gtop--ursus__clock .u-clock__num {
+  font-size: 34px;
+  letter-spacing: .02em;
+  color: #ffcf6a;
+  text-shadow: 0 0 10px rgba(255, 150, 30, .85), 0 2px 0 #2a1206;
+}
+html[data-ui-profile="ursus"] .gm .gtop--ursus .gtop--ursus__clock .u-clock__num::after { content: none; }
+/* 主题自带的底部进度线（ac-ursus-counter.css 的 .u-clock::after）不是官方 HUD 的元素，去掉 */
+html[data-ui-profile="ursus"] .gm .gtop--ursus .gtop--ursus__clock::after { display: none; }
+
+html[data-ui-profile="ursus"] .gm .gtop--ursus .pausebtn {
+  position: absolute;
+  right: calc(4 * var(--bu));
+  top: calc(110 * var(--bu));
+  width: calc(38 * var(--bu));
+  height: calc(38 * var(--bu));
+  background: rgba(12, 15, 17, .78);
+  border: 1px solid rgba(168, 150, 120, .55);
+  color: #f4efe2;
+  pointer-events: auto;
+  z-index: 2;
+}
+html[data-ui-profile="ursus"] .gm .gtop--ursus .pausebtn__glyph { width: calc(20 * var(--bu)); height: calc(20 * var(--bu)); }
+
+html[data-ui-profile="ursus"] .gm .gtop--ursus .gtop__right {
+  position: absolute;
+  top: calc(160 * var(--bu));
+  right: calc(26 * var(--bu));
+  width: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: calc(7 * var(--bu));
+  z-index: 3;
+  pointer-events: none;
+}
+html[data-ui-profile="ursus"] .gm .gtop--ursus .gtop__right > * { pointer-events: auto; }
+html[data-ui-profile="ursus"] .gm .gtop--ursus .otwarn {
+  font-size: calc(15 * var(--bu));
+  height: calc(34 * var(--bu));
+}
+html[data-ui-profile="ursus"] .gm .gtop--ursus .otwarn__icon { width: calc(22 * var(--bu)); height: calc(22 * var(--bu)); }
+html[data-ui-profile="ursus"] .gm .gtop--ursus .readywrap {
+  width: auto;
+  align-items: flex-end;
+  gap: calc(4 * var(--bu));
+  /* 官方整窗截图：胶囊 160x56 落在 x 1719..1878、上沿约 125（等比后高度 59），右移/上移都跟着改。 */
+  margin-top: calc(-56 * var(--bu));
+  margin-right: calc(7.5 * var(--bu));
+}
+/* 胶囊本体只用素材库的 btn_ready（123x45 按节点 162x45 铺开）；圆角、投影、内边距这些手画的东西全去掉。 */
+html[data-ui-profile="ursus"] .gm .gtop--ursus .readybtn {
+  position: relative;
+  /* btn_ready 是 123x45：官方胶囊 160x56 就是这张图等比放大 1.3 倍。
+     之前写死 162x45 等于横向拉到 3.6:1，压扁了（2026-11-30 反馈）。按宽高等比，不拉长。 */
+  width: calc(135 * var(--bu));
+  aspect-ratio: 123 / 45;
+  height: auto;
+  min-width: 0;
+  padding: 0 calc(8 * var(--bu));
+  gap: calc(6 * var(--bu));
+  justify-content: center;
+  border: 0;
+  border-radius: 0;
+  background: transparent url('/assets/ui-share-20261112/theme-library/ac_n_iron/textures/btn_ready.png') center / 100% 100% no-repeat;
+  color: #1f2c27;
+  font-size: calc(18 * var(--bu));
+  font-weight: 700;
+  letter-spacing: .02em;
+  box-shadow: none;
+}
+html[data-ui-profile="ursus"] .gm .gtop--ursus .readybtn:hover:not(:disabled) {
+  filter: brightness(1.08);
+  box-shadow: none;
+}
+html[data-ui-profile="ursus"] .gm .gtop--ursus .readybtn.is-on {
+  background: url('/assets/ui-share-20261112/theme-library/ac_n_iron/textures/btn_cancel.png') center / contain no-repeat;
+  color: #f0e8db;
+}
+html[data-ui-profile="ursus"] .gm .gtop--ursus .readybtn:disabled {
+  border: 0;
+  color: #5d645f;
+  box-shadow: none;
+  filter: grayscale(.55) brightness(.82);
+}
+/* btn_ready_frame_loop 的 1.333 秒明暗节奏，两层共用原始 133×51 贴图。 */
+html[data-ui-profile="ursus"] .gm .gtop--ursus .readybtn:not(.is-on)::before,
+html[data-ui-profile="ursus"] .gm .gtop--ursus .readybtn:not(.is-on, :disabled)::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: calc(100% * 133 / 123);
+  aspect-ratio: 133 / 51;
+  transform: translate(-50%, -50%);
+  background: url('/assets/ui-share-20261112/theme-library/ac_n_iron/textures/btn_ready_light.png') center / contain no-repeat;
+  mix-blend-mode: screen;
+  opacity: .2;
+  pointer-events: none;
+}
+html[data-ui-profile="ursus"] .gm .gtop--ursus .readybtn:not(.is-on, :disabled)::after {
+  width: calc(100% * 136.46 / 123);
+  animation: ursus-ready-ripple 1.333s ease-in-out infinite;
+}
+@keyframes ursus-ready-ripple {
+  0% { opacity: 0; scale: .905; }
+  26.25% { opacity: .55; }
+  61.25% { opacity: .55; }
+  87.5%, 100% { opacity: .055; scale: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  html[data-ui-profile="ursus"] .gm .gtop--ursus .readybtn:not(.is-on, :disabled)::after { content: none; }
+}
+html[data-ui-profile="ursus"] .gm .gtop--ursus .readybtn__box {
+  width: calc(26 * var(--bu));
+  height: calc(26 * var(--bu));
+  border: 0;
+  border-radius: 0;
+  background: url('/assets/ui-share-20261112/theme-library/ac_n_iron/textures/icon_ready.png') center / contain no-repeat;
+  display: block;
+  flex: none;
+}
+html[data-ui-profile="ursus"] .gm .gtop--ursus .readybtn__box .icon { display: none; }
+html[data-ui-profile="ursus"] .gm .gtop--ursus .readybtn.is-on .readybtn__box {
+  background-image: url('/assets/ui-share-20261112/theme-library/ac_n_iron/textures/icon_cancel.png');
+}
+html[data-ui-profile="ursus"] .gm .gtop--ursus .readybtn__label { flex: 1; text-align: left; }
+html[data-ui-profile="ursus"] .gm .gtop--ursus .readybtn__key {
+  color: #2c3a34;
+  border-color: rgba(35, 49, 43, .4);
+  background: rgba(255, 255, 255, .18);
+}
+html[data-ui-profile="ursus"] .gm .gtop--ursus .readybtn.is-on .readybtn__key { color: #f0e8db; border-color: rgba(240, 232, 219, .45); background: transparent; }
+/* 官方准备牌上没有快捷键提示（键位仍可用） */
+html[data-ui-profile="ursus"] .gm .gtop--ursus .readybtn__key {
+  position: absolute;
+  left: 50%;
+  top: calc(100% + 4 * var(--bu));
+  transform: translateX(-50%);
+  display: block;
+  min-width: calc(34 * var(--bu));
+  padding: calc(2 * var(--bu)) calc(7 * var(--bu));
+  border: 2px solid #9a9a8e;
+  border-radius: 0;
+  background: #3d3f3b;
+  color: #f0efe8;
+  font-size: calc(18 * var(--bu));
+  text-align: center;
+}
+html[data-ui-profile="ursus"] .gm .gtop--ursus .readywrap__count { display: none; }
+html[data-ui-profile="ursus"] .gm .gtop--ursus .readywrap__count { color: #d9c9b4; font-size: calc(14 * var(--bu)); }
+html[data-ui-profile="ursus"] .gm .gtop--ursus .readywrap__count b { color: #ffd451; }
+html[data-ui-profile="ursus"] .gm .gtop--ursus .readywrap__why { font-size: calc(13 * var(--bu)); }
+
+/* ---- group_hud 内部：文本槽与数字样式 ---------------------------------------------------------- */
+/* 锚点与布局组由 acUrsusScene.js 按 prefab 的 anchorMin/Max、sizeDelta、LayoutGroup 求解
+   （2026-11-29：旧渲染器丢锚点，只能靠这里的 translate/写死宽高补偿；现在补偿全部撤掉，
+   回合底格 / 生命值图标 / 阶段字都落在 prefab 算出的格子里）。 */
+html[data-ui-profile="ursus"] .gm .gtop--ursus .gtop__ursushud .u-text {
+  left: 0 !important;
+  top: 0 !important;
+  width: 100% !important;
+  height: 100% !important;
+  transform: none;
+  white-space: nowrap;
+}
+html[data-ui-profile="ursus"] .gm .gtop--ursus .gtop__ursushud .u-text.u-hudc__roundlabel {
+  /* prefab 的 text_title 是 fontSize 14（设计像素）——场景按 1.35 倍渲染，屏幕上就是官方的 ~19px。 */
+  font-size: 14px;
+  font-weight: 500;
+  letter-spacing: .08em;
+  /* 官方截图取样：回合 笔画最亮 #9e9d9c（比 休息一下 暗一档，是压在暗底上的浅灰）。 */
+  color: #a5a19b;
+  text-shadow: 0 0 6px rgba(0, 0, 0, .9), 0 2px 0 rgba(0, 0, 0, .85);
+}
+html[data-ui-profile="ursus"] .gm .gtop--ursus .gtop__ursushud[data-phase="rest"] [data-path$="root_hp/root_lost_hp"] { visibility: hidden !important; }
+html[data-ui-profile="ursus"] .gm .gtop--ursus .gtop__ursushud [data-path$="root_hp/root_lost_hp/text_lost"] {
+  font-size: 15px;
+  color: #ff784a;
+}
+/* trans_coop 的两张表情在 1.033 秒切换。原导出以 m_IsActive 控制，生成的位移曲线没有保留此状态。 */
+.u-trans_coop [data-path$="/root_char/char_fraid"] { visibility: hidden; animation: ursus-coop-expression-in 1.033s steps(1, end) both; }
+.u-trans_coop [data-path$="/root_char/char"] { animation: ursus-coop-expression-out 1.033s steps(1, end) both; }
+@keyframes ursus-coop-expression-in { from { visibility: hidden; } to { visibility: visible; } }
+@keyframes ursus-coop-expression-out { from { visibility: visible; } to { visibility: hidden; } }
+/* 沿用演示的淡入时间，保留片段里的位移。 */
+.u-trans_battle [data-u="31"] { animation-name: ursus-battle-normal; }
+.u-trans_coop [data-u="52"] { animation-name: ursus-coop-normal; }
+.u-trans_coop [data-u="58"] { animation-name: ursus-coop-transition; }
+.u-trans_boss [data-u="74"] { animation-name: ursus-boss-transition; }
+.u-trans_boss [data-u="86"] { animation-name: ursus-boss-normal; }
+@keyframes ursus-battle-normal {
+  0%, 87.5% { opacity: 0; transform: translateY(30px); }
+  91.25% { opacity: 0; transform: translateY(6px); }
+  100% { opacity: 1; transform: translateY(0); }
+}
+@keyframes ursus-coop-normal {
+  0%, 89.7% { opacity: 0; transform: translateY(30px); }
+  92.9% { transform: translateY(6px); }
+  100% { opacity: 1; transform: translateY(0); }
+}
+@keyframes ursus-coop-transition {
+  0% { opacity: 0; }
+  2%, 88.8% { opacity: 1; transform: translateY(0); }
+  91.8% { transform: translateY(-31px); }
+  100% { opacity: 0; transform: translateY(-31px); }
+}
+@keyframes ursus-boss-transition {
+  0%, 75.6% { opacity: 1; transform: translateX(-14.4px); }
+  77.3% { transform: translateX(-14.4px); }
+  79.8% { transform: translate(-16.56px, 1.14px); }
+  82.4% { transform: translate(-27.35px, 2.29px); }
+  84.9%, 100% { opacity: 0; transform: translate(-61.83px, 3.05px); }
+}
+@keyframes ursus-boss-normal {
+  0%, 75.6% { opacity: 0; transform: translateX(16.44px); }
+  83.2% { transform: translateX(16.44px); }
+  85.7% { opacity: 1; transform: translateX(5.56px); }
+  91.6%, 100% { opacity: 1; transform: translateX(0); }
+}
+html[data-ui-profile="ursus"] .gm .gtop--ursus .gtop__ursushud .u-text.u-hudc__label {
+  /* prefab 的 group_normal/text 是 fontSize 17（设计像素）→ 屏幕 ~23px，官方 休息一下 墨迹宽 86px。 */
+  font-size: 17px;
+  font-weight: 700;
+  letter-spacing: .06em;
+  /* 官方截图取样：#d5fff2（带一点薄荷色，和底格的薄荷色是一套）。 */
+  color: #d5fff2;
+  text-shadow: 0 0 10px rgba(242, 194, 0, .35), 0 2px 0 rgba(0, 0, 0, .85);
+}
+html[data-ui-profile="ursus"] .gm .gtop--ursus .gtop__ursushud .u-text.u-hudc__num {
+  font-size: 19px;
+  color: #ffd451;
+}
+html[data-ui-profile="ursus"] .gm .gtop--ursus .gtop__ursushud .u-text[data-path$="/root_stage2/text"] {
+  color: #ffd150;
+  font: 700 18px/1 var(--font-cjk, sans-serif);
+  letter-spacing: 0;
+  white-space: normal;
+  text-align: center;
+}
+html[data-ui-profile="ursus"] .gm .gtop--ursus .gtop__ursushud .u-text[data-group="boss"][data-path$="/root_stage2/text"] {
+  color: #ff8053;
+}
+/* 上面 .u-hudc__num 的金色是给 作战/联防 数字和漏怪计数用的默认色；回合数与生命值在官方截图里不是金色，
+   取样：回合底格里的数字 #1c1c1c（浅薄荷底格上的近黑），生命值 #e6e6e6（中性白）。这两条必须排在
+   .u-hudc__num 之后——两者特异性相同，靠顺序压过去。 */
+html[data-ui-profile="ursus"] .gm .gtop--ursus .gtop__ursushud .u-text[data-path$="round/text_num"] {
+  color: #1c1c1c;
+  text-shadow: none;
+}
+html[data-ui-profile="ursus"] .gm .gtop--ursus .gtop__ursushud .u-text[data-path$="root_hp/text_hp"] {
+  color: #e6e6e6;
+}
+/* 漏怪 ×N 只在联防且有计数时出现（宿主把 display 打开） */
+html[data-ui-profile="ursus"] .gm .gtop--ursus .gtop__ursushud [data-path$="/tag_miss"] { display: none; }
+/* 阶段过渡组（group_trans）是入场动画的临时层：clip 播完由动画把 alpha 收到 0。宿主不播 clip
+   时（animate:false）把它们保持隐藏，否则茶壶/交叉剑会叠在定格的阶段字上。 */
+html[data-ui-profile="ursus"] .gm .gtop--ursus .gtop__ursushud [data-path$="/group_trans"] { opacity: 0; }
+
+/* 减少动效：主题场景的动画由 ac-ursus-scene.css 关闭，这里只关宿主自己的过渡 */
+@media (prefers-reduced-motion: reduce) {
+  html[data-ui-profile="ursus"] .gm .gtop--ursus .gtop__ursuschkbtn,
+  html[data-ui-profile="ursus"] .gm .gtop--ursus .readybtn { transition: none; }
+}
+/* 小屏：左栏文字型副信息让位，顶栏更矮，避免和盟约条（.gm__bonds top≈64bu）挤在一起 */
+@media (max-width: 1100px) {
+  html[data-ui-profile="ursus"] .gm .gtop--ursus { height: calc(96 * var(--bu)); }
+  html[data-ui-profile="ursus"] .gm .gtop--ursus .gtop__utilities { display: none; }
+}
+
+@media (min-width: 1001px) and (min-height: 601px) and (hover: hover) and (pointer: fine) {
+  html[data-ui-profile="ursus"] .gm .gtop--ursus .gtop__left {
+    left: calc(22 * var(--bu));
+    top: calc(15 * var(--bu));
+    gap: calc(11 * var(--bu));
+  }
+  html[data-ui-profile="ursus"] .gm .gtop--ursus .gtop__exit { width: calc(92 * var(--bu)); }
+  html[data-ui-profile="ursus"] .gm .gtop--ursus .gtop__identity { order: -1; }
+  html[data-ui-profile="ursus"] .gm .gtop--ursus .gtop__identity .dtag { font-weight: 500; }
+  html[data-ui-profile="ursus"] .gm .gtop--ursus .gtop__exitkey {
+    position: absolute;
+    top: 100%;
+    left: 48%;
+    translate: -50% 0;
+  }
+  html[data-ui-profile="ursus"] .gm .gtop--ursus .readybtn__key { top: calc(100% - 3 * var(--bu)); }
+}

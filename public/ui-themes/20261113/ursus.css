@@ -1,0 +1,305 @@
+html[data-ui-profile="ursus"] .gm {
+  --iron-ink: #291d18;
+  --iron-light: #ffecd6;
+  --iron-accent: #cd7870;
+  --iron-cancel: url('/assets/ui-share-20261112/theme-library/ac_n_iron/textures/btn_cancel.png');
+  --iron-level-disabled: url('/assets/ui-share-20261112/theme-library/ac_n_iron/textures/upgrade_disable.png');
+  --iron-level-max: url('/assets/ui-share-20261112/theme-library/ac_n_iron/textures/upgrade_max.png');
+  --iron-freeze-on: url('/assets/ui-share-20261112/theme-library/ac_n_iron/textures/frozen_bg_unlock.png');
+  --iron-freeze-disabled: url('/assets/ui-share-20261112/theme-library/ac_n_iron/textures/frozen_bg_disable.png');
+  --iron-refresh-disabled: url('/assets/ui-share-20261112/theme-library/ac_n_iron/textures/refresh_bg_disable.png');
+}
+
+html[data-ui-profile="ursus"] .gm .scard {
+  border-color: #a59682;
+  border-bottom-color: #aa473a;
+  box-shadow: inset 0 0 0 3px #755d4b77;
+}
+html[data-ui-profile="ursus"] .gm .scard__bg::after { background: #513b32; }
+html[data-ui-profile="ursus"] .gm .scard__art {
+  left: 45%;
+  top: 2%;
+  width: 53%;
+  height: 85%;
+  object-fit: contain;
+  clip-path: none;
+  mask-image: linear-gradient(#000 56%, transparent 98%);
+}
+html[data-ui-profile="ursus"] .gm .shopbar .lvcard {
+  border-color: #a59682;
+  background: #442a26 var(--battle-level) center / 100% 100% no-repeat;
+  box-shadow: none;
+  color: var(--iron-light);
+}
+html[data-ui-profile="ursus"] .gm .shopbar .lvcard.is-disabled { background-image: var(--iron-level-disabled); }
+html[data-ui-profile="ursus"] .gm .shopbar .lvcard.is-max { background-image: var(--iron-level-max); }
+html[data-ui-profile="ursus"] .gm .shopbar .lvcard .lvcard__frame {
+  color: inherit;
+  border-color: transparent;
+  background: #35241f9e;
+  box-shadow: none;
+}
+html[data-ui-profile="ursus"] .gm .shopbar .lvcard .lvcard__frame::before,
+html[data-ui-profile="ursus"] .gm .shopbar .lvcard .lvcard__frame::after { display: none; }
+html[data-ui-profile="ursus"] .gm .shopbar .lvcard__micro { visibility: hidden; }
+html[data-ui-profile="ursus"] .gm .shopbar .lvcard .lvcard__label { text-shadow: 0 1px 3px #211511; }
+html[data-ui-profile="ursus"] .gm .toolbtn {
+  padding-inline-start: calc(34 * var(--bu));
+  justify-content: center;
+  color: #f4efe2;
+  font-weight: 600;
+}
+html[data-ui-profile="ursus"] .gm .toolbtn--amber { color: #1b1408; }
+html[data-ui-profile="ursus"] .gm .toolbtn > .toolbtn__img,
+html[data-ui-profile="ursus"] .gm .toolbtn > .icon { display: none; }
+/* 冻结/刷新的底板有贴图自带比例（frozen_bg_* 177x81、refresh_bg_* 178x83）；原来 inset:0 把它拉成
+   按钮的 165x56，比例失真。改成按贴图原始比例居中铺在按钮上（prefab 里底板就是比按钮大一圈、居中偏上）。 */
+html[data-ui-profile="ursus"] .gm .toolbtn::before {
+  inset: auto;
+  left: 50%;
+  top: 50%;
+  width: calc(177 * var(--bu));
+  height: calc(81 * var(--bu));
+  transform: translate(-50%, -50%);
+  background-image: url('/assets/ui-share-20261112/theme-library/ac_n_iron/textures/frozen_bg_normal.png');
+  background-size: 100% 100%;
+  filter: none;
+}
+html[data-ui-profile="ursus"] .gm .toolbtn--amber::before {
+  width: calc(178 * var(--bu));
+  height: calc(83 * var(--bu));
+}
+html[data-ui-profile="ursus"] .gm .toolbtn--amber::before {
+  background-image: url('/assets/ui-share-20261112/theme-library/ac_n_iron/textures/refresh_bg_normal.png');
+}
+html[data-ui-profile="ursus"] .gm .toolbtn--ice.is-on::before {
+  background-image: url('/assets/ui-share-20261112/theme-library/ac_n_iron/textures/frozen_bg_unlock.png');
+  filter: none;
+}
+html[data-ui-profile="ursus"] .gm .toolbtn--ice:disabled::before {
+  background-image: url('/assets/ui-share-20261112/theme-library/ac_n_iron/textures/frozen_bg_disable.png');
+  filter: none;
+}
+html[data-ui-profile="ursus"] .gm .toolbtn--amber:disabled::before {
+  background-image: url('/assets/ui-share-20261112/theme-library/ac_n_iron/textures/refresh_bg_disable.png');
+  filter: none;
+}
+html[data-ui-profile="ursus"] .gm .toolbtn:disabled { color: #9a9f98; }
+html[data-ui-profile="ursus"] .gm .toolbtn > kbd {
+  background: rgba(34, 36, 33, .95);
+  border: 2px solid #b8b8ae;
+  color: #f0efe8;
+}
+html[data-ui-profile="ursus"] .gm .funds__collapse > span,
+html[data-ui-profile="ursus"] .gm .shopbar-tab__btn > span { color: var(--iron-light); }
+
+/* panel_shop_main: the folded badge uses bg_lv and a separate, centered level sprite. */
+html[data-ui-profile="ursus"] .gm .shopbar-tab__level {
+  left: calc(-39 * var(--bu));
+  top: calc(61 * var(--bu));
+  width: calc(136 * var(--bu));
+  height: calc(104 * var(--bu));
+  border: 0;
+  background: url('/assets/ui-share-20261112/theme-library/ac_n_iron/textures/bg_lv.png') center / contain no-repeat;
+  box-shadow: none;
+  color: var(--iron-light);
+  pointer-events: none;
+}
+html[data-ui-profile="ursus"] .gm .shopbar-tab__level > :is(.shopbar-tab__level-num, b) {
+  position: absolute;
+  left: calc(74 * var(--bu));
+  top: calc(40 * var(--bu));
+  transform: translate(-50%, -50%);
+}
+html[data-ui-profile="ursus"] .gm .shopbar-tab__level-num {
+  width: calc(71 * var(--bu));
+  height: calc(39 * var(--bu));
+  object-fit: contain;
+}
+
+html[data-ui-profile="ursus"] .gm .gtop__half {
+  border-color: #a57b65;
+  color: var(--iron-light);
+  background: #452e27 url('/assets/ui-share-20261112/theme-library/ac_n_iron/textures/bg_1_2.png') center / 100% 100% no-repeat;
+}
+html[data-ui-profile="ursus"] .gm .gtop__cap::before { background: #b59477; }
+html[data-ui-profile="ursus"] .gm .gtop__cap::after { background: #4b342b; box-shadow: none; }
+html[data-ui-profile="ursus"] .gm .gtop__cap .capsule { background-color: #8d5545; }
+html[data-ui-profile="ursus"] .gm .gtop__cap .capsule--combat { background-color: #9a713f; }
+html[data-ui-profile="ursus"] .gm .gtop__cap .capsule--unite { background-color: #a4573e; }
+html[data-ui-profile="ursus"] .gm .gtop__cap .capsule--boss { background-color: #a33330; }
+html[data-ui-profile="ursus"] .gm .gtop__cap .capsule::before { background: linear-gradient(150deg, #55372c, #291b17); }
+html[data-ui-profile="ursus"] .gm .gtop__cap .capsule__icon { object-fit: contain; }
+html[data-ui-profile="ursus"] .gm .gtop__cap .capsule--prep .capsule__label { color: var(--iron-light); }
+html[data-ui-profile="ursus"] .gm .gtop__clock .countdown__main {
+  background: #432e26 url('/assets/ui-share-20261112/theme-library/ac_n_iron/textures/img_bg_2.png') center / 100% 100% no-repeat;
+  color: var(--iron-light);
+}
+html[data-ui-profile="ursus"] .gm .gtop__clock .countdown__gauge i { background: #70544a70; }
+html[data-ui-profile="ursus"] .gm .gtop__clock .countdown__gauge i.on { background: var(--iron-accent); box-shadow: none; }
+html[data-ui-profile="ursus"] .gm .gtop__clock .countdown.is-warn .countdown__gauge i.on { background: #ff9b63; }
+/* 准备就绪胶囊：prefab panel_prep_ready/group_ready/panel_btn/bg = btn_ready 123x45（另有
+   btn_ready_light 133x51 作外发光）。原来把 123x45 拉成 190x46（横向 1.55x），形状走样。 */
+html[data-ui-profile="ursus"] .gm .readybtn {
+  width: calc(123 * var(--bu));
+  height: calc(45 * var(--bu));
+  padding: 0;
+  background: #a89275 var(--battle-ready) center / 100% 100% no-repeat;
+  border: 0;
+  border-radius: 0;
+  color: var(--iron-ink);
+  box-shadow: none;
+}
+html[data-ui-profile="ursus"] .gm .readybtn.is-on {
+  background: #6f302d var(--iron-cancel) center / 100% 100% no-repeat;
+  color: var(--iron-light);
+}
+html[data-ui-profile="ursus"] .gm .readybtn__box { border-color: currentColor; }
+
+html[data-ui-profile="ursus"] .gm .mpop__panel,
+html[data-ui-profile="ursus"] .gm .rdialog__box {
+  background: #372720 url('/assets/ui-share-20261112/theme-library/ac_n_iron/textures/bg.png') center / 100% 100% no-repeat;
+  border-color: #a67e67;
+  color: var(--iron-light);
+}
+html[data-ui-profile="ursus"] .gm .mpop__art--ursus::before { display: none; }
+html[data-ui-profile="ursus"] .gm .mpop__art--ursus > img { width: 100%; height: 100%; object-fit: contain; }
+html[data-ui-profile="ursus"] .gm .mpop__cell--round {
+  background: url('/assets/ui-share-20261112/theme-library/ac_n_iron/textures/img_round.png') center / 100% 100% no-repeat;
+}
+html[data-ui-profile="ursus"] .gm .mpop__cell--gold {
+  background: url('/assets/ui-share-20261112/theme-library/ac_n_iron/textures/img_sources.png') center / 100% 100% no-repeat;
+}
+html[data-ui-profile="ursus"] .gm .mpop__head {
+  background: #76322e url('/assets/ui-share-20261112/theme-library/ac_n_iron/textures/tag_round_boss.png') center / 100% 100% no-repeat;
+}
+html[data-ui-profile="ursus"] .gm .mpop__title,
+html[data-ui-profile="ursus"] .gm .mpop__k,
+html[data-ui-profile="ursus"] .gm .mpop__new,
+html[data-ui-profile="ursus"] .gm .rdialog__title { color: var(--iron-light); text-shadow: 0 1px 4px var(--iron-ink); }
+
+html[data-ui-profile="ursus"] .gm .rdialog__art {
+  background: url('/assets/ui-share-20261112/theme-library/ac_n_iron/textures/avater_img.png') center / contain no-repeat;
+}
+html[data-ui-profile="ursus"] .gm .rdialog__bot { visibility: hidden; }
+html[data-ui-profile="ursus"] .gm .rdialog--mint .rdialog__row {
+  background: url('/assets/ui-share-20261112/theme-library/ac_n_iron/textures/tag_round_end_perfect.png') center bottom / 100% auto no-repeat;
+}
+html[data-ui-profile="ursus"] .gm .rdialog--red .rdialog__row {
+  background: url('/assets/ui-share-20261112/theme-library/ac_n_iron/textures/tag_round_end_miss.png') center bottom / 100% auto no-repeat;
+}
+
+/* ---- 盟约圆盘 (2026-11-27) ----
+   用皮肤自带的圆盘底图，替掉默认的薄荷绿圆盘：ac_n_iron/textures/bg_active.png（75×75）与 bg_inactive.png
+   （66×66），就是官方 bond_icon_view_item 的 img_active / img_inactive 两个节点
+   （ac_n_iron/scenes/bond_icon_view_item.json）。进度环保持原生的 SVG 弧（covered 数由 ui/bondStrip.js
+   bondBoardKeys 决定，乌萨斯档案不注入 bond_board 精灵），只换成乌萨斯的强调色；
+   图标沿用 data/assets.json 的 bond 图标，激活时提亮（见下方 [ASSUMED] 说明）。
+   2026-11-28 官方乌萨斯截图：环是淡薄荷白（179,214,206），不是强调赭红；12 点缺口更宽（给白色档位竖条让位），
+   进度弧 8 SVG 单位；激活槽位没有网页 HUD 的红色底/下划线（见文件末尾的 .bslot.is-active 覆盖）。 */
+/* 底盘走 ::after，所以层重要显式排：盘 0 / 图标与核心 1 / 进度弧 2 / 数字与禁用角标 3
+   （closure 的 ac-closure-bonds.css 同样用 z-index 排，否则伪元素会盖住图标）。 */
+html[data-ui-profile="ursus"] .gm .gm__bonds .bond__core,
+html[data-ui-profile="ursus"] .gm .gm__bonds .bond.is-active .bond__core {
+  position: relative;
+  z-index: 1;
+  background: none;
+  box-shadow: none;
+}
+html[data-ui-profile="ursus"] .gm .gm__bonds .bond__disc::after {
+  content: '';
+  z-index: 0;
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: calc(var(--disc) * 1.2);
+  height: calc(var(--disc) * 1.2);
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+  opacity: .95;
+  background: url('/assets/ui-share-20261112/theme-library/ac_n_iron/textures/bg_inactive.png') center / 100% 100% no-repeat;
+}
+html[data-ui-profile="ursus"] .gm .gm__bonds .bond.is-active .bond__disc::after {
+  background-image: url('/assets/ui-share-20261112/theme-library/ac_n_iron/textures/bg_active.png');
+  opacity: 1;
+}
+html[data-ui-profile="ursus"] .gm .gm__bonds .bslot.is-off .bond__disc::after,
+html[data-ui-profile="ursus"] .gm .gm__bonds .bond.is-disabled .bond__disc::after {
+  filter: grayscale(1) brightness(.6);
+  opacity: .7;
+}
+html[data-ui-profile="ursus"] .gm .gm__bonds .bond__ring circle.off { stroke: #6d6d6d; }
+html[data-ui-profile="ursus"] .gm .gm__bonds .bond__ring circle.on {
+  stroke: #b3d6ce;
+  filter: drop-shadow(0 0 .02rem rgba(179, 214, 206, .6));
+}
+html[data-ui-profile="ursus"] .gm .gm__bonds .bond__ring circle { stroke-width: 8; }
+/* 图标在深色金属盘上要亮着才看得见：官方 prefab 的 icon 是纯黑（bond_icon_view_item 的 icon 节点 color 0,0,0），
+   那只适合初始档案的亮薄荷盘；乌萨斯的 bg_active 平均 RGB ≈ (75,80,79)，黑字几乎糊住。这里按 [ASSUMED] 取亮色。 */
+html[data-ui-profile="ursus"] .gm .gm__bonds .bond__icon { filter: brightness(0) invert(.72); }
+html[data-ui-profile="ursus"] .gm .gm__bonds .bond.is-active .bond__icon { filter: brightness(0) invert(.94); }
+/* 2026-11-28 官方乌萨斯截图：active 圆盘 12 点缺口里是一根纯白竖条（第一档 I 一根、第二档 II 两根），无光晕。
+   位置/尺寸按环外径换算：环顶边在盘顶 +.005·--disc，竖条中心 +.041·--disc（比环顶低约 2.4px），高 .215·--disc；
+   缺口现在 12 SVG 单位宽（ui/bondStrip.js 对 Ursus 传 ringGap=12），II 两根总宽 .096·--disc 仍在缺口内。 */
+html[data-ui-profile="ursus"] .gm .gm__bonds .bond__disc > .bslot__count {
+  --stage-bar: calc(var(--disc) * .058);
+  --stage-gap: 0px;
+  position: absolute; top: calc(var(--disc) * .041); left: 50%; right: auto; transform: translate(-50%, -50%); z-index: 4;
+  display: flex; align-items: center; justify-content: center; gap: var(--stage-gap);
+  height: calc(var(--disc) * .215);
+  padding: 0; background: none; border: 0;
+  font-size: 0; font-weight: 900; color: #fff; line-height: 0; text-shadow: none;
+  pointer-events: none;
+}
+html[data-ui-profile="ursus"] .gm .gm__bonds .bond__disc > .bslot__count[data-stage="2"] { --stage-bar: calc(var(--disc) * .032); --stage-gap: calc(var(--disc) * .032); }
+html[data-ui-profile="ursus"] .gm .gm__bonds .bond__disc > .bslot__count[data-stage="3"] { --stage-bar: calc(var(--disc) * .024); --stage-gap: calc(var(--disc) * .023); }
+html[data-ui-profile="ursus"] .gm .gm__bonds .bond__disc > .bslot__count[data-stage="4"] { --stage-bar: calc(var(--disc) * .018); --stage-gap: calc(var(--disc) * .017); }
+html[data-ui-profile="ursus"] .gm .gm__bonds .bond__disc > .bslot__count > i { display: block; flex: none; width: var(--stage-bar); height: 100%; background: #fff; }
+/* 官方截图的盘心距约 108px @1922（网页 HUD 是 93.6）：行 gap 12bu → 24bu（槽宽 66bu 不变）。 */
+html[data-ui-profile="ursus"] .gm .gm__bonds .bstrip { --bond-gap: calc(24 * var(--bu)); }
+html[data-ui-profile="ursus"] .gm .gm__bonds .bond__name { color: #e8d3bb; }
+html[data-ui-profile="ursus"] .gm .gm__bonds .bond.is-active .bond__name { color: var(--iron-light, #ffecd6); }
+html[data-ui-profile="ursus"] .gm .gm__bonds .bond__ring { z-index: 2; }
+html[data-ui-profile="ursus"] .gm .gm__bonds .bond__count { z-index: 3; color: #ffecd6; }
+html[data-ui-profile="ursus"] .gm .gm__bonds .bond__ban { z-index: 4; }
+
+/* 激活槽位的底色：battle-reference.css 的 :where(html[data-ui-theme="web"]) 规则会给激活的 bslot 铺渐变/下划线；
+   2026-11-28 官方乌萨斯截图里没有这两样（盘下直接是场地），清掉。 */
+html[data-ui-profile="ursus"] .gm .gm__bonds .bslot.is-active {
+  background: none;
+  box-shadow: none;
+}
+
+/* Bond detail palette for the iron theme. */
+html[data-ui-profile="ursus"] .gm {
+  --bond-panel-surface: #17110fed;
+  --bond-panel-accent: var(--iron-accent, #cd7870);
+  --bond-panel-effect: #ef9e8c;
+  --bond-panel-glow: #a65f54;
+  --bond-panel-ink: var(--iron-light, #ffecd6);
+}
+html[data-ui-profile="ursus"] .gm .bpop:not(.bpop--wide) { background: rgba(23, 17, 13, .96); border-color: #6b4636; }
+html[data-ui-profile="ursus"] .gm .bpop:not(.bpop--wide) :is(.bpop__stage, .bpop__tier.is-on) { background: #8d5545; border-color: #a65f54; color: var(--iron-light, #ffecd6); }
+html[data-ui-profile="ursus"] .gm .bpop:not(.bpop--wide) :is(.bpop__sec h4, .t-mint, .rt-mint, .rt-vup) { color: var(--iron-accent, #cd7870); }
+html[data-ui-profile="ursus"] .gm .bpop:not(.bpop--wide) .bpop__member.is-on .uthumb__art { border-color: var(--iron-accent, #cd7870); box-shadow: 0 0 .1rem rgba(205, 120, 112, .45); }
+html[data-ui-profile="ursus"] .gm .bpop .rt-kw { color: #e8b98f; }
+html[data-ui-profile="ursus"] .gm .bpop .micro--mint { color: #c9a17f; }
+/* 清掉 .bond__core 的底纹会连带丢掉两个状态提示，这里按乌萨斯配色补回来：
+   观战队友（.bstrip.is-other 的琥珀框）与「打开中」（.bslot.is-open 的高亮环）。 */
+html[data-ui-profile="ursus"] .gm .bstrip.is-other .bond__core {
+  box-shadow: 0 0 0 1px rgba(246, 163, 41, .45);
+}
+html[data-ui-profile="ursus"] .gm .bslot.is-open .bond__core {
+  box-shadow: 0 0 0 2px var(--iron-accent, #cd7870), 0 0 .2rem rgba(205, 120, 112, .5);
+}
+/* 打开态的薄荷绿下划线与辉光（battle-reference.css:277 的 #00e1b3）；激活/打开时的名字颜色
+   （同文件 :276 的 #8fffe7，选择器权重比 .bond__name 高，要按同样的路径覆盖）。 */
+html[data-ui-profile="ursus"] .gm .gm__bonds .bslot.is-open {
+  background: linear-gradient(0deg, rgba(205, 120, 112, .33), rgba(0, 0, 0, 0) 90%);
+  border-bottom-color: var(--iron-accent, #cd7870);
+  box-shadow: 0 calc(4 * var(--bu)) calc(8 * var(--bu)) rgba(205, 120, 112, .27);
+}
+html[data-ui-profile="ursus"] .gm .gm__bonds .bslot.is-active .bond__name,
+html[data-ui-profile="ursus"] .gm .gm__bonds .bslot.is-open .bond__name {
+  color: var(--iron-light, #ffecd6);
+}

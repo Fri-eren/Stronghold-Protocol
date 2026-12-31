@@ -16,13 +16,14 @@
 import { useEffect, useState } from '../../vendor/hooks.module.js';
 import {
   DEFAULT_LANG, normalizeLang, getLang, setLang, onLangChange, addMessages, setNameResolver, tName, format, translateWire, t, N_,
-  registerLangs, getLangs, langInfo, langChain, onLangsChange, setI18nWarn, checkTranslation,
+  registerLangs, getLangs, langInfo, langChain, onLangsChange, setI18nWarn,
 } from '../../../shared/i18n.js';
 import { canonicalLang, computeChain, scriptOf } from '../../../shared/i18nPacks.js';
 import { PACKS_URL, PACK_INDEX_FILE, readPackIndex, langMetaOf } from '../../../shared/packs.js';
 import { DEV_BUILD } from '../../../shared/constants.js';
 import { loadPref, savePref } from '../store.js';
 import { data } from '../data.js';
+import { i18nUrlFor } from '../resourceUrl.js';
 import { updateRotateHintPwaI18n } from './device.js';
 import { html } from './components.js';
 
@@ -79,23 +80,13 @@ export function loadLangIndex(doFetch = defaultFetch) {
 export function loadUiMessages(lang, doFetch = defaultFetch) {
   if (lang === DEFAULT_LANG) return Promise.resolve(true);
   if (uiLoads.has(lang)) return uiLoads.get(lang);
-  const url = langInfo(lang)?.ui || `/i18n/${lang}.json`;
+  // 界面语言文件跟着素材 CDN（resourceUrl.js i18nUrlFor）；语言包自带的 ui 地址（/packs/…）原样使用
+  const url = i18nUrlFor(langInfo(lang)?.ui || `/i18n/${lang}.json`);
   const p = (async () => {
     try {
       const res = await doFetch(url, { cache: 'no-cache' });
       if (!res || !res.ok) throw new Error(`HTTP ${res ? res.status : '???'}`);
       addMessages(lang, await res.json());
-      const overlay = langInfo(lang)?.uiOverlay;
-      if (overlay) {
-        try {
-          const extra = await doFetch(overlay, { cache: 'no-cache' });
-          if (!extra?.ok) throw new Error('language overlay unavailable');
-          // [ASSUMED] Invalid overlay strings retain the built-in translation, including placeholder failures.
-          const strings = Object.fromEntries(Object.entries(await extra.json()).filter(([k, v]) =>
-            !k.startsWith('_') && typeof v === 'string' && v && checkTranslation(k.includes('::') ? k.slice(k.indexOf('::') + 2) : k, v).ok));
-          addMessages(lang, strings);
-        } catch (err) { console.warn(`[i18n] ${overlay} unavailable (${err?.message || err}); using built-in strings`); }
-      }
       return true;
     } catch (err) {
       console.warn(`[i18n] ${url} unavailable (${err?.message || err}); the interface stays as it is`);
@@ -127,9 +118,9 @@ export async function loadLangChain(lang, doFetch = defaultFetch) {
  * The game-text overlays that apply for `lang`, best first: the chain's packs that have one (the index's `files.data`;
  * unknown without the index → the language folder's data/i18n/<code>.json is tried), with their URLs (data.js).
  * @param {string} lang
- * @returns {{ code: string, url?: string, overlayUrl?: string }[]}
+ * @returns {{ code: string, url?: string }[]}
  */
-export const dataChain = (lang) => langChain(lang).filter((c) => langInfo(c)?.data !== false).map((c) => ({ code: c, url: langInfo(c)?.dataUrl, ...(langInfo(c)?.dataOverlayUrl ? { overlayUrl: langInfo(c).dataOverlayUrl } : {}) }));
+export const dataChain = (lang) => langChain(lang).filter((c) => langInfo(c)?.data !== false).map((c) => ({ code: c, url: langInfo(c)?.dataUrl }));
 
 /**
  * The language to start in: the URL's `?lang=`, then the stored choice, then Chinese. `tentative`: also a well-formed
@@ -305,9 +296,9 @@ export function machineTranslationNote() {
 
 /**
  * The language menu: 中文 | English | … as buttons, or a list when there are many packs.
- * @param {{ class?: string }} props
+ * @param {{ class?: string, maxButtons?: number }} props
  */
-export function LangToggle({ class: cls }) {
+export function LangToggle({ class: cls, maxButtons = SEGMENTED_MAX }) {
   const lang = useLang();
   const menu = langMenuModel(useLangs(), lang);
   const pick = async (code, select = null) => {
@@ -318,7 +309,7 @@ export function LangToggle({ class: cls }) {
     // A failed current request keeps the displayed language; stale requests must not reset a newer pending pick.
     if (select && request === langRequest) select.value = getLang();
   };
-  if (menu.kind === 'select') {
+  if (menu.items.length > maxButtons) {
     return html`<label class=${`set-seg lang-toggle lang-select${cls ? ` ${cls}` : ''}`} data-testid="lang-toggle">
       <select aria-label=${SWITCH_LABEL} value=${lang} onChange=${(e) => pick(e.currentTarget.value, e.currentTarget)}>
         ${menu.items.map((it) => html`<option key=${it.code} value=${it.code} lang=${it.htmlLang} title=${it.title || undefined} selected=${it.on}>${it.label}</option>`)}

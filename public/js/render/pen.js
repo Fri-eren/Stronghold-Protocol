@@ -67,12 +67,31 @@ export function parsePenRect(v) {
   return { r0: Math.min(n[0], n[2]), r1: Math.max(n[0], n[2]), c0: Math.min(n[1], n[3]), c1: Math.max(n[1], n[3]) };
 }
 
+export const bossPreviewRect = (stage) => parsePenRect(stage?.config?.boss_enemy_place_rect);
+export const previewRect = (stage, boss = stage?.mapVariant === 'boss') =>
+  (boss ? bossPreviewRect(stage) : null) || parsePenRect(stage?.config?.enemy_place_rect) || PEN_RECT;
+
+/** Add the native preview tiles to the render grid during boss preparation. */
+export function withBossPreviewTiles(stage) {
+  const rect = bossPreviewRect(stage);
+  const preview = stage.config?.bossPreviewRows;
+  if (stage.mapVariant !== 'boss' || !rect || !Array.isArray(preview)) return stage;
+  const { r0, r1, c0, c1 } = rect;
+  const rows = stage.rows.map((row, r) => {
+    const tiles = preview[r - r0];
+    return r >= r0 && r <= r1 && typeof tiles === 'string' && tiles.length === c1 - c0 + 1
+      ? row.slice(0, c0) + tiles + row.slice(c1 + 1)
+      : row;
+  });
+  return { ...stage, rows };
+}
+
 /**
  * The pen's two zones for a stage (defaults when the stage is missing or malformed): `{ rect, lower, upper }`, each
  * zone `{ anchor: [r, c], tiles: [[r, c]…] }` in row-major order (research 08 §4.2: low row first, then col).
  */
 export function penZones(stage) {
-  const rect = parsePenRect(stage?.config?.enemy_place_rect) || { ...PEN_RECT };
+  const rect = previewRect(stage);
   const rows = Array.isArray(stage?.rows) ? stage.rows : null;
   const legend = isObj(stage?.tiles) ? stage.tiles : {};
   const glyph = (r, c) => (rows && typeof rows[r] === 'string' ? rows[r][c] : null);

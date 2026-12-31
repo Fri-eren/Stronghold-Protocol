@@ -11,7 +11,7 @@ import {
   phaseMode, phaseBanner, isCombatPhase, isBossPhase, countdownState, phaseTotalSeconds, sortBonds, bondTier, nextThreshold,
   battleOverSfx, ownRoundLoss, uniteResultBox, battleResultBox, roundResultBox, RESULT_BOX_MS,
   bondMembers, memberHeadCount, bannedPerBond, priceTone, mergeProgress, shopBlockReason, deploySets, indexPieces, placementContext, canPlace,
-  boardTargets, dropIntent, normalizeDraft, normalizeSp, normalizePersonalChoice, groupEnemies, factionTypes, snapHud, bossFrac, attackInterval, fmtNum,
+  boardTargets, dropIntent, normalizeDraft, heldDraftPub, normalizeSp, normalizePersonalChoice, groupEnemies, factionTypes, snapHud, bossFrac, attackInterval, fmtNum,
   rangeGridBox, shortcutFor, sanitizeSettings, DEFAULT_SETTINGS, normalizeResult, cycleField, fieldLabel, homeFieldId,
   activeBubbles, sortedPlayers, tileKey, prepCapsuleLabel, prepCamera, dropFailureReason, terrainInfo,
 } from '../../public/js/ui/gameLogic.js';
@@ -557,6 +557,24 @@ describe('placement mirror (canPlace)', () => {
 
 describe('drafts', () => {
   const players = [{ playerId: 'a', seat: 0 }, { playerId: 'b', seat: 1 }, { playerId: 'c', seat: 2 }];
+  test('heldDraftPub: the draft as it ended — the last picks plus the players’ bandId, no turn, no countdown', () => {
+    const last = { phase: 'BAND_DRAFT', round: 0, deadline: 99, players: [{ playerId: 'a' }, { playerId: 'b' }],
+      draft: { order: ['a', 'b'], turn: 1, picks: { a: 'band_x' }, turnDeadline: 99, skipsLeft: { a: 1 } } };
+    const now = { phase: 'BATTLE_CHECK', round: 1, players: [{ playerId: 'a', bandId: 'band_x' }, { playerId: 'b', bandId: 'band_y' }] };
+    const h = heldDraftPub(last, now);
+    assert.equal(h.phase, 'BAND_DRAFT', 'still the draft for the draft screen');
+    assert.deepEqual(h.draft.picks, { a: 'band_x', b: 'band_y' });
+    assert.equal(h.draft.turn, null);
+    assert.equal(h.deadline, 0);
+    assert.equal(h.draft.turnDeadline, 0);
+    assert.deepEqual(h.draft.skipsLeft, { a: 1 });
+    assert.equal(h.players, now.players);
+    const d = normalizeDraft(h.draft, h.players);
+    assert.equal(d.turnPid, null);
+    assert.ok(d.order.every((pid) => d.picks.has(pid)), 'every pick in');
+    assert.deepEqual(last.draft.picks, { a: 'band_x' }, 'the snapshot is left as it was');
+  });
+
   test('normalizeDraft: index or id turn, object or array picks', () => {
     const d1 = normalizeDraft({ order: ['c', 'a', 'b'], turn: 1, picks: { c: 'band_x' } }, players);
     assert.equal(d1.turnPid, 'a'); assert.equal(d1.picks.get('c'), 'band_x'); assert.equal(d1.done, false);
@@ -645,6 +663,18 @@ describe('fields, players, emotes', () => {
     assert.equal(m.get('a').id, 'thanks'); assert.equal(m.has('b'), false);
     assert.equal(activeBubbles(undefined, now).size, 0);
   });
+  test('chat and emotes replace each other per avatar and expire on the same timeline', () => {
+    const events = [{ seq: 1, playerId: 'a', id: 'happy', at: 8000 },
+      { seq: 2, playerId: 'a', text: '你好 ****', at: 9000 },
+      { seq: 3, playerId: 'b', text: '队友好', at: 9500 }];
+    assert.equal(activeBubbles(events, 10000).get('a').text, '你好 ****');
+    assert.equal(activeBubbles(events, 10000).get('a').at, 9000);
+    assert.equal(activeBubbles(events, 10000).get('b').text, '队友好');
+    events.push({ seq: 4, playerId: 'a', id: 'thanks', at: 10000 });
+    const latest = activeBubbles(events, 10000).get('a');
+    assert.equal(latest.id, 'thanks'); assert.equal(latest.text, undefined);
+    assert.equal(activeBubbles(events, 13000).size, 0);
+  });
 });
 
 describe('enemies, HUD, stats', () => {
@@ -660,6 +690,8 @@ describe('enemies, HUD, stats', () => {
     assert.deepEqual(factionTypes(['FLY', { type: 'TIMES' }, { id: 'SPECIAL' }, 'FLY', 3, null]), ['FLY', 'TIMES', 'SPECIAL']);
   });
   test('snapHud / bossFrac', () => {
+    assert.equal(snapHud({ dp: 12, dpProgress: .6 }).dpProgress, .6);
+    assert.equal(snapHud({ dp: 99, dpProgress: 2 }).dpProgress, 1);
     assert.deepEqual(snapHud({ killed: 3, total: 9, dp: 20 }), { killed: 3, resolved: 3, total: 9, dp: 20, boss: null });
     // the capsule's numerator: the field's own enemies knocked out or leaked (a runtime split / summon knocked down
     // counts in `killed` only, so the two may differ — 5/9 down but 3/9 of the round's own list resolved)
@@ -722,28 +754,28 @@ describe('keyboard & settings', () => {
   test('sanitizeSettings', () => {
     assert.deepEqual(sanitizeSettings(null), { ...DEFAULT_SETTINGS });
     assert.deepEqual(sanitizeSettings({ bgm: 3, sfx: -1, voice: 2, muted: 'yes', damageNumbers: false, quality: 'ultra' }),
-      { bgm: 1, sfx: 0, voice: 1, voiceLang: 'cn', voiceNative: false, voiceOverrides: {}, muted: false, damageNumbers: false, officialDamageNumbers: false, ammoEnergyCount: false, combatMetrics: false, prepDeployFold: true, quality: 'high', officialFx: 'auto', otherSkins: true, textSize: 'sm', keys: { ...DEFAULT_SETTINGS.keys } },
+      { bgm: 1, sfx: 0, voice: 1, voiceLang: 'cn', voiceNative: false, voiceOverrides: {}, muted: false, damageNumbers: false, officialDamageNumbers: false, ammoEnergyCount: false, fullscreenWakeLock: false, bondTimers: false, combatMetrics: true, prepDeployFold: true, cameraZoom: 50, operatorFocusZoom: true, shopFolded: null, danmaku: false, quality: 'high', officialFx: 'auto', fpsLimit: 0, otherSkins: true, arknightsCursor: false, textSize: 'sm', preload: false, preloadOptional: true, preloadVoices: true, preloadAllVoices: false, preloadSkins: true, preloadSkinsAll: false, preloadFx: true, keys: { ...DEFAULT_SETTINGS.keys } },
       'a saved profile without `keys` (before 0.2.0) gets the default key map (test/ui/feedback5-hotkeys.test.js)');
-    // 显示其他玩家的皮肤 (docs/SKINS.md): on by default, and off only when the profile says so
-    assert.equal(DEFAULT_SETTINGS.otherSkins, true);
-    assert.equal(sanitizeSettings({ bgm: 0.5 }).otherSkins, true, 'a profile saved before the switch draws other players\' skins');
-    assert.equal(sanitizeSettings({ otherSkins: false }).otherSkins, false);
-    assert.equal(sanitizeSettings({ otherSkins: 'no' }).otherSkins, true, 'only `false` turns it off (the renderer reads it the same way)');
+    assert.equal(sanitizeSettings({ arknightsCursor: true }).arknightsCursor, true);
+    assert.equal(sanitizeSettings({ operatorFocusZoom: false }).operatorFocusZoom, false);
+    assert.equal(sanitizeSettings({ operatorFocusZoom: 'false' }).operatorFocusZoom, true);
+    assert.equal(sanitizeSettings({ arknightsCursor: 'true' }).arknightsCursor, false);
     assert.equal(sanitizeSettings({ bgm: 0.5 }).voice, DEFAULT_SETTINGS.voice, 'a saved profile without `voice` gets the default');
     // 语音语言: 中文 by default. en / kr are dubs (0.3.0); anything else, including the per-operator 'native', stays 中文.
     assert.equal(DEFAULT_SETTINGS.voiceLang, 'cn');
     assert.equal(DEFAULT_SETTINGS.voiceNative, false);
     assert.equal(sanitizeSettings({ bgm: 0.5 }).voiceLang, 'cn');
     assert.equal(sanitizeSettings({ bgm: 0.5 }).voiceNative, false, 'a profile saved before the switch stays off');
-    assert.equal(DEFAULT_SETTINGS.combatMetrics, false);
-    assert.equal(sanitizeSettings({ bgm: 0.5 }).combatMetrics, false, 'a profile saved before 作战统计 stays off');
+    assert.equal(DEFAULT_SETTINGS.combatMetrics, true, '作战统计 is on by default (2026-10-16)');
+    assert.equal(sanitizeSettings({ bgm: 0.5 }).combatMetrics, true, 'a profile saved before 作战统计 gets the default');
     assert.equal(sanitizeSettings({ combatMetrics: true }).combatMetrics, true);
+    assert.equal(sanitizeSettings({ combatMetrics: false }).combatMetrics, false, 'an explicit off is respected');
     // 官方特效 (0.3.0): 'auto' by default (完整 on a desktop, 精简 on a touch device); unknown values fall back to it
     assert.equal(DEFAULT_SETTINGS.officialFx, 'auto');
     assert.equal(sanitizeSettings({ bgm: 0.5 }).officialFx, 'auto', 'a profile saved before 官方特效 gets the default');
     for (const v of ['off', 'lite', 'full', 'auto']) assert.equal(sanitizeSettings({ officialFx: v }).officialFx, v);
     assert.equal(sanitizeSettings({ officialFx: 'ultra' }).officialFx, 'auto');
-    assert.equal(sanitizeSettings({ combatMetrics: 'yes' }).combatMetrics, false, 'a non-boolean stays off');
+    assert.equal(sanitizeSettings({ combatMetrics: 'yes' }).combatMetrics, true, 'a non-boolean falls back to the default');
     assert.equal(sanitizeSettings({ voiceLang: 'jp' }).voiceLang, 'jp');
     assert.equal(sanitizeSettings({ voiceLang: 'en' }).voiceLang, 'en');
     assert.equal(sanitizeSettings({ voiceLang: 'kr' }).voiceLang, 'kr');
@@ -751,6 +783,57 @@ describe('keyboard & settings', () => {
     for (const bad of ['native', 'JP', 'ja', 1, null]) assert.equal(sanitizeSettings({ voiceLang: bad }).voiceLang, 'cn', String(bad));
     assert.equal(sanitizeSettings({ bgm: 0.333 }).bgm, 0.33);
     assert.equal(sanitizeSettings({ quality: 'low' }).quality, 'low');
+    assert.equal(sanitizeSettings({ preload: true }).preloadOptional, true, 'profiles without a scope select both tiers by default');
+    assert.equal(sanitizeSettings({ preloadOptional: true }).preloadOptional, true);
+    assert.equal(sanitizeSettings({ preloadOptional: false }).preloadOptional, false, 'an explicit saved opt-out is preserved');
+    assert.equal(sanitizeSettings({}).preloadVoices, true);
+    assert.equal(sanitizeSettings({ preloadOptional: false }).preloadVoices, false, 'migrate an older audio opt-out');
+    assert.equal(sanitizeSettings({ preloadOptional: false, preloadVoices: true }).preloadVoices, true, 'voice preload is independent');
+    assert.equal(sanitizeSettings({ preloadOptional: true, preloadVoices: false }).preloadVoices, false);
+    assert.equal(sanitizeSettings({ preloadOptional: 'true' }).preloadOptional, true, 'invalid values fall back to the default');
+    // 干员皮肤预载 (custom_docs/SKINS.md): the outfits equipped in 干员调配 are what the preload follows, so there is no id
+    // list in the settings to validate. The box sits in the optional tier's header; 默认全预载, so it defaults to on.
+    assert.equal(DEFAULT_SETTINGS.preloadSkins, true);
+    assert.equal(sanitizeSettings({ preloadSkins: true }).preloadSkins, true);
+    assert.equal(sanitizeSettings({ preloadSkins: false }).preloadSkins, false, 'an explicit saved opt-out is preserved');
+    for (const bad of ['picked', 'all', 'true', 1, null, []]) assert.equal(sanitizeSettings({ preloadSkins: bad }).preloadSkins, DEFAULT_SETTINGS.preloadSkins, String(bad));
+    // 官方特效 (docs/design/vfx-format.md): its own box beside 皮肤 in the same header — the biggest optional set after
+    // skins (~185 MiB), and never implied by 额外资源 in either direction.
+    assert.equal(DEFAULT_SETTINGS.preloadFx, true);
+    assert.equal(sanitizeSettings({ preloadFx: true }).preloadFx, true);
+    assert.equal(sanitizeSettings({ preloadFx: false }).preloadFx, false, 'an explicit saved opt-out is preserved');
+    for (const bad of ['all', 'true', 1, null, []]) assert.equal(sanitizeSettings({ preloadFx: bad }).preloadFx, DEFAULT_SETTINGS.preloadFx, String(bad));
+    assert.equal(sanitizeSettings({ bgm: 0.5 }).preloadFx, true, 'a profile saved before 官方特效 preloads it');
+    // 全部皮肤 (custom_docs/SKINS.md): a second switch — the master still gates it, and it is never saved as a key list.
+    assert.equal(DEFAULT_SETTINGS.preloadSkinsAll, false);
+    assert.equal(sanitizeSettings({ preloadSkinsAll: true }).preloadSkinsAll, true);
+    assert.equal(sanitizeSettings({ preloadSkinsAll: false }).preloadSkinsAll, false);
+    for (const bad of ['all', 'true', 1, null, []]) assert.equal(sanitizeSettings({ preloadSkinsAll: bad }).preloadSkinsAll, false, String(bad));
+    // 帧率上限 (frameRate.js): 0 = uncapped — a profile saved before it, or any other value, stays uncapped
+    assert.equal(sanitizeSettings({ quality: 'low' }).fpsLimit, 0, 'older saved settings remain uncapped');
+    for (const limit of [0, 30, 60, 120]) assert.equal(sanitizeSettings({ fpsLimit: limit }).fpsLimit, limit);
+    for (const limit of [-30, 1, 45, 240, Infinity, NaN, '30', null]) assert.equal(sanitizeSettings({ fpsLimit: limit }).fpsLimit, 0);
+  });
+  test('fullscreen wake lock is opt-in and accepts only boolean saved values', () => {
+    assert.equal(DEFAULT_SETTINGS.fullscreenWakeLock, false);
+    for (const profile of [null, undefined, {}, { bgm: 0.5 }, { fullscreenWakeLock: undefined }]) {
+      assert.equal(sanitizeSettings(profile).fullscreenWakeLock, false);
+    }
+    for (const value of [true, false]) assert.equal(sanitizeSettings({ fullscreenWakeLock: value }).fullscreenWakeLock, value);
+    for (const value of ['true', 1, null, {}, []]) assert.equal(sanitizeSettings({ fullscreenWakeLock: value }).fullscreenWakeLock, false);
+  });
+  test('the old combat wake lock preference never enables fullscreen wake lock', () => {
+    assert.equal(Object.hasOwn(DEFAULT_SETTINGS, 'screenWakeLock'), false);
+    for (const screenWakeLock of [true, false]) {
+      const migrated = sanitizeSettings({ screenWakeLock });
+      assert.equal(migrated.fullscreenWakeLock, false);
+      assert.equal(Object.hasOwn(migrated, 'screenWakeLock'), false);
+      for (const fullscreenWakeLock of [true, false, undefined, null, 'true', 1]) {
+        const settings = sanitizeSettings({ screenWakeLock, fullscreenWakeLock });
+        assert.equal(settings.fullscreenWakeLock, fullscreenWakeLock === true);
+        assert.equal(Object.hasOwn(settings, 'screenWakeLock'), false);
+      }
+    }
   });
 });
 

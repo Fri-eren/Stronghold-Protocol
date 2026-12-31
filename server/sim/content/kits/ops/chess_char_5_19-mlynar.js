@@ -2,10 +2,11 @@
 // Conventions of the tier-5 kits: ../shared/tier5.js; kit contract and rules: ../README.md.
 
 import {
-  num, on, inRange, talent, skillGrid, batPct, mods, inFaction, isOp, selectedId, lazySkills, skillRange, leaderOf,
+  num, on, inRange, talent, skillGrid, batPct, mods, inFaction, isOp, selectedId, lazySkills, leaderOf,
   whileOn, permBuff,
 } from '../shared/tier5.js';
-import { byEnemyAttack } from '../shared/tier1.js';
+import { installInjuryAura } from '../shared/injury.js';
+import { damageAttackType, isHpLoss } from '../../../attack.js';
 
 /** 玛恩纳 游侠 "周围存在3名及以上敌人" radius (8-neighbourhood). */
 const AROUND_RADIUS = 1.5;
@@ -27,6 +28,10 @@ export default {
   chess_char_5_19_a: (bb, chess, def) => {
     const t0 = talent(chess, 0), t1 = talent(chess, 1);
     const sid = selectedId(chess, def);
+    const grid = skillGrid(chess, def);
+    // Third-season records omit the skill strategy. Use the older records' rules when none is supplied.
+    const dataRule = def?.skill?.trigger?.rule ?? 'DEFAULT';
+    const fallbackTrigger = (rule, range = null) => dataRule === 'DEFAULT' ? { rule, grid: range } : undefined;
     const up = num(bb.trait_up, 1), perKill = num(bb.per_kill_reduce);
     // S3: the trait bonus = ramp × trait_up + per_kill_reduce × kills, ≥ 0 — the trait's own ramp buff stays, the
     // difference goes into `mlynar:traitUp` (negative once the kills take the bonus below the ramp)
@@ -46,23 +51,33 @@ export default {
     const ownKills = (battle, unit, onKill, onAttack = null) => {
       const hit = new Set();
       battle.on('damaged', (c) => {
-        if (c.source === unit && (c.dmg?.isAttack || (c.dmg?.tags || []).includes('mlynarOwn'))) hit.add(c.target);
+        const dmg = c.dmg, parent = dmg?.origin, tags = dmg?.tags || [];
+        const own = !isHpLoss(dmg) && (c.source === unit && (dmg?.isAttack || tags.includes('mlynarOwn'))
+          || c.credit === unit && parent && !tags.includes('mlynarMark') && (parent.isAttack || parent.tags?.includes('mlynarOwn')));
+        if (own) hit.add(c.target);
+        // A nested reflection/another operator's mark is not carried damage of his attack.
+        else if ((c.credit === unit && parent) || (c.source === unit && (tags.includes('reflect') || tags.includes('mlynarMark')))) hit.delete(c.target);
       }, { owner: unit, priority: 1000 });
       battle.on('kill', (c) => { if (c.killer === unit && hit.has(c.victim) && c.victim.side === 'enemy' && unit.skill?.active) onKill(c.victim); }, { owner: unit });
       battle.on('attack', (c) => { if (c.attacker !== unit) return; hit.clear(); if (onAttack) onAttack(); }, { owner: unit });
     };
     return {
       skills: lazySkills({
-        skchr_mlynar_1: () => ({ kind: 'duration', mods: mods({ defPct: num(bb.def) }), attack: { atkScale: num(bb['attack@atk_scale'], 1) } }),
+        skchr_mlynar_1: () => ({
+          kind: 'duration', trigger: fallbackTrigger('SEARCH'), mods: mods({ defPct: num(bb.def) }),
+          attack: { atkScale: num(bb['attack@atk_scale'], 1) },
+        }),
         skchr_mlynar_2: () => ({
           kind: 'duration', mods: mods({ batPct: batPct(bb.base_attack_time, chess) }),
-          targeting: skillRange(chess, def),
+          trigger: fallbackTrigger('ACTIVE_RANGE', grid),
+          targeting: grid ? { rangeGrid: grid } : undefined,
           attack: { atkScale: num(bb['attack@atk_scale'], 1), hits: 2 },
         }),
       }),
       skill: {
         kind: 'duration',
-        targeting: { ...(skillGrid(chess, def) ? { rangeGrid: skillGrid(chess, def) } : {}), canHitFly: true },
+        trigger: fallbackTrigger('CUSTOM_RANGE', grid),
+        targeting: { ...(grid ? { rangeGrid: grid } : {}), canHitFly: true },
         attack: { atkScale: num(bb['attack@atk_scale'], 1), maxTargets: Math.max(1, num(bb['attack@max_target'], 1)) },
         onStart({ battle, unit }) {
           unit.mem.mlyUp = true; unit.mem.mlyKills = 0; unit.mem.mlyPending = 0;
@@ -84,14 +99,20 @@ export default {
           permBuff(battle, unit, 'mlynar:unmoved', { taunt: num(t1.taunt_level) });
           const scale = num(t1.atk_scale);
           if (!(scale > 0)) return;
-          battle.on('damaged', (c) => {
-            const a = c.target, src = c.source;
-            // the official mlynar_t_2[inverse] (ON_TAKE_DAMAGE, InverseDamage from an enemy source): every enemy damage instance
-            // a Kazimierz operator takes, not its attacks only (tier1 byEnemyAttack)
-            if (a.side !== 'ally' || !isOp(a) || !isKazimierz(a) || !byEnemyAttack(c) || !src.alive) return;
-            if (!on(unit) || leaderOf(battle, unit) !== unit) return;
-            battle.dealDamage(unit, src, { amount: unit.s.atk * scale, type: 'true', canDodge: false, tags: ['talent', 'reflect'] });
-          }, { owner: unit });
+          installInjuryAura(battle, unit, {
+            key: `mlynar:reflection:${unit.id}`,
+            // [ASSUMED] Retain the project's first living same-operator source policy for duplicate providers.
+            covers: target => on(unit) && leaderOf(battle, unit) === unit && on(target)
+              && target.side === 'ally' && isOp(target) && isKazimierz(target),
+            effect: { observeInjury(c) {
+              const src = c.source;
+              if (!on(unit) || leaderOf(battle, unit) !== unit || src?.side !== 'enemy' || !src.alive) return;
+              // [ASSUMED] InverseDamage's hidden cancellation defaults remain unverified; retain no dodge.
+              battle.dealDamage({ source: unit, target: src, amount: unit.s.atk * scale, type: 'true',
+                attackType: 'NORMAL', applyWay: 'NONE', calculation: 'precomputed', dodgeMode: 'ignore',
+                ignoreSelect: true, tags: ['talent', 'reflect'] });
+            } },
+          });
         } },
       ],
       install(battle, unit) {
@@ -119,13 +140,20 @@ export default {
         });
         const extra = num(bb.atk_scale);
         if (!(extra > 0)) return;
-        battle.on('damaged', (c) => {
-          const src = c.source, e = c.target;
-          if (!src || src.side !== 'ally' || !isOp(src) || !isKazimierz(src) || !c.dmg?.isAttack || c.type === 'element') return;
-          if (e.side !== 'enemy' || !e.alive || !unit.skill?.active || !on(unit) || !inRange(unit, e)) return;
-          const tags = src === unit ? ['skill', 'mlynarMark', 'mlynarOwn'] : ['skill', 'mlynarMark'];
-          battle.dealDamage(unit, e, { amount: unit.s.atk * extra, type: 'true', canDodge: false, isSkill: true, tags });
-        }, { owner: unit });
+        installInjuryAura(battle, unit, {
+          key: `mlynar:mark:${unit.id}`, targets: () => battle.enemies,
+          covers: target => on(unit) && unit.skill?.active && target.side === 'enemy' && on(target) && inRange(unit, target),
+          effect: { observeInjury(c) {
+            const src = c.source, e = c.target;
+            if (!on(unit) || !unit.skill?.active || !e.alive || !inRange(unit, e)
+              || src?.side !== 'ally' || !isOp(src) || !isKazimierz(src)
+              || !['NORMAL', 'SPLASH'].includes(damageAttackType(c.dmg))) return;
+            const tags = src === unit && c.dmg.isAttack ? ['skill', 'mlynarMark', 'mlynarOwn'] : ['skill', 'mlynarMark'];
+            battle.dealDamage({ source: unit, target: e, amount: unit.s.atk * extra, type: 'true',
+              attackType: 'ADDITION', applyWay: 'NONE', calculation: 'precomputed', isSkill: true,
+              origin: c.dmg, tags });
+          } },
+        });
       },
     };
   },

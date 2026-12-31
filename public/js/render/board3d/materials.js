@@ -199,11 +199,6 @@ export function gateMaterial(THREE, map, { additive = true, tint = [1, 1, 1] } =
   return m;
 }
 
-/** Additive emissive strips (the cyan field edge); `map` = a dash pattern (alpha). */
-export function glowMaterial(THREE, map, color = 0x39d6ff) {
-  return new THREE.MeshBasicMaterial({ map, color, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: false, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 });
-}
-
 // ---- animated special terrain (ShaderMaterials, own cheap lighting) -------------------------------------------
 
 const TERRAIN_VERT = [
@@ -531,7 +526,9 @@ export function sceneMaterial(THREE, o, focus) {
       '    lit += toDisplay(texture2D(uEmissionMap, vUv).rgb) * uEmissionColor;',
       '  #endif',
       '  vec3 c = toLinear(clamp(lit, 0.0, 1.0));',
-      '  gl_FragColor = vec4(c * focusMask(vWorld.xy), a.a);',
+      // Opaque/cutout materials can store surface data in albedo alpha (not opacity),
+      // notably Standard-Ice. Preserve opacity when compositing the WebGL canvas.
+      `  gl_FragColor = vec4(c * focusMask(vWorld.xy), ${blend === 'blend' ? 'a.a' : '1.0'});`,
       '  #include <colorspace_fragment>',
       '}',
     ].join('\n'),
@@ -819,23 +816,6 @@ export function environmentMap(THREE, renderer) {
   // disposes this texture, so destroy does not dispose the texture a second time.
   rt.texture.userData.pmremTarget = rt;
   return rt.texture;
-}
-
-/** Canvas texture of a dash pattern (cyan field edge). */
-export function dashTexture(THREE) {
-  if (typeof document === 'undefined') return null;
-  const c = document.createElement('canvas');
-  c.width = 128; c.height = 8;
-  const g = c.getContext('2d');
-  g.clearRect(0, 0, 128, 8);
-  const grad = g.createLinearGradient(0, 0, 0, 8);
-  grad.addColorStop(0, 'rgba(255,255,255,0)'); grad.addColorStop(0.5, 'rgba(255,255,255,1)'); grad.addColorStop(1, 'rgba(255,255,255,0)');
-  g.fillStyle = grad;
-  for (let x = 2; x < 128; x += 32) g.fillRect(x, 0, 26, 8);
-  const t = new THREE.CanvasTexture(c);
-  t.wrapS = THREE.RepeatWrapping;
-  t.colorSpace = THREE.SRGBColorSpace;
-  return t;
 }
 
 /** Soft radial falloff texture (contact shadow of the island on the background, glow cards). */

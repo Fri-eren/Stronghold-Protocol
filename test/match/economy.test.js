@@ -298,3 +298,31 @@ test('solo prep and 机变 are untimed', () => {
   assert.equal(ps.personalChoice.id, id, 'no separate personal-choice timer');
   h.m.dispose();
 });
+
+test('a purchase that cannot create its piece refunds the money and offers the slot again', () => {
+  const h = makeMatch({ mode: 'solo', difficulty: 'NORMAL', seed: 11 }).start();
+  h.toPrep(1);
+  const ps = h.ps('p_0');
+  const idx = ps.shop.slots.findIndex((s) => s && s.kind === 'chess' && !s.sold);
+  assert.ok(idx >= 0, 'a chess slot is on offer');
+  const slot = ps.shop.slots[idx];
+  const price = ps.priceOf(slot);
+  ps.funds = price + 7;
+  const handBefore = ps.hand.filter(Boolean).length;
+  // a content failure inside the gain: the piece never appears
+  const real = ps.acquireChess;
+  ps.acquireChess = () => { throw new Error('boom'); };
+  const res = ps.buy(idx);
+  assert.equal(res.error, ERR.INTERNAL, JSON.stringify(res));
+  assert.equal(ps.funds, price + 7, 'the money is back');
+  assert.equal(slot.sold, false, 'the slot is on offer again');
+  assert.equal(ps.hand.filter(Boolean).length, handBefore, 'nothing appeared in the hand');
+  assert.equal(ps.stats.gold, 0, 'the payment is not counted as spent');
+  // …and the same purchase works once the gain does
+  ps.acquireChess = real;
+  assert.deepEqual(ps.buy(idx), { ok: true });
+  assert.equal(ps.funds, 7, 'paid exactly once');
+  assert.equal(slot.sold, true);
+  assert.equal(ps.hand.filter(Boolean).length, handBefore + 1, 'the piece is in the hand');
+  h.m.dispose();
+});

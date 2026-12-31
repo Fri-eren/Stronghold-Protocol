@@ -1,0 +1,267 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow,noarchive">
+<title>管理控制台 · 卫戍协议</title>
+<link rel="stylesheet" href="/admin/app.css">
+<script src="/admin/app.js" defer></script>
+</head>
+<body>
+<div class="wrap">
+
+  <!-- 登录：只接受 SP_ACCOUNT_ADMIN_TOKEN，成功后才落一个 HttpOnly 会话 cookie。 -->
+  <section id="login-view" class="login" hidden>
+    <header class="login__head">
+      <h1>账号管理</h1>
+      <p class="muted">卫戍协议：盟约 · 管理控制台</p>
+    </header>
+    <form id="login-form" class="login__form" autocomplete="off">
+      <label for="token">管理令牌 <span class="muted">SP_ACCOUNT_ADMIN_TOKEN</span></label>
+      <input id="token" name="token" type="password" spellcheck="false" autocomplete="off"
+             placeholder="粘贴服务端设置的那串令牌" required>
+      <button id="login-button" type="submit" class="primary">进入</button>
+      <p id="login-error" class="error" role="alert" hidden></p>
+    </form>
+    <p class="hint">令牌只用于换取本页的登录状态，不写入地址栏或页面存储；登录 cookie 为 HttpOnly，脚本读不到。连续输错会被暂时限制。</p>
+  </section>
+
+  <!-- 管理：账号 tab（搜索、封禁 / 解封、改密码、删除 + 审计）与公告 tab。 -->
+  <section id="admin-view" hidden>
+    <header class="topbar">
+      <div class="topbar__title">
+        <h1>管理控制台</h1>
+        <span id="account-total" class="pill">…</span>
+      </div>
+      <div class="topbar__actions">
+        <button id="refresh" type="button" class="ghost">刷新</button>
+        <button id="logout" type="button" class="ghost danger-text">退出登录</button>
+      </div>
+    </header>
+
+    <nav class="tabs" role="tablist" aria-label="管理分类">
+      <button id="tab-accounts" type="button" class="tab tab--active" role="tab" aria-selected="true">账号</button>
+      <button id="tab-players" type="button" class="tab" role="tab" aria-selected="false">在线玩家</button>
+      <button id="tab-announcement" type="button" class="tab" role="tab" aria-selected="false">公告</button>
+    </nav>
+
+    <section id="accounts-panel">
+      <div class="toolbar">
+        <form id="search-form" class="search" autocomplete="off">
+          <input id="query" type="search" placeholder="搜索 QQ 号、名字、名字#编号、编号或 ID" maxlength="128">
+          <button type="submit">搜索</button>
+        </form>
+        <span id="session-expiry" class="muted small"></span>
+      </div>
+
+      <div class="table-wrap">
+        <table id="accounts">
+          <thead>
+            <tr>
+              <th class="col-player">玩家</th>
+              <th>QQ</th>
+              <th>状态</th>
+              <th>在线</th>
+              <th>注册</th>
+              <th>最后登录</th>
+              <th class="col-actions">操作</th>
+            </tr>
+          </thead>
+          <tbody id="account-rows"></tbody>
+        </table>
+        <p id="empty" class="empty" hidden>没有匹配的账号。</p>
+      </div>
+
+      <div class="pager">
+        <button id="prev" type="button" class="ghost">上一页</button>
+        <span id="page-info" class="muted small"></span>
+        <button id="next" type="button" class="ghost">下一页</button>
+      </div>
+
+      <section class="audit">
+        <header class="audit__head">
+          <h2>操作记录</h2>
+          <button id="audit-refresh" type="button" class="ghost small">刷新记录</button>
+        </header>
+        <ul id="audit-list" class="audit__list"></ul>
+        <p id="audit-empty" class="empty" hidden>还没有管理操作。</p>
+      </section>
+    </section>
+
+    <section id="players-panel" hidden>
+      <header class="panel-head">
+        <h2>在线玩家</h2>
+        <span id="player-total" class="pill">…</span>
+      </header>
+      <p class="muted small">包含游客和已登录账号，只显示当前有连接的会话。踢出只断开连接，不是封禁；游客可以重新进入。</p>
+      <div class="table-wrap">
+        <table id="players">
+          <thead>
+            <tr>
+              <th>玩家</th>
+              <th>类型</th>
+              <th>ID</th>
+              <th>IP</th>
+              <th>房间</th>
+              <th>最后活动</th>
+              <th class="col-actions">操作</th>
+            </tr>
+          </thead>
+          <tbody id="player-rows"></tbody>
+        </table>
+        <p id="players-empty" class="empty" hidden>当前没有在线玩家。</p>
+      </div>
+
+      <section class="ipbans">
+        <header class="ipbans__head">
+          <h3>IP 封禁 <span id="ipban-total" class="pill">…</span></h3>
+          <button id="ipban-refresh" type="button" class="ghost small">刷新</button>
+        </header>
+        <p class="muted small">这里同时显示手动封禁和公开接口/升级防护自动加入的 IP。解除后立即恢复访问。</p>
+        <ul id="ipban-list" class="ipban__list"></ul>
+        <p id="ipban-empty" class="empty" hidden>还没有 IP 封禁。</p>
+      </section>
+    </section>
+
+    <section id="announcement-panel" hidden>
+      <header class="panel-head">
+        <h2>游戏内公告</h2>
+        <span id="ann-source" class="pill">…</span>
+      </header>
+      <p id="ann-status" class="muted small"></p>
+      <p id="ann-warning" class="warning small" hidden></p>
+
+      <form id="ann-form" class="ann-form" autocomplete="off">
+        <label class="check"><input id="ann-enabled" type="checkbox"> 启用公告</label>
+        <label for="ann-title">标题 <span class="muted">1–80 字</span></label>
+        <input id="ann-title" type="text" maxlength="80" placeholder="例如：维护公告">
+        <label for="ann-text">正文 <span class="muted">1–2000 字，支持换行</span></label>
+        <textarea id="ann-text" rows="6" maxlength="2000" placeholder="服务器将于今晚 23:00 维护，请提前结束模拟。"></textarea>
+        <div class="ann-row">
+          <div>
+            <label for="ann-mode">显示方式</label>
+            <select id="ann-mode">
+              <option value="once">关闭后不再显示</option>
+              <option value="visit">每次刷新都显示</option>
+            </select>
+          </div>
+          <div>
+            <label for="ann-expires">到期时间 <span class="muted">本地时间</span></label>
+            <input id="ann-expires" type="datetime-local">
+          </div>
+        </div>
+        <label id="ann-replace-wrap" class="check warning-text" hidden>
+          <input id="ann-replace" type="checkbox"> 我确认用这条公告覆盖当前的 announcements 日程
+        </label>
+        <p id="ann-error" class="error" hidden></p>
+        <div class="dialog__actions">
+          <button id="ann-disable" type="button" class="ghost danger-text">立即撤下</button>
+          <button id="ann-save" type="submit" class="primary">保存公告</button>
+        </div>
+      </form>
+
+      <section class="ann-list">
+        <header class="ann-list__head">
+          <h3>公告列表 <span class="muted small">最新在前 · 可编辑或删除</span></h3>
+          <button id="ann-new" type="button" class="ghost">＋ 新建公告</button>
+        </header>
+        <p id="ann-entry-hint" class="muted small" hidden></p>
+        <table class="ann-table">
+          <thead><tr><th>发布时间</th><th>标题</th><th>状态</th><th></th></tr></thead>
+          <tbody id="ann-entries"><tr><td colspan="4" class="muted small">加载中…</td></tr></tbody>
+        </table>
+      </section>
+
+      <section class="ann-current">
+        <h3>当前生效</h3>
+        <p id="ann-current" class="muted small">—</p>
+        <p id="ann-delivery" class="muted small"></p>
+      </section>
+    </section>
+  </section>
+</div>
+
+<!-- 封禁 -->
+<dialog id="ban-dialog" class="dialog">
+  <form method="dialog" id="ban-form">
+    <h2>封禁 <span id="ban-name" class="accent"></span></h2>
+    <p class="muted small">封禁会立即断开该账号的在线会话，旧登录状态一并失效。</p>
+    <label for="ban-days">时长</label>
+    <select id="ban-days">
+      <option value="1">1 天</option>
+      <option value="3">3 天</option>
+      <option value="7" selected>7 天</option>
+      <option value="30">30 天</option>
+      <option value="0">永久</option>
+    </select>
+    <label for="ban-reason">原因 <span class="muted">玩家登录时能看到，可留空</span></label>
+    <input id="ban-reason" type="text" maxlength="200" placeholder="例如：使用外挂 / 恶意刷屏">
+    <div class="dialog__actions">
+      <button id="ban-cancel" type="button" class="ghost">取消</button>
+      <button id="ban-confirm" type="submit" class="primary danger">封禁</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- 重置密码 -->
+<dialog id="password-dialog" class="dialog">
+  <form method="dialog" id="password-form">
+    <h2>重置密码 <span id="password-name" class="accent"></span></h2>
+    <p class="muted small">重置后该账号的在线会话会断开。留空则生成一个一次性密码。</p>
+    <label for="password-custom">新密码 <span class="muted">6–64 个字符，留空自动生成</span></label>
+    <input id="password-custom" type="text" maxlength="64" autocomplete="off" placeholder="留空自动生成">
+    <div id="password-result" class="result" hidden>
+      <p class="small">新密码（只显示这一次，请立即复制给玩家）：</p>
+      <div class="result__row">
+        <code id="password-value"></code>
+        <button id="password-copy" type="button" class="ghost small">复制</button>
+      </div>
+    </div>
+    <div class="dialog__actions">
+      <button id="password-close" type="button" class="ghost">关闭</button>
+      <button id="password-confirm" type="submit" class="primary">重置</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- 删除 -->
+<dialog id="delete-dialog" class="dialog">
+  <form method="dialog" id="delete-form">
+    <h2>删除账号</h2>
+    <p>这会永久删除账号记录（QQ 号将可以重新注册），无法撤销。要封禁请用「封禁」。</p>
+    <label for="delete-confirm">输入 <code id="delete-target" class="accent"></code> 确认</label>
+    <input id="delete-confirm" type="text" autocomplete="off" spellcheck="false">
+    <div class="dialog__actions">
+      <button id="delete-cancel" type="button" class="ghost">取消</button>
+      <button id="delete-submit" type="submit" class="primary danger">永久删除</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- 封禁 IP -->
+<dialog id="ipban-dialog" class="dialog">
+  <form method="dialog" id="ipban-form">
+    <h2>封禁 IP <span id="ipban-target" class="accent"></span></h2>
+    <p class="muted small">会立即断开该 IP 的在线会话，并阻止之后的页面、API 和 WebSocket 连接。同一 NAT / 出口 IP 后的玩家会一起被挡住；这是永久或按时限的网络封禁，不是账号封禁。</p>
+    <label for="ipban-duration">时长</label>
+    <select id="ipban-duration">
+      <option value="3600000">1 小时</option>
+      <option value="21600000">6 小时</option>
+      <option value="86400000" selected>1 天</option>
+      <option value="604800000">7 天</option>
+      <option value="2592000000">30 天</option>
+      <option value="0">永久</option>
+    </select>
+    <label for="ipban-reason">原因 <span class="muted">玩家看不到，可留空</span></label>
+    <input id="ipban-reason" type="text" maxlength="200" placeholder="例如：恶意刷屏 / 攻击">
+    <div class="dialog__actions">
+      <button id="ipban-cancel" type="button" class="ghost">取消</button>
+      <button id="ipban-submit" type="submit" class="primary danger">封禁 IP</button>
+    </div>
+  </form>
+</dialog>
+
+<div id="toast" class="toast" role="status" hidden></div>
+</body>
+</html>

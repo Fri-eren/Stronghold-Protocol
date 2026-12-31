@@ -1,0 +1,29 @@
+{
+  "season": "act3autochess@V3_1",
+  "source": "干员数据/operators.json",
+  "sourceMeta": {
+    "source": "Arknights CN client 79.2.0 · activity_table(autoChessData) + character_table",
+    "season": "act3autochess@V3_1",
+    "generatedAt": "2026-11-09T16:25:32.248Z",
+    "operators": 143,
+    "bonds": 26,
+    "garrisons": 335,
+    "wiki": {
+      "source": "PRTS (prts.wiki)",
+      "merged": 143,
+      "fetchedAt": "2026-11-09T16:30:22.686Z"
+    },
+    "ranges": {
+      "source": "Arknights CN client character_table.phases[].rangeId → range_table.grids",
+      "wiki": "PRTS 干员页「攻击范围」节（干员数据/wiki/*.txt）",
+      "correctedAt": "2026-11-13T03:00:45+08:00",
+      "rangeIdCorrected": 27,
+      "detail": "干员数据/s3_ranges.json"
+    }
+  },
+  "operators": 143,
+  "matched": 143,
+  "skillsChecked": 360,
+  "mismatches": [],
+  "sourceGaps": []
+}

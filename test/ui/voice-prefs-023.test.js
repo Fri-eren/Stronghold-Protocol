@@ -35,6 +35,7 @@ test('voiceLangFor with a manifest: own choice, then 本土语言, then the glob
   assert.equal(voiceLangFor(a, 'jp', { [a]: 'kr' }, { audio, native: true }), 'native', 'a choice whose tree is missing falls through to 本土语言');
   assert.equal(voiceLangFor(a, 'en', {}, { audio, native: true }), 'native', '本土语言 beats the global dub');
   assert.equal(voiceLangFor(a, 'en', {}, { audio }), 'en', 'the global dub when the switch is off and there is no own choice');
+  assert.equal(voiceLangFor(a, 'jp', {}, { audio: { ...audio, voiceNative: {} }, native: true }), 'jp');
   assert.equal(voiceLangFor(b, 'en', {}, { audio }), 'cn', 'a global dub this operator lacks falls back to 中文');
   assert.equal(voiceLangFor(b, 'jp', {}, { audio, native: true }), 'cn', 'no native tree and no JP tree: 中文');
   assert.equal(voiceLangFor(a, 'en', { [a]: 'jp' }), 'jp', 'without audio the old cn/jp rule stands, and en is not a global');

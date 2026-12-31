@@ -17,9 +17,8 @@
 // Client-side combat (DESIGN §14) helpers:
 //   HeadlessJob / runHeadless(battle)      step a battle to its end — in wall-clock-bounded slices (bots, takeovers
 //                                          under a real scheduler) or at once (verification, virtual time) — and keep a
-//                                          progress timeline [[gt, killed, total, resolved]] for the teammates' waiting UI
-//                                          (联防: a 5th element — left = spec.js uniteLeft, the leakers'
-//                                          enemies still standing, for their live counter; user playtest #6 item 7).
+//                                          progress timeline [[gt, killed, total, resolved, counter?]] for the HUD
+//                                          (counted leaks in normal fields, per-leaker remaining enemies in 联防).
 //                                          `resolved` = the HUD capsule's numerator (Battle.resolved), sampled on the
 //                                          field clock: a server-run / bot field has no authority reporting b.progress
 //   HeadlessPacer                          real-time pacing of a dynamic set of server-run battles without snapshots
@@ -28,14 +27,14 @@
 //   specBounds(spec, gd) / validateClientResult(spec, result, { gd })
 //                                          a client's b.result is accepted only when it is plausible for its spec;
 //                                          the returned result is rebuilt from whitelisted fields (never the raw object)
-//   uniteBillBounds(spawns, gd)            联防: per leaker, the live ×N clamp — what the escaped wave sent in
-//                                          (keySourceCounts only; settlement bills that same set)
+//   uniteBillBounds(spawns, gd)            联防: per leaker, the most survivors settlement can bill (sent in + the
+//                                          offspring bound) — the live counter's clamp
 //   syntheticResult(players, progress)     stand-in when a boss field's client never reported
 import { TICK, SNAPSHOT_EVERY } from '../sim/constants.js';
 import { layerGainRoom } from '../../shared/constants.js';
-import { uniteLeft } from '../sim/spec.js';
+import { preencode } from '../wireHints.js';
+import { battleProgress, uniteLeft } from '../sim/spec.js';
 import { diyTokenOwner, diyRecordOf } from '../../shared/diy.js';
-import { requiresTraitLayerAuthority } from './operatorTraits.js';
 
 export const MAX_TICKS_PER_INTERVAL = 8;
 export const INTERVAL_MS = 1000 / 30;
@@ -52,9 +51,21 @@ export function maxTicksPerInterval(speed) {
  * Wire frame of a snapshot. Every frame is `{ t: '<type>', …payload }`, so the snapshot's game time (DESIGN §8.2)
  * travels as `gt` (game seconds) — the `t` key is the frame type 'b.snap'. `b.ev` frames carry the same `gt`.
  */
-export function snapFrame(fieldId, snap) {
+export function snapFrame(fieldId, snap, battleId = null) {
   const { t: gt, ...rest } = snap || {};
-  return { ...rest, t: 'b.snap', fieldId, gt: typeof gt === 'number' && Number.isFinite(gt) ? gt : 0 };
+  return { ...rest, t: 'b.snap', fieldId, ...(battleId ? { battleId } : {}), gt: typeof gt === 'number' && Number.isFinite(gt) ? gt : 0 };
+}
+
+const streamIds = new WeakMap();
+
+/** A seat can have several streamed battles in the same round. */
+export function streamBattleId(match, field) {
+  let id = streamIds.get(field);
+  if (!id) {
+    id = `${match.battlePrefix}.${match.round}.${++match._battleSeq}`;
+    streamIds.set(field, id);
+  }
+  return id;
 }
 
 /** Synthetic per-player result used when a field could not run at all (never punishes the player). */
@@ -207,11 +218,15 @@ export class FieldRunner {
     if (!this.emit) return;
     const watchers = this.m.watchersOf(f.fieldId);
     if (!watchers.length) return;
+    const battleId = streamBattleId(this.m, f);
     let snapMsg = null;
-    try { snapMsg = snapFrame(f.fieldId, f.battle.snapshot()); } catch (e) { this.m.reportError(`field ${f.fieldId} snapshot`, e); }
+    try { snapMsg = snapFrame(f.fieldId, f.battle.snapshot(), battleId); } catch (e) { this.m.reportError(`field ${f.fieldId} snapshot`, e); }
     const time = Number(f.battle.time);
     const gt = snapMsg ? snapMsg.gt : Number.isFinite(time) ? time : 0;
-    const evMsg = ev.length ? { t: 'b.ev', fieldId: f.fieldId, gt, ev } : null;
+    const evMsg = ev.length ? { t: 'b.ev', fieldId: f.fieldId, battleId, gt, ev } : null;
+    // the same frame goes to every watcher of the field: encode once (net.js ENCODED) instead of per watcher
+    if (snapMsg) preencode(snapMsg);
+    if (evMsg) preencode(evMsg);
     for (const pid of watchers) {
       if (evMsg) this.m.sendTo(pid, evMsg);
       if (snapMsg) this.m.sendTo(pid, snapMsg);
@@ -262,8 +277,8 @@ export const CATCHUP_TICKS_PER_INTERVAL = 240;
 const perfNow = () => (globalThis.performance ? globalThis.performance.now() : Date.now());
 
 /**
- * A timeline sample of a battle: [gt, killed, total, resolved], plus — 联防 — the leakers' enemies still standing at
- * index 4 (spec.js uniteLeft; omitted when unknown). `resolved` is the HUD capsule's numerator of that game second
+ * A timeline sample: [gt, killed, total, resolved, counter?], with counted leaks for a normal field or remaining
+ * enemies per leaker for 联防. `resolved` is the HUD capsule's numerator of that game second
  * (Battle.resolved: the field's own scheduled enemies knocked out or leaked) — the server-run / bot fields have no
  * authority that reports b.progress, so the teammates' capsule reads it from here, never from `progress.leaks`.
  */
@@ -271,6 +286,7 @@ export function timelineSample(b) {
   const total = Number(b && b.total) || 0;
   const resolved = Number.isFinite(b && b.resolved) ? Math.max(0, Math.min(total, b.resolved)) : null;
   const s = [Number(b && b.time) || 0, Number(b && b.killed) || 0, total, resolved];
+  if (b?.kind === 'normal') s.push(battleProgress(b).leaks);
   if (b && b.kind === 'unite') {
     let left = null;
     try { left = uniteLeft(b); } catch { left = null; }
@@ -283,7 +299,7 @@ export function timelineSample(b) {
  * A server-run battle stepped to its end, in one go or in wall-clock-bounded slices (a low-power host must not stall
  * its event loop for the ~0.1–1 s a whole battle takes, several times at once when bots fight): `run(budgetMs)` steps
  * until the battle ends (→ true) or the budget is used (→ false; checked every 16 ticks). `timeline` grows while it
- * runs (timelineSample: [gt, killed, total, resolved(, left)] every TIMELINE_EVERY game seconds, then the final state);
+ * runs (timelineSample every TIMELINE_EVERY game seconds, then the final state);
  * `output()` once done gives `{ battle, result, timeline, crashed }`. A throwing battle is force-ended, then replaced by
  * a DeadBattle; the run is bounded by HARD_CAP_SECONDS.
  */
@@ -303,20 +319,20 @@ export class HeadlessJob {
 
   run(budgetMs = Infinity, now = perfNow, control = null) {
     if (this.done) return true;
-    // `control` is a test-match slice (server/match/testTrace.js testSlice). Replay ignores the wall clock.
-    const replaying = !!(control && control.replaying);
-    const timed = !replaying && Number.isFinite(budgetMs);
+    const timed = Number.isFinite(budgetMs);
     const t0 = timed ? now() : 0;
     let b = this.battle;
     try {
       let k = 0;
       while (!b.finished && this.n < this.cap) { // loop-cap: step cap
         b.step();
+        control?.note();
         this.n++;
         k++;
-        if (control) control.note(1);
         if (this.n % this.every === 0) this.timeline.push(timelineSample(b));
-        if ((k & 15) === 0 && !b.finished && (replaying ? control.stop() : timed && now() - t0 >= budgetMs)) return false;
+        if (!b.finished && this.n < this.cap && (control?.replaying
+          ? control.stop()
+          : timed && (k & 15) === 0 && now() - t0 >= budgetMs)) return false;
       }
       if (!b.finished) b.forceEnd('timeout');
     } catch (e) {
@@ -355,7 +371,7 @@ export function runHeadless(battle, opts = {}) {
   return job.output();
 }
 
-/** Timeline sample at game time `gt`: [gt, killed, total, resolved(, left)] of the last sample ≤ gt. */
+/** Timeline sample at game time `gt`: [gt, killed, total, resolved, counter?] of the last sample ≤ gt. */
 export function timelineAt(timeline, gt) {
   if (!Array.isArray(timeline) || !timeline.length) return [0, 0, 0, null];
   let lo = 0, hi = timeline.length - 1;
@@ -645,6 +661,7 @@ export function specBounds(spec, gd = null) {
   const uncountedKeys = new Set();
   let spawnCount = 0;
   let bountyCoins = 0;
+  for (const p of spec?.players || []) bountyCoins += (p.playerEffects || []).filter(e => e.key === 'command' && e.data?.kind === 'treasure').length;
   const sources = new Set();
   for (const s of Array.isArray(spec && spec.spawns) ? spec.spawns : []) {
     if (!s || typeof s.enemyKey !== 'string') continue;
@@ -662,8 +679,8 @@ export function specBounds(spec, gd = null) {
   for (const k of keyCounts.keys()) for (const d of derivedKeys(gd, k)) derived.add(d);
   const maxTotal = spawnCount * 4 + 100;
   // 联防: `${childKey}|${sourcePlayerId}` → how many content-spawned children the enemies that leaker sent in can leave
-  // (offspringPerParent per parent; maxTotal when the data gives no bound) — a reported child must belong to a leaker
-  // whose own enemies can have produced it, including a child marked `uniteRuntime` (which is not billed)
+  // (offspringPerParent per parent; maxTotal when the data gives no bound) — a survivor of a split / summon is billed
+  // only to a leaker whose own enemies can have produced it
   const derivedSourceCounts = new Map();
   for (const s of Array.isArray(spec && spec.spawns) ? spec.spawns : []) {
     if (!s || typeof s.enemyKey !== 'string' || typeof s.sourcePlayerId !== 'string') continue;
@@ -687,6 +704,11 @@ export function specBounds(spec, gd = null) {
     // unit types this player can field: its board's chess / tokens, their summons, and the ownerless summons of
     // bonds / bands (炎佑, 预备干员) — the only names a statistic of a unit created in battle (no board uid) may carry
     const defIds = new Set(gd ? ownerlessSummons(gd) : []);
+    for (const effect of p.playerEffects || []) if (effect.key === 'command' && effect.data?.reserveInput?.chessId) {
+      const id = effect.data.reserveInput.chessId;
+      defIds.add(id);
+      if (gd) for (const token of summonsOf(gd, id)) defIds.add(token);
+    }
     for (const u of Array.isArray(p.units) ? p.units : []) {
       if (!u || !Number.isInteger(u.uid)) continue;
       const defId = u.kind === 'token' ? u.tokenId : u.chessId;
@@ -709,8 +731,8 @@ export function specBounds(spec, gd = null) {
       const v = Number(b && b.layers);
       if (Number.isFinite(v) && v > 0) startLayers.set(id, v);
     }
-    const bonds = gd ? layerBondsOf(p, gd) : null, layerAllow = gd ? layerAllowanceOf(p, gd) : new Map();
-    players.set(p.playerId, { chess, all, names, defIds, bonds, startLayers, layerAllow });
+    players.set(p.playerId, { chess, all, names, defIds, bonds: gd ? layerBondsOf(p, gd) : null, startLayers,
+      bondStates: p.bonds, layerAllow: gd ? layerAllowanceOf(p, gd) : new Map() });
   }
   const round = Number(spec && spec.round) || 0;
   return {
@@ -723,16 +745,16 @@ export function specBounds(spec, gd = null) {
 }
 
 /**
- * 联防: the live ×N clamp — how many of a leaker's enemies the escaped wave sent in (`keySourceCounts` only).
- * Settlement bills that same set (`uniteSurvivors` skips `uniteRuntime` children; player report 2026-10-16, PR #675),
- * so the counter must not use the wider sent + offspring ceiling. Match._uniteLeft (user playtest #6 item 7).
+ * 联防: the most enemies settlement can bill each leaker — what it sent in plus what those enemies can leave behind
+ * (splits / summons within offspringPerParent, maxTotal without a data bound): validateClientResult's (key, leaker)
+ * budgets summed per leaker. Bounds the live counter (Match._uniteLeft; user playtest #6 item 7).
  * @param {object[]} spawns the 联防 spawns (unite.js plan.leaked: { enemyKey, sourcePlayerId, … })
  * @returns {Map<string, number>} leaker id → bound
  */
 export function uniteBillBounds(spawns, gd = null) {
   const B = specBounds({ spawns: Array.isArray(spawns) ? spawns : [] }, gd);
   const out = new Map();
-  for (const [ks, n] of B.keySourceCounts) {
+  for (const [ks, n] of [...B.keySourceCounts, ...B.derivedSourceCounts]) {
     const pid = ks.slice(ks.lastIndexOf('|') + 1);
     if (pid) out.set(pid, (out.get(pid) || 0) + n);
   }
@@ -757,9 +779,7 @@ const sameMods = (a, b) => {
  * spawn are bounded by the total) — boss fields excepted (their leaks cost team LP through b.progress); a leak is
  * `counted: false` only for enemies that never count (data notCountInTotal, countInTotal false, boss / part entries,
  * content spawns); 联防: leaks + never-spawned re-entries per (enemy, leaker) ≤ what that leaker sent in, and a split /
- * summon only on a leaker who sent in its parent, ≤ the parents' data offspring count (offspringPerParent); a leak
- * marked `uniteRuntime` is accepted only through that offspring budget (never the scheduled count budget) and the flag is
- * stored only then, and only on a 联防 spec; per-bond layer
+ * summon only on a leaker who sent in its parent, ≤ the parents' data offspring count (offspringPerParent); per-bond layer
  * gains ≤ 60 + 4·round + what the player's layer 特质 can add to that bond (layerAllowanceOf: their per-battle caps, no
  * flat bound when one is uncapped) and ≤ the room left under BOND_LAYER_CAP (999) from the bond's starting layers, only
  * on bonds the player's lineup / band / effects / items name, none when the spec disables gains; coins ≤ the spawns' bounty coins;
@@ -771,11 +791,10 @@ const sameMods = (a, b) => {
  * neither is complete.
  * @returns {{ ok: true, result: object } | { ok: false, reason: string }}
  */
-export function validateClientResult(spec, raw, { gd = null } = {}) {
+export function validateClientResult(spec, raw, { gd = null, requireActiveLayers = false } = {}) {
   const bad = (reason) => ({ ok: false, reason });
   try {
     if (!spec || !raw || typeof raw !== 'object' || !raw.perPlayer || typeof raw.perPlayer !== 'object') return bad('shape');
-    if (requiresTraitLayerAuthority(spec, gd)) return bad('trait layers require server authority');
     const B = specBounds(spec, gd);
     const bossLike = spec.kind === 'boss' || spec.kind === 'hidden';
     if (!['cleared', 'timeout', 'forced'].includes(raw.reason)) return bad('reason');
@@ -812,7 +831,9 @@ export function validateClientResult(spec, raw, { gd = null } = {}) {
       // `killed` counts every counted knock-out — a runtime split child / summon too — while `total` counts only the
       // enemies the round scheduled, so `killed ≤ total` no longer holds (PR #157 capsule semantics): bound it by
       // maxTotal (the spec's content-spawn allowance) instead, exactly like `total`
-      if (!Number.isInteger(p.killed) || !Number.isInteger(p.total) || p.killed < 0 || p.killed > B.maxTotal || p.total > B.maxTotal) return bad('counts');
+      if (!Number.isInteger(p.killed) || !Number.isInteger(p.total) || p.killed < 0 || p.total < 0 || p.killed > B.maxTotal || p.total > B.maxTotal) {
+        return bad('counts');
+      }
       const leaked = [];
       for (const l of Array.isArray(p.leaked) ? p.leaked : []) {
         if (!l || typeof l.enemyKey !== 'string') return bad('leak');
@@ -839,26 +860,14 @@ export function validateClientResult(spec, raw, { gd = null } = {}) {
         const modsOf = (s) => (s && s.mods ? { ...s.mods } : null);
         const mods = match ? modsOf(match) : parent ? modsOf(parent) : modsOf(src);
         let sourcePlayerId = typeof l.sourcePlayerId === 'string' ? l.sourcePlayerId : null;
-        // set only after a 联防 `uniteRuntime` leak spends the offspring budget below — never copied off another field
-        let keepRuntime = false;
         if (spec.kind === 'unite') {
           if (!sourcePlayerId || !B.sources.has(sourcePlayerId)) sourcePlayerId = src && typeof src.sourcePlayerId === 'string' ? src.sourcePlayerId : null;
-          // whose LP a surviving enemy costs. An unflagged leak spends the wave that leaker sent in, then the offspring
-          // those enemies' data allow (official enemy_database talentBlackboard: DeadSpawn.enemy_key / .cnt).
-          // `uniteRuntime` exempts a runtime child from LP (player report 2026-10-16, PR #675). It must spend only
-          // `takeDerived`: copying the flag after `takeSource` let every scheduled body pay 0 LP. Refuse an impossible
-          // flag so the server re-simulates even with SP_VERIFY=off. Residual [ASSUMED]: this budget cannot prove origin;
-          // a key that is both a scheduled body and another enemy's child (27 such keys in the current tables) can
-          // still be flagged within that offspring cap;
-          // only SP_VERIFY=all closes it.
-          if (l.uniteRuntime === true) {
-            if (!takeDerived(key, sourcePlayerId)) return bad('unite runtime');
-            keepRuntime = true;
-          } else if (!takeSource(key, sourcePlayerId) && !takeDerived(key, sourcePlayerId)) return bad('leak source');
+          // whose LP a surviving enemy costs: never more of (key, leaker) than that leaker sent into the 联防 — or, for a
+          // split / summon, than the enemies that leaker sent in can leave behind
+          if (!takeSource(key, sourcePlayerId) && !takeDerived(key, sourcePlayerId)) return bad('leak source');
         } else if (sourcePlayerId !== pid && !B.players.has(sourcePlayerId)) sourcePlayerId = pid;
         const lpr = finiteIn(l.lpr, 0, 1000) ? l.lpr : 1;
         const e = { enemyKey: key, mods, lpr, sourcePlayerId, tag: src ? (src.tag ?? null) : (typeof l.tag === 'string' ? l.tag : null), counted, spawned: true };
-        if (keepRuntime) e.uniteRuntime = true; // stored only after the derived take succeeded, and only for a 联防 spec
         if (l.boss) e.boss = true;
         leaked.push(e);
       }
@@ -876,6 +885,7 @@ export function validateClientResult(spec, raw, { gd = null } = {}) {
         if (n > 0 && spec.flags && spec.flags.layerGainsEnabled === false) return bad('layers disabled');
         if (gd && typeof gd.bond === 'function' && !gd.bond(bondId)) return bad('bond');
         if (n > 0 && own.bonds && !own.bonds.has(bondId)) return bad('layer bond');
+        if (n > 0 && requireActiveLayers && own.bondStates?.[bondId]?.active !== true) return bad('inactive layer bond');
         if (n > 0) layerGains[bondId] = n;
       }
       const coins = Number(p.coins) || 0;

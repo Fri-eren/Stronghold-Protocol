@@ -38,6 +38,7 @@ export class MatchSettle {
     for (const ps of alive) {
       const r = this.lastResults.get(ps.playerId) || { leaked: [], perfect: true, coins: 0, layerGains: {}, killed: 0, damageDealt: 0 };
       const counted = (r.leaked || []).filter((l) => l && l.counted !== false).length;
+      ps.settleCommandEffects(r);
       const loss = uniteRan && plan.leakers.includes(ps) ? Math.min(cap, survivors.get(ps.playerId) || 0) : Math.min(cap, counted);
       if (this.uniteResultView) this.uniteResultView.losses[ps.playerId] = loss;
       ps.lp -= loss;
@@ -47,6 +48,8 @@ export class MatchSettle {
       ps.stats.dmgDealt += Number(r.damageDealt) || 0;
       ps.stats.healing += Number(r.healingDone) || 0;
       if (r.perfect !== false && counted === 0) ps.stats.perfectRounds++;
+      // Consecutive perfect own battles; a teammate rescuing leaks does not restore the streak.
+      ps.stats.perfectStreak = r.perfect !== false && counted === 0 ? (ps.stats.perfectStreak || 0) + 1 : 0;
       // bounty coins (own battle + unite kills) are credited to the next prep
       let coins = Math.max(0, Math.trunc(Number(r.coins) || 0));
       const up = uniteResult && uniteResult.perPlayer && uniteResult.perPlayer[ps.playerId];
@@ -129,11 +132,14 @@ export class MatchSettle {
   }
 
   finish({ victory, hiddenCleared = false, reason = 'defeat' }) {
-    // A command that ends a test match must be audited/counted before publishing its result.
-    if (this.test && this._testApplying) { this._testOutcome = { victory, hiddenCleared, reason }; return; }
+    if (this.test && this._testApplying) {
+      this._testOutcome = { victory, hiddenCleared, reason };
+      return;
+    }
     if (this.ended || this.disposed) return;
-    this.offersDispose();
     this.ended = true;
+    this._cancelWorkerTasks();
+    this.externalAI?.close();
     if (this.runner) { try { this.runner.stop(); } catch { /* ignore */ } this.runner = null; }
     this._stopClientCombat();
     this.cancel(this._phaseTimer);
@@ -151,16 +157,15 @@ export class MatchSettle {
       this.reportError('buildResult', e);
       result = { t: 'm.result', victory: !!victory, roundsPassed: 0, reason, modeId: this.modeId, difficulty: this.difficulty, players: [] };
     }
-    if (this.test) {
-      result.test = true;
-      result.testActions = this.testActions;
-      if (this.testReplayable === false) result.testReplayable = false;
-    }
     this.lastResultMsg = result;
     this.markPublic();
     try { this.flush(true); } catch (e) { this.reportError('flush', e); }
-    // every human still here gets the settlement — the spectator seats the same public rows (none of them their own)
-    for (const ps of this._viewers()) this.sendTo(ps.playerId, { ...result, playerId: ps.playerId });
+    // Every human still here gets the settlement — the spectator seats the same public rows (none of them their own).
+    // A large co-op room shares ONE frame: the per-player copy differed only by the unused top-level playerId, while
+    // 20 × ~50 KB at the same instant was a needless send burst (the room's ping spike at the end of a match).
+    const viewers = [...this._viewers()];
+    if (viewers.length > 4) this.broadcast(result);
+    else for (const ps of viewers) this.sendTo(ps.playerId, { ...result, playerId: ps.playerId });
     const { t, ...summary } = result;
     void t;
     summary.errors = this.errorCount;

@@ -1,0 +1,178 @@
+{
+  "source": "Kengxxiao/ArknightsGameData zh_CN/gamedata/levels/enemydata/enemy_database.json, supplied cache; client 79.2.0 handbook confirms identities",
+  "tokens": {
+    "enemy_9024_acsgnt": {
+      "tokenId": "enemy_9024_acsgnt",
+      "name": "“不眠雪山”",
+      "description": "“不眠雪山”的生命值与攻击力随【谢拉格】层数提升；战斗时将在两种形态中转换",
+      "stats": {
+        "maxHp": 21000,
+        "atk": 920,
+        "def": 600,
+        "res": 30,
+        "blockCnt": 0,
+        "moveSpeed": 0.4,
+        "bat": 3,
+        "aspd": 100,
+        "massLevel": 5
+      },
+      "rangeGrid": [
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          1
+        ],
+        [
+          0,
+          2
+        ],
+        [
+          1,
+          0
+        ],
+        [
+          1,
+          1
+        ],
+        [
+          1,
+          2
+        ],
+        [
+          -1,
+          0
+        ],
+        [
+          -1,
+          1
+        ],
+        [
+          -1,
+          2
+        ]
+      ],
+      "dmgType": "arts",
+      "attackKind": "RANGED",
+      "talents": {
+        "bb": {
+          "BlockEnemy.block_cnt": 3,
+          "BlockEnemy.attack@ability_range_radius": 1.5,
+          "SwitchMode.interval": 5,
+          "FrozenBreak.atk_scale": 3.5,
+          "BondBuff.stackStep": 3,
+          "BondBuff.base_max_hp": 0,
+          "BondBuff.max_hp_per_stack": 0.02,
+          "BondBuff.base_atk": 0.5,
+          "BondBuff.attack_per_stack": 0.01
+        }
+      },
+      "immunities": [
+        "frozen"
+      ]
+    },
+    "enemy_9025_aclts": {
+      "tokenId": "enemy_9025_aclts",
+      "name": "“一个小节”",
+      "description": "【莱塔尼亚】盟约的召唤物，可以阻挡1个敌人；自身缓慢流失生命",
+      "stats": {
+        "maxHp": 2350,
+        "atk": 450,
+        "def": 0,
+        "res": 0,
+        "blockCnt": 1,
+        "moveSpeed": 0.7,
+        "bat": 3,
+        "aspd": 100,
+        "massLevel": 1
+      },
+      "rangeGrid": [
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          1
+        ]
+      ],
+      "dmgType": "phys",
+      "attackKind": "MELEE",
+      "talents": {
+        "bb": {
+          "Bleeding.hp_ratio": 0.1,
+          "Bleeding.interval": 1
+        }
+      },
+      "immunities": []
+    },
+    "enemy_9026_acltm": {
+      "tokenId": "enemy_9026_acltm",
+      "name": "“一个乐部”",
+      "description": "【莱塔尼亚】盟约的召唤物，可以阻挡2个敌人；造成3次攻击后下一次攻击进行2连击；自身缓慢流失生命",
+      "stats": {
+        "maxHp": 8500,
+        "atk": 950,
+        "def": 450,
+        "res": 30,
+        "blockCnt": 2,
+        "moveSpeed": 0.5,
+        "bat": 3,
+        "aspd": 100,
+        "massLevel": 3
+      },
+      "rangeGrid": [
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          1
+        ],
+        [
+          0,
+          2
+        ],
+        [
+          1,
+          0
+        ],
+        [
+          1,
+          1
+        ],
+        [
+          1,
+          2
+        ],
+        [
+          -1,
+          0
+        ],
+        [
+          -1,
+          1
+        ],
+        [
+          -1,
+          2
+        ]
+      ],
+      "dmgType": "arts",
+      "attackKind": "RANGED",
+      "talents": {
+        "bb": {
+          "Aura.stackStep": 10,
+          "Aura.base_attack_speed": 20,
+          "Aura.attack_speed_per_stack": 0,
+          "Bleeding.hp_ratio": 0.1,
+          "Bleeding.interval": 1
+        }
+      },
+      "immunities": []
+    }
+  }
+}

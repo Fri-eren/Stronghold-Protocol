@@ -1,0 +1,48 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>官方 UI 预览台</title>
+<style>
+:root{--bg:#101413;--bg2:#1a201d;--bg3:#232b27;--fg:#e6ece8;--mut:#8ba198;--acc:#3ddc97}
+*{box-sizing:border-box}
+body{margin:0;font:13px/1.5 "Microsoft YaHei",system-ui,sans-serif;background:var(--bg);color:var(--fg);height:100vh;display:flex;overflow:hidden}
+#left{width:260px;flex:none;border-right:1px solid #2a332e;display:flex;flex-direction:column}
+#left h3{margin:0;padding:9px 12px;font-size:12px;color:var(--mut);border-bottom:1px solid #2a332e;display:flex;justify-content:space-between}
+#targets{flex:1;overflow:auto}
+.tg{padding:7px 12px;border-bottom:1px solid #1a201d;cursor:pointer;display:flex;gap:8px;align-items:center}
+.tg:hover{background:var(--bg3)}
+.tg.on{background:#22362c;box-shadow:inset 3px 0 0 var(--acc)}
+.tg img{width:34px;height:34px;object-fit:contain;background:#0a0d0c;border:1px solid #2a332e;flex:none}
+.tg b{font-weight:500}
+.tg small{display:block;color:var(--mut);font-size:11px}
+#right{flex:1;display:flex;flex-direction:column}
+#bar{padding:8px 12px;border-bottom:1px solid #2a332e;display:flex;gap:8px;align-items:center}
+#bar .sp{flex:1}
+button{background:var(--bg3);color:var(--fg);border:1px solid #33403a;border-radius:6px;padding:6px 12px;cursor:pointer;font:inherit}
+button:hover{border-color:var(--acc)}
+button.pri{background:#265741;border-color:var(--acc)}
+#frame{flex:1;border:0;background:#050807;width:100%}
+#picker{position:fixed;inset:0;background:rgba(5,8,7,.92);display:none;flex-direction:column;z-index:10}
+#picker.on{display:flex}
+#phead{padding:10px 14px;display:flex;gap:10px;align-items:center;border-bottom:1px solid #2a332e}
+#phead input{flex:1;background:#0f1412;border:1px solid #33403a;color:var(--fg);padding:8px 10px;border-radius:6px;font:inherit}
+#pgrid{flex:1;overflow:auto;display:grid;grid-template-columns:repeat(auto-fill,minmax(96px,1fr));gap:8px;padding:12px}
+.cell{background:#141a17;border:1px solid #2a332e;border-radius:6px;padding:6px;text-align:center;cursor:pointer}
+.cell:hover{border-color:var(--acc)}
+.cell img{width:100%;height:72px;object-fit:contain;display:block;margin-bottom:4px}
+.cell span{font-size:10px;color:var(--mut);word-break:break-all;display:block;line-height:1.2}
+#msg{position:fixed;bottom:14px;left:50%;transform:translateX(-50%);background:#265741;padding:6px 14px;border-radius:6px;opacity:0;transition:.2s;z-index:20}
+#msg.on{opacity:1}
+</style></head><body>
+<div id="left"><h3><span id="preview-elements">元素</span><span id="cnt"></span></h3><div id="targets"></div></div>
+<div id="right">
+  <div id="bar">
+    <button id="reload">重载大厅</button>
+    <button id="exp" class="pri">导出 CSS</button>
+    <button id="reset">全部重置</button>
+    <span class="sp"></span>
+    <span id="hint" style="color:var(--mut)">左边选元素 → 挑素材 → 实时生效</span>
+  </div>
+  <iframe id="frame" src="/"></iframe>
+</div>
+<div id="picker"><div id="phead"><input id="q" placeholder="搜索素材名（如 bkg / btn / left）"><span id="pcount" style="color:var(--mut);white-space:nowrap"></span><span id="total" style="color:var(--mut);white-space:nowrap"></span><button id="more">加载更多</button><button id="pclose">关闭</button></div><div id="pgrid"></div></div>
+<div id="msg"></div>
+<script type="importmap">{"imports":{}}</script>
+<script type="module" src="/js/preview-ui.js"></script></body></html>

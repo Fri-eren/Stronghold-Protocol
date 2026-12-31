@@ -1,6 +1,7 @@
 // server/match/player/pieces.js — PlayerState methods: piece bookkeeping — new pieces, lookup by uid (board / hand /
 // temp / equipped), the chess locations, detach and stow (hand first, overflow temp; a free hand slot pulls a temp piece
-// in, _fillHandFromTemp), the per-piece round counters (拉普兰德), pool copies back to the shared pool (a 自选 piece's to
+// in, _fillHandFromTemp), the per-piece round counters (拉普兰德), what selling a piece pays (the 特质-managed price,
+// sellPriceOf), pool copies back to the shared pool (a 自选 piece's to
 // the player's own stock), and summon stacks (removal, lifting, counts, the stack granted for an owner — a 自选 owner's
 // from its pick, player/diy.js placeableTokens).
 // Installed on PlayerState.prototype by server/match/PlayerState.js (a method container: never instantiated; `this` is
@@ -8,10 +9,24 @@
 
 import { tileKey, boardOrder, freeSlot } from '../board.js';
 import { TEMP_SIZE } from './common.js';
+import { freeBenchIndex } from '../../../shared/benchSlots.js';
 
 export class PlayerPieces {
   newPiece(kind, id, extra = {}) {
     return { uid: this.m.nextUid(), kind, id, items: kind === 'chess' ? [] : undefined, count: kind === 'token' ? 1 : undefined, ownerUid: undefined, poolCopies: 0, boughtRound: this.m.round, meta: {}, ...extra };
+  }
+
+  /**
+   * What selling this chess pays right now. Two 特质 families write it (both third season, garrisons/meta.js):
+   * SERVER_SELF_SELL_PRICE_FIXED fixes the price itself, SERVER_SELF_SELL_PRICE_DELTA accumulates a bonus on top of
+   * the catalogue price; both counters are per piece (`gar:sell:fixed:<uid>` / `gar:sell:delta:<uid>`), and the merge
+   * hands a new elite its inherited price as a fixed one (acquire.js _mergeChess). Every reader — the view, the payout
+   * and the ctx.sellPrice of other 特质 — goes through here, so they can never disagree.
+   */
+  sellPriceOf(piece) {
+    if (!piece) return 0;
+    const fixed = this.counters[`gar:sell:fixed:${piece.uid}`];
+    return (Number.isFinite(fixed) ? fixed : this.gd.sellPrice(piece.id)) + (this.counters[`gar:sell:delta:${piece.uid}`] || 0);
   }
 
   /**
@@ -75,11 +90,11 @@ export class PlayerPieces {
    */
   stow(piece, { allowTemp = true, toTemp = false, preferIdx = null } = {}) {
     if (!toTemp) {
-      if (Number.isInteger(preferIdx) && preferIdx >= 0 && preferIdx < this.hand.length && this.hand[preferIdx] == null) {
+      if (freeBenchIndex(this.hand, piece.kind) >= 0 && Number.isInteger(preferIdx) && preferIdx >= 0 && preferIdx < this.hand.length && this.hand[preferIdx] == null) {
         this.hand[preferIdx] = piece;
         return 'hand';
       }
-      const i = freeSlot(this.hand);
+      const i = freeBenchIndex(this.hand, piece.kind);
       if (i >= 0) { this.hand[i] = piece; return 'hand'; }
       if (!allowTemp) return null;
     }
@@ -110,8 +125,8 @@ export class PlayerPieces {
     for (const j of indices) {
       const p = this.temp[j];
       if (!p) continue;
-      const i = freeSlot(this.hand);
-      if (i < 0) break;
+      const i = freeBenchIndex(this.hand, p.kind);
+      if (i < 0) continue;
       this._detach({ piece: p, area: 'temp', idx: j });
       this.hand[i] = p;
       moved++;
@@ -191,7 +206,9 @@ export class PlayerPieces {
   }
 
   /**
-   * A validated prep loadout change reconciles only the affected owner's board / hand / temp summons (§34.15).
+   * A validated prep loadout change reconciles only the affected owner's board / hand / temp summons (§54.15).
+   * Only an owner that stands on the board has summons: a bench copy keeps none (its deployment grants them, user
+   * feedback 2026-11-18), so a withdrawn owner's remaining copies are removed here and nothing is granted.
    * [ASSUMED] Keep legal types up to their new limit in board reading order, then hand and temp index order;
    * remove obsolete/excess copies before granting missing cards. Valid placements and UIDs survive.
    * The caller recomputes after every owner is reconciled, returning newly out-of-range summons to their stack.

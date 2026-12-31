@@ -3,7 +3,10 @@
 import { AREAS, areaFor, unionAreas } from '../board3d/layout.js';
 import { normRect } from '../projection.js';
 
-const VIEW_KINDS = new Set(['prep', 'normal', 'unite', 'boss', 'bossPrep', 'pen']);
+import { bossPreviewRect, previewRect } from '../pen.js';
+
+const VIEW_KINDS = new Set(['prep', 'normal', 'unite', 'boss', 'bossPrep', 'pen', 'bossPen']);
+export const isPenCamera = (kind) => kind === 'pen' || kind === 'bossPen';
 
 /**
  * The field a camera request actually shows — what render/projection.js presetCamera frames: 'hidden' → 'boss';
@@ -29,15 +32,14 @@ const AREA_NO_PEN = Object.freeze({
  * upper gate, at the top right of the prep view (research 09 §2.1; the maintainer's recording of the official game and
  * decision of 2026-10-15, which supersedes user playtest #2 item 6 "the pen with the pen camera only"), so 🔍▶▶ pans to
  * what is already in view. The battle, 联防, boss and hidden cameras never show it (the round's enemies spawn on the
- * field); nor does the Final Assault / Hidden Core prep ('bossPrep'): its camera frames the boss field, and the pen rows
- * lie far beyond the top edge of that frame (render/projection.js: at 1280 × 720 pen row 14 projects at y ≈ −170).
+ * field). Third-season boss prep shows the preview authored above its own arena.
  */
-const PEN_VIEWS = new Set(['prep', 'pen']);
+const PEN_VIEWS = new Set(['prep', 'pen', 'bossPen']);
 /** The battle cameras: a flight from the prep camera into one of them drops the pen at once (see `penShown`). */
 const BATTLE_VIEWS = new Set(['normal', 'unite', 'boss']);
 
 /** Does a view kind (viewKind) show the enemy preview pen? */
-export const showsPen = (vk) => PEN_VIEWS.has(vk);
+export const showsPen = (vk, stage = null) => PEN_VIEWS.has(vk) || (vk === 'bossPrep' && !!bossPreviewRect(stage));
 
 /**
  * 3D area built for a view kind (viewKind): the prep and pen cameras build the field with the enemy preview pen block
@@ -45,7 +47,11 @@ export const showsPen = (vk) => PEN_VIEWS.has(vk);
  * devices blow into the field: act2 m01's blowers, user playtest #5 item 6; the boss field's row-6 devices are drawn
  * with the boss field only — board3d/layout.js stageDevices); the boss kinds build the boss field.
  */
-export function boardArea(vk) {
+export function boardArea(vk, stage = null) {
+  if (vk === 'bossPen' || (vk === 'bossPrep' && bossPreviewRect(stage))) return [...AREAS.boss, previewRect(stage, true)];
+  // Third-season normal arenas include the right-hand pen in the same scene prefab.
+  // Keep its terrain during combat; `pen` still hides the preview figures independently.
+  if (stage?.config?.previewPlacement === 'right' && ['normal', 'pen', 'prep'].includes(vk)) return areaFor(vk, stage);
   if (vk === 'pen' || vk === 'prep') return AREAS.normal;
   if (vk === 'normal') return AREA_NO_PEN.normal.length ? AREA_NO_PEN.normal : AREAS.normal;
   if (vk === 'unite') return AREA_NO_PEN.unite.length ? AREA_NO_PEN.unite : AREAS.unite;
@@ -57,6 +63,7 @@ export function boardArea(vk) {
  * and the normal rows behind it as scenery.
  */
 export function bandFor(kind) {
+  if (kind === 'bossPen') return [0, 18];
   if (kind === 'boss' || kind === 'hidden' || kind === 'bossPrep') return [0, 13];
   return kind === 'pen' || kind === 'prep' ? [6, 18] : [6, 13];
 }
@@ -68,6 +75,7 @@ export function bandFor(kind) {
  * cameras add the pen (6–18: it looks the same in both, only the lit rect moves); the boss field 0–6.
  */
 export function fieldRows(kind) {
+  if (kind === 'bossPen') return [0, 18];
   return kind === 'boss' || kind === 'hidden' || kind === 'bossPrep' ? [0, 6] : kind === 'pen' || kind === 'prep' ? [6, 18] : [6, 13];
 }
 
@@ -78,18 +86,20 @@ export function fieldRows(kind) {
  * render/app.js enterBattle), not at the end of the flight. A flight away from the pen camera itself keeps it while it
  * lasts (the camera starts there), and the next prep's flight brings it back at once.
  */
-export const penShown = (vk, prevVk = null) => showsPen(vk) || prevVk === 'pen' || (prevVk === 'prep' && !BATTLE_VIEWS.has(vk));
+export const penShown = (vk, prevVk = null, stage = null) => showsPen(vk, stage) || isPenCamera(prevVk) || (showsPen(prevVk, stage) && !BATTLE_VIEWS.has(vk));
 
 /** Is the prep's leader on the boss field shown for a view kind (a flight shows it when either end is the boss-field prep)? */
-export const leaderShown = (vk, prevVk = null) => vk === 'bossPrep' || prevVk === 'bossPrep';
+export const leaderShown = (vk, prevVk = null) => vk === 'bossPrep' || vk === 'bossPen' || prevVk === 'bossPrep' || prevVk === 'bossPen';
 
 /**
  * What a camera at rest on view kind `vk` builds and draws: the 3D area (`area`), the drawn 2D rows (`band`), the 2D
  * board's active field rows (`field`), and whether the pen's figures (`pen`) and the boss-prep leader (`leader`) show.
  * @param {string} vk
  */
-export function restView(vk) {
-  return { area: boardArea(vk), band: bandFor(vk), field: fieldRows(vk), pen: showsPen(vk), leader: leaderShown(vk) };
+export function restView(vk, stage = null) {
+  const rect = vk === 'bossPrep' || vk === 'bossPen' ? bossPreviewRect(stage) : null;
+  const rows = rect ? [0, rect.r1] : null;
+  return { area: boardArea(vk, stage), band: rows || bandFor(vk), field: rows || fieldRows(vk), pen: showsPen(vk, stage), leader: leaderShown(vk) };
 }
 
 /**
@@ -99,9 +109,9 @@ export function restView(vk) {
  * @param {string} prevVk
  * @param {string} vk
  */
-export function flightView(prevVk, vk) {
-  const pen = penShown(vk, prevVk);
-  const from = restView(prevVk), to = restView(vk);
+export function flightView(prevVk, vk, stage = null) {
+  const pen = penShown(vk, prevVk, stage);
+  const from = restView(prevVk, stage), to = restView(vk, stage);
   const noPen = (r) => [r[0], Math.min(r[1], 13)];
   const fromArea = pen ? from.area : from.area.filter((a) => a.r1 <= 13);
   const fb = pen ? from.band : noPen(from.band), ff = pen ? from.field : noPen(from.field);

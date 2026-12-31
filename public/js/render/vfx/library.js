@@ -16,7 +16,9 @@
 
 import { compileEffect } from './effect.js';
 import { FX_LIST_URL, loadFxList } from './available.js';
+import { loadImageElement } from '../../image.js';
 import { setIndexVersion } from './mounts.js';
+import { resourceReady, resourceUrl } from '../../resourceUrl.js';
 import { mergePluginFx } from './pluginLibrary.js';
 const MAX_PARALLEL = 8;
 
@@ -109,6 +111,7 @@ export class FxLibrary {
   init() {
     if (this._init) return this._init;
     this._init = (async () => {
+      await resourceReady();
       let list = this.list;
       if (!list && this.listUrl === FX_LIST_URL && this.fetch === this._defaultFetch) list = await loadFxList(this.fetch);
       else if (!list && this.fetch) {
@@ -171,7 +174,7 @@ export class FxLibrary {
   /** URL of a file-list entry. */
   url(group, key) {
     const e = this.groups?.[group]?.[key];
-    return isObj(e) && typeof e.path === 'string' ? e.path : null;
+    return isObj(e) && typeof e.path === 'string' ? resourceUrl(e.path) : null;
   }
 
   has(key) { return this.pluginFx?.descriptors.has(String(key || '').toLowerCase()) || !!this.url('fx/prefabs', String(key || '').toLowerCase()); }
@@ -291,7 +294,7 @@ export class FxLibrary {
         const e = this.groups?.['fx/tex']?.[key];
         const url = isObj(e) ? (half && typeof e.half === 'string' ? e.half : e.path) : null;
         if (!url) return null;
-        const img = await this._limit(() => this._image(url));
+        const img = await this._limit(() => this._image(resourceUrl(url)));
         return img ? { image: img.image, flipped: img.flipped, info: infos[key] || {} } : null;
       }).then((r) => {
         if (stale()) { r?.image?.close?.(); return null; }
@@ -317,13 +320,8 @@ export class FxLibrary {
       return { image, flipped: true };
     }
     if (typeof Image === 'undefined') return null;
-    const image = await new Promise((resolve, reject) => {
-      const im = new Image();
-      im.crossOrigin = 'anonymous';
-      im.onload = () => resolve(im);
-      im.onerror = () => reject(new Error(`fx image ${url}`));
-      im.src = url;
-    });
+    // 本 fork 的图片规矩: 一律走 image.js (anonymous CORS + 修复旧缓存条目 + 超时);不自己实例化 Image。
+    const image = await loadImageElement(url);
     return { image, flipped: false };
   }
 

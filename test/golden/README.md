@@ -10,7 +10,61 @@ through.
 - `test/golden/<family>.json` hold the digests (`roster`, `bonds`, `fields`, `matches`, `standins`, `diy`).
 - `test/golden.test.js` recomputes them and compares. On a mismatch it prints the scenario, the field and old → new.
 
+2026-10-07 移植 xinhai-ai/Stronghold-Protocol `57d75e52` 的 #282 联防修复：保留本回合地形和各援助者的设备改造，逃脱模板只提供重入批次与路线。当前分支完整比对确认 6 个 matches 改变：
+`coop2-NORMAL-3`、`coop2-HARD-4`、`coop3-ABYSS-5`、`coop4-ABYSS-7`、`coop2-NORMAL-8-serverrun`、`coop2-NORMAL-14-standins`。
+同时修正黄金场景构造，让 `unite-1`、`unite-2` 也传入本回合 stageId；仅更新这 8 个基线，其余 275 场景不变。差异来自保留阻挡物后的寻路、伤害与漏怪变化及后续回合结果。
+
+2026-10-18 修 凛御银灰 S3 变革已至 打不到空中单位（用户试玩：全是飞行敌人的波次它一次都不放）。数据里 S3 的触发是
+`ACTIVE_RANGE`，而它的条件（「技能要跑的范围里有敌人」）用干员**基础** profile 判定——他是近战 PIONEER（`canHitFly` false），
+飞行单位永远不算，技能一直就绪却永不释放；S3 的 `targeting` 也没声明 `canHitFly`，即便开启也打不到。**引擎保持与上游一致**，
+修法照上游自己处理同类问题的先例（`821ab827` 赤刃明霄陈 S3，`op-chen3.js`）：kit 用 `skill.addTriggerRange` 把 S3 的攻击格
+作为内容触发范围交给引擎（条目 `{ keys, profile: AIR }`），再加 `targeting.canHitFly` 与 beforeAttack 里用 `AIR` 选直线的
+敌人。逐 tick 判定，没有自建的定时器。完整重算 287 场景，只有 `roster-043` / `roster-044`（都带 `chess_char_5_14`）改变，
+且**结果与最初那版引擎内修法逐字节相同**（击杀 60→64、漏怪 4→0、`statusApplied` 保持 3252）——换机制不换结果。
+
 ## The corpus
+
+2026-12-08 塔露拉在规程中恢复灼燃损伤、怒火和足迹。爆发与足迹改变了击倒、漏怪、首领伤害及由此产生的对局结果。
+
+- 上下半共同变化的阵容场景为 `roster-022`、`roster-024`、`roster-047`、`roster-058`、`roster-060`。上半另有 `roster-045`，下半另有 `roster-046`。
+- 上下半共同变化的战场为 `boss-boss_1-pair`、`boss-boss_3-solo`、`boss-boss_7-pair`、`hidden-boss_9-solo`、`boss-boss_12-pair`、`hidden-boss_14-pair`、`hidden-boss_16-solo`。
+- 上半整局场景为 `solo-HARD-1`、`coop4-FUNNY-6`、`coop2-NORMAL-8-serverrun`、`coop2-ABYSS-10-boosted`。下半为 `solo-NORMAL-1`、`solo-NORMAL-2`、`solo-HARD-1`、`solo-HARD-2`、`solo-ABYSS-1`、`coop4-FUNNY-6`。
+
+2026-12-08 汲取者装备吸血无视禁疗，改变了有相关装备的 `roster` 和 `standins` 场景。伊桑售出、异客发奖和吸血结算影响了整局的阵容、随机抽取和战况。关闭本次改动后，下列场景与原基准一致。
+
+- 上半 `roster-015`、`roster-029`、`roster-044`、`standin-10`、`coop2-NORMAL-3`、`coop4-FUNNY-6`、`coop2-NORMAL-70-diy`。
+- 下半 `roster-008`、`roster-022`、`roster-044`、`standin-10`、`solo-HARD-2`、`coop4-FUNNY-6`、`coop2-NORMAL-8-serverrun`、`coop2-NORMAL-14-standins`。
+
+2026-12-09 维式重锤恢复灼燃等装备效果，汲取者装备计入附加伤害，莫菲丝增加卡尔顿阻挡的攻击目标。这些变化影响伤害、恢复、击倒和漏怪。整备回归用例覆盖机械师发奖时的盟约库存回退。
+
+- 第三期上下半共同更新的阵容编号为 `004`、`011`、`012`、`018`、`025`、`027`、`033`、`040`、`047`、`049`、`052`、`054`。上半另有 `020`、`045`，下半另有 `005`、`019`、`031`、`041`。
+- 共同更新的战场为 `boss-boss_1-pair`、`boss-boss_1-solo`、`boss-boss_2-solo`、`boss-boss_3-pair`、`boss-boss_4-pair`、`boss-boss_7-solo`、`hidden-boss_8-pair`、`hidden-boss_9-pair`、`hidden-boss_10-pair`、`boss-boss_11-pair`、`boss-boss_11-solo`、`boss-boss_12-pair`、`boss-boss_13-pair`、`hidden-boss_14-pair`、`hidden-boss_15-pair`、`hidden-boss_15-solo`、`hidden-boss_16-pair`、`hidden-boss_16-solo`、`boss-boss_17-pair`、`unite-1`。下半另有 `boss-boss_12-solo`。
+- 共同更新 `standin-02`、`standin-05`、`standin-07`、`diy-079`、`diy-080`、`coop2-NORMAL-5-coverage-diy`。上半另有 `bond-kazimierzShip-high`，下半另有 `coop4-FUNNY-6`、`coop2-NORMAL-14-standins`。
+- 莫菲丝也影响第一期上半的 `diy-093`、`diy-094`，第一期下半的 `diy-096`，第二期上半的 `diy-124`、`diy-125` 和第二期下半的 `diy-140`、`diy-141`。
+
+2026-12-09 暴躁铁皮的装备结算、云迹二技能的目标数、克莱门莎与塔露拉的三技能施放条件改变了以下场景。
+
+- 第三期上下半共同更新 `roster-021`、`boss-boss_1-pair`、`boss-boss_3-pair`、`boss-boss_6-solo`、`hidden-boss_9-pair`、`hidden-boss_9-solo`、`boss-boss_11-solo`、`hidden-boss_14-pair`、`hidden-boss_16-pair`。
+- 第三期上半整局更新 `coop2-NORMAL-8-serverrun`、`coop2-ABYSS-10-boosted`。下半更新 `solo-NORMAL-1`、`solo-NORMAL-2`、`solo-HARD-1`、`solo-ABYSS-1`、`coop4-FUNNY-6`、`coop2-NORMAL-70-diy`。
+- 第二期下半更新 `diy-135`、`diy-136`。
+
+2026-12-09 雪山巨人的绕障与圆形攻击范围改变了第三期上半的 `bond-kjeragShip-high`、`coop2-NORMAL-3`、`coop4-ABYSS-7`、`coop2-NORMAL-1-coverage-standins` 和 `coop2-NORMAL-1-unowned-roster`。战场 #09 的领袖巡逻另有首领回归用例验证左右两侧实际经过的地块。
+
+2026-12-09 云迹二技能按起飞后的攻击范围自动施放。第三期上下半更新 `roster-005`、`roster-007`、`bond-miraShip-high` 和 `coop2-ABYSS-10-boosted`。上半另有 `bond-skillfulShip-low` 和 `bond-skillfulShip-high`。
+
+2026-12-05 第三期按实测更新装备库存、合成返还和固定赠装。装备获取、合成及后续编队变化影响上半的 `coop4-FUNNY-6`，以及下半的 `coop4-FUNNY-6`、`coop2-NORMAL-14-standins`、`coop2-NORMAL-1-coverage-standins`、`coop2-NORMAL-1-unowned-roster`。
+
+2026-12-05 第三期上下半以实测阶数表取代 11 个干员的沿用库存。商店按剩余份数抽取，库存变化改变了阵容和后续战况，因此重算两版 `matches.json` 的全部 21 个场景。对照旧库存确认两版均为全部 21 个场景变化。
+
+2026-12-05 承曦格雷伊精锐攻击增加第二段余震，上下半的 `roster-007` 及上半的 `bond-preciShip-high` 改变。下半装备特质恢复后改动整备期抽取和阵容，更新 `coop4-ABYSS-7` 和 `coop2-ABYSS-10-boosted`。
+
+2026-12-05 修复暴躁铁皮「大丑的愤怒」的友伤，以及玛恩纳的技能范围触发。第三期上下半的默认技能和部分备选技能因此改变了战斗结果。
+
+- 上半场景 `roster-013`、`roster-015`、`roster-050`、`roster-052`、`bond-kazimierzShip-high`、`bond-raidShip-high`、`bond-sargonShip-low`。
+- 下半场景 `roster-013`、`roster-015`、`roster-051`、`roster-053`、`bond-docShip-high`、`bond-kazimierzShip-high`。
+- 上下半共有场景 `boss-boss_2-solo`、`boss-boss_6-pair`、`hidden-boss_8-solo`、`boss-boss_11-pair`、`boss-boss_13-pair`。
+
+2026-10-13 固定赠品装备库存改用主上游 0.2.5 的实现（`requirePool: false` + `isUnlimitedGiftItem`：赠品照常占 1/2 份、允许超过库存上限）。本分支 2026-10-11 移植 xinhai `1cf48618` 的「赠品占 0 份」provenance 模型整体移除，`piece.itemPoolCopies`、`pool.occupied()` 与 `test/match/passive-item-stock.test.js` 一起走；固定赠品的覆盖由上游的 `test/match/community-round30.test.js` 承担。完整重算 287 场景：与基线零变化——语料没有触发赠送与库存耗尽的交互路径。
 
 | family | what runs |
 |---|---|
@@ -30,13 +84,15 @@ renumbered by first appearance, units are named by board uid or def id), board p
 within a tick (they are counted, not hashed) and wall-clock time. Damage / healing sums are rounded to integers and HP
 to 2 decimals.
 
-`npm test` runs the fast subset (the scenarios marked `"fast": true`: every chess record with its default loadout,
-every stage and every non-leader enemy kind, every bond at its top tier, six fields, seven matches, the five stand-in
-battles of the normal records, the first 自选 battle of the operator kits and of the prototypes — 62 of the 151). `GOLDEN_FULL=1` checks everything.
+`npm test` runs the fast subset: the scenarios marked `"fast": true` in the golden files, selected by `isFast` in
+`tools/golden.mjs`. `GOLDEN_FULL=1` checks everything. Use the listing commands below to inspect the current corpus
+and fast subset.
 
 ## Workflow
 
 ```sh
+node tools/golden.mjs --list                     # list the current corpus without running it
+node tools/golden.mjs --fast --list              # list only the fast subset
 GOLDEN_FULL=1 node --test test/golden.test.js   # the whole corpus (≈ 20 s with 4 worker threads)
 node --test test/golden.test.js                 # the fast subset
 npm run golden                                  # the same comparison from the tool (all families, a short report)
@@ -48,7 +104,10 @@ node tools/golden.mjs --twice                   # determinism: the corpus twice 
   committing it. If a digest moves, the refactor changed behaviour: find out why (the first differing value of `snaps`
   says when two runs parted, in 10-game-second steps) instead of updating the files.
 - **An intended gameplay change** (a fix, new content, a data rebuild): run `npm run golden:update` and commit the
-  changed files together with the change, saying in the commit message which scenarios moved and why.
+  changed files together with the change, saying in the commit message which scenarios moved and why. Until the
+  official versions' M1 started, `test/versions-default-guard.test.js` (G1) also pinned the sha256 of these files and
+  of the default `data/*.json` as the M0 merge check (DESIGN §35.22.2); M1 deleted it (§35.23), so these files and
+  `test/golden.test.js` are the only pin again.
 - **Reviewing the diff:** every scenario is a block of its own and every unit / enemy / round is one line, so a diff
   shows which scenarios moved and which values changed. A change confined to the scenarios that contain the touched
   operator, enemy or rule is expected; a change everywhere (every `rngDraws`, every `snaps`) means something global
@@ -62,3 +121,10 @@ node tools/golden.mjs --twice                   # determinism: the corpus twice 
 The original stand-in / DIY seeds remain as outcome regressions even when they field no such operator. The
 `coop2-NORMAL-1-unowned-roster` scenario supplies no owned NORMAL operators, so stand-in coverage does not depend on
 the bot choosing one of a small set of missing operators. `coop2-NORMAL-5-coverage-diy` covers the DIY path.
+
+Historical versions (0.3.2 M2): pass `--version <official-id>` to use the snapshot in an isolated process/worker.
+The six corpora live under `<versionSlug>/`; root JSON files remain the default. Generate a historical corpus with
+`node tools/golden.mjs --version act1autochess --update --twice`; the second pass reverses scenario order.
+`test/versions-golden.test.js` checks corpus identity, engine errors and representative worker execution.
+
+For 规程 `act3autochess@V3_1`, the solo scenarios use 极速模拟 and numbered levels 5, 14 and 20. Leader field cases follow each mode's current template list.

@@ -1,7 +1,7 @@
 // 自选编队 (0.2.0 DIY; research 0.2.0 §2, the owner's decisions of 2026-10-05) — pure logic of the 自选编队 tab of the
 // 干员调配 overlay (screens/diy.js), shared with the sync (ui/loadoutSync.js), the match UI (ui/gameLogic/diy.js) and
 // the tests. Four DIY slots (data/backups.json `diy.slots`: two at tier 5, two at tier 6, sold from 调度中心 level 5 / 6);
-// each takes an operator: a 6★ the player owns outside the chess pool (`diy.ownedPool`) — any of its three skills and
+// each takes an operator: an owned operator outside the chess pool (`diy.ownedPool`) — any available skill and
 // any module of its elite form but one of another game mode (集成战略 / 生息演算: shared/diy.js isDiyModule) — or a
 // prototype (原型干员) with its locked
 // skill / module; only operators with a kit are offered (`kitted`: the server's `welcome.diyKitted`). A prototype may
@@ -12,11 +12,50 @@
 // (`sp.pref.diy` = { v: 1, picks }) and sent with C2S `room.diy { picks }` (the server keeps the legal picks and drops
 // the rest — shared/protocol.js checkDiyPicks — so a stale pick never gets the roster refused). Out of match: the next
 // match takes it. 导出 / 导入 use a versioned envelope like the 干员持有 list.
+// Per version (DESIGN §35.23, M1): each official version has its own slots and pools, so its picks are kept apart —
+// `sp.pref.diy` for 第二期下半 (unchanged) and `sp.pref.diy.<slug>` for another version (diyPrefKey); the export names its
+// version (`version`, only a non-default one).
 
 import { DIY_LIMITS, checkDiyPicks } from '../../../shared/protocol.js';
 import { diySlotIds, diySlot, diyPool, isPrototypePick, lockedSelection, isDiyModule, diyRecord } from '../../../shared/diy.js';
 import { unitForm } from '../../../shared/standIn.js';
 import { N_ } from '../../../shared/i18n.js';
+import { DEFAULT_VERSION, versionById, versionSlug } from '../../../shared/versions.js';
+import { checkSoloRoster, soloSlotIds, SOLO_ROSTER_LIMIT } from '../../../shared/soloSetup.js';
+import { loadPref, savePref } from '../store.js';
+
+export const usesDiyCandidates = version => versionById(version)?.season === 'act3autochess';
+const candidatePref = version => 'solo.candidates.' + version;
+
+// Keep the first six valid entries, including when migrating a saved 12-entry list.
+export function sanitizeDiyCandidates(raw, data, kitted) {
+  const roster = { 5: [], 6: [] };
+  for (const tier of [5, 6]) {
+    if (!Array.isArray(raw?.[tier])) continue;
+    for (const pick of raw[tier]) {
+      if (roster[tier].length === SOLO_ROSTER_LIMIT) break;
+      const checked = checkSoloRoster({ ...roster, [tier]: [...roster[tier], pick] }, data, kitted);
+      if ('ok' in checked) roster[tier] = checked.roster[tier];
+    }
+  }
+  return roster;
+}
+
+export function candidatesFromSlots(picks, data) {
+  return { 5: soloSlotIds(data, 5).map(id => picks?.[id]).filter(Boolean),
+    6: soloSlotIds(data, 6).map(id => picks?.[id]).filter(Boolean) };
+}
+
+export function readDiyCandidates(version, fallback, data, kitted) {
+  return sanitizeDiyCandidates(loadPref(candidatePref(version), fallback), data, kitted);
+}
+
+export const saveDiyCandidates = (version, roster) => savePref(candidatePref(version), roster);
+
+export function firstCandidateSlots(roster, data) {
+  return Object.fromEntries([5, 6].flatMap(tier => soloSlotIds(data, tier)
+    .slice(0, roster[tier].length).map((id, index) => [id, roster[tier][index]])));
+}
 
 /** localStorage key (store.js loadPref/savePref prefix `sp.pref.`) and format version. */
 export const DIY_PREF = 'diy';
@@ -59,6 +98,15 @@ export function parseStoredDiy(raw) {
 
 /** Serialised form for localStorage. */
 export const toStoredDiy = (picks) => ({ v: DIY_VERSION, picks: cleanPicks(picks) });
+
+/**
+ * The localStorage key (store.js prefix `sp.pref.`) of a version's picks: 'diy' for 第二期下半, 'diy.<slug>' else.
+ * @param {string|null|undefined} version a registry id
+ */
+export function diyPrefKey(version) {
+  const v = versionById(version);
+  return !v || v.id === DEFAULT_VERSION ? DIY_PREF : `${DIY_PREF}.${versionSlug(v)}`;
+}
 
 /** Number of filled slots. */
 export const diyCount = (picks) => Object.keys(cleanPicks(picks)).length;
@@ -145,7 +193,7 @@ export function pickOptions(slotId, picks, data, kitted) {
 
 /**
  * The record a slot shows for a pick (shared/diy.js diyRecord: the operator at the slot's normal form, or the elite).
- * @param {string} slotId @param {any} pick @param {any} data @param {{ elite?: boolean }} [opts]
+ * @param {string} slotId @param {any} pick @param {any} data @param {{ elite?: boolean, potential?: number|null }} [opts]
  */
 export function slotRecord(slotId, pick, data, { elite = false, potential = null } = {}) {
   if (!isObj(pick)) return null;
@@ -162,15 +210,30 @@ export function setPick(picks, slotId, pick) {
 
 // ---- export / import -------------------------------------------------------------------------------------------------
 
-/** Portable payload of a roster, as downloaded / copied by 导出. */
-export function exportDiy(picks, { now = Date.now() } = {}) {
+/**
+ * Portable payload of a roster, as downloaded / copied by 导出 (`version`: its version, only a non-default one). The
+ * 皮肤 / 商店立绘 choices of the slots it carries
+ * (`skins` / `portraits`, keyed by slot id — a slot's choice names a skin of the operator PICKED for it, so the picks
+ * and their choices travel together) ride along like `ops` does in the 干员调配 export; an older build ignores them.
+ * @param {Record<string, any>} picks @param {{ now?: number, skins?: Record<string, string>, portraits?: Record<string, string>, version?: string|null }} [o]
+ */
+export function exportDiy(picks, { now = Date.now(), skins = {}, portraits = {}, version = null, candidates = undefined } = {}) {
   const clean = cleanPicks(picks);
+  const slotMap = (m) => {
+    const out = {};
+    for (const slotId of Object.keys(clean)) if (typeof m?.[slotId] === 'string' && m[slotId]) out[slotId] = m[slotId];
+    return out;
+  };
   return {
     kind: DIY_EXPORT_KIND,
     v: DIY_VERSION,
     exportedAt: new Date(Number.isFinite(now) ? now : Date.now()).toISOString(),
+    ...(version && version !== DEFAULT_VERSION && versionById(version) ? { version } : {}),
     count: Object.keys(clean).length,
     picks: clean,
+    skins: slotMap(skins),
+    portraits: slotMap(portraits),
+    ...(candidates ? { candidates } : {}),
   };
 }
 
@@ -182,7 +245,7 @@ export const serializeDiy = (picks, opts) => JSON.stringify(exportDiy(picks, opt
  * caller sanitises against the loaded data (sanitizeDiyPicks). An envelope may hold no picks (= every slot empty).
  * Errors are msgids (shown through t()).
  * @param {any} input payload or text
- * @returns {{ ok: true, picks: Record<string, any> } | { ok: false, error: string, params?: Record<string, any> }}
+ * @returns {{ ok: true, picks: Record<string, any>, candidates?: any } | { ok: false, error: string, params?: Record<string, any> }}
  */
 export function parseDiyImport(input) {
   let raw = input;
@@ -198,5 +261,20 @@ export function parseDiyImport(input) {
   const kind = typeof raw.kind === 'string' ? raw.kind : null;
   if (kind && kind !== DIY_EXPORT_KIND) return { ok: false, error: N_('这不是自选编队的数据') };
   if (!isObj(raw.picks)) return { ok: false, error: N_('里面没有自选编队的数据') };
-  return { ok: true, picks: cleanPicks(raw.picks) };
+  // the slot 皮肤 / 商店立绘 choices (custom_docs/SKINS.md), when the file carries them; structural only — the caller
+  // applies them for the slots whose pick survived its own sanitising
+  const slotMap = (m) => {
+    const out = {};
+    if (!isObj(m)) return null;
+    for (const [slotId, v] of Object.entries(m)) if (isId(slotId) && typeof v === 'string' && v) out[slotId] = v;
+    return out;
+  };
+  const skins = slotMap(raw.skins);
+  const portraits = slotMap(raw.portraits);
+  return {
+    ok: true, picks: cleanPicks(raw.picks),
+    ...(skins ? { skins } : {}),
+    ...(portraits ? { portraits } : {}),
+    ...(Array.isArray(raw.candidates?.[5]) && Array.isArray(raw.candidates?.[6]) ? { candidates: raw.candidates } : {}),
+  };
 }

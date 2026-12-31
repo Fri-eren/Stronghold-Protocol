@@ -4,6 +4,7 @@
 import { SHOT_HEIGHT, bodyZ } from './camera.js';
 import { fxSpec, tilesAround, wallTiles } from './kinds.js';
 import { clamp } from './limits.js';
+import { OXI_BOLT } from './projectiles.js';
 
 /**
  * An fx anchored on a unit (extra.id) is drawn at that unit's rendered position while the event's own (x, y) is within
@@ -39,6 +40,42 @@ export class FxSim {
     return this._point(x, y);
   }
 
+  /**
+   * 塔露拉 S3 簇火 without its official projectile prefab: a fire orb flying the kit's line (from `fx0/fy0` to the fx's
+   * point over `dur`), sparking a trail and bursting as arts damage where it lands. `key` lets the kit's `flightEnd`
+   * stop that bolt early (a hit, or leaving the map).
+   */
+  _oxiBolt(x0, y0, x1, y1, dur, col, key) {
+    const pr = this._takeProj();
+    pr.kind = 'oxiBolt'; pr.spec = OXI_BOLT; pr.src = pr.tgt = null; pr.key = key;
+    pr.x0 = x0; pr.y0 = y0; pr.tx = x1; pr.ty = y1; pr.terrain = true;   // height from the board under it, per frame
+    pr.z0 = pr.tz = this._groundZ(x0, y0) + 0.06;
+    pr.t = 0; pr.dur = clamp(dur || 1, 0.08, 6); pr.fade = 0; pr.hit = false; pr.emit = 0; pr.arc = 0; pr.ang = 0;
+    pr.glow = col ?? OXI_BOLT.glow; pr.trailTint = OXI_BOLT.trail;
+    this._dressProj(pr);
+    pr.shadow.visible = false;
+    this.projs.push(pr);
+    return pr;
+  }
+
+  /** The kit's `flightEnd`: that bolt bursts where it stopped (dropped from the air when its key is gone). */
+  _oxiBoltEnd(key, x, y, target = null) {
+    if (!Array.isArray(this.projs)) return;
+    const tv = target != null ? this._viewOf(target) : null;   // the enemy it exploded on: land the bolt there
+    for (let i = this.projs.length - 1; i >= 0; i--) {
+      const pr = this.projs[i];
+      if (pr.kind !== 'oxiBolt') continue;
+      if (key != null && pr.key !== key) continue;
+      if (!tv) {   // left the map with nothing in its way: it goes out, no burst in the middle of nowhere
+        this.projs.splice(i, 1);
+        this._releaseProj(pr);
+        continue;
+      }
+      pr.tx = tv.x; pr.ty = tv.y;
+      pr.t = Math.max(pr.t, pr.dur);
+    }
+  }
+
   /** An fx at the sim position (x, y), on the ground there. */
   _point(x, y) {
     return { x, y, z: Number.isFinite(x) && Number.isFinite(y) ? this._groundZ(x, y) : 0, v: null };
@@ -57,8 +94,19 @@ export class FxSim {
     const ex = extra && typeof extra === 'object' ? extra : {};
     const spec = fxSpec(kind, ex);
     if (spec.a === 'none') return; // an event the screen does not show (hitCap)
-    const at = spec.pt ? this._point(Number(x), Number(y)) : this._where(Number(x), Number(y), ex);
+    const anchor = spec.onTarget ? { ...ex, id: ex.target ?? ex.id } : ex;
+    const at = spec.pt ? this._point(Number(x), Number(y)) : this._where(Number(x), Number(y), anchor);
     if (!Number.isFinite(at.x) || !Number.isFinite(at.y)) return;
+    // Procedural projectiles follow the event's launch point and duration, including 塔露拉 S3 and the Mujica notes.
+    if (spec.a === 'flightEnd') { this._oxiBoltEnd(ex.key ?? null, at.x, at.y, ex.target ?? null); return; }
+    if (spec.a === 'flight') {
+      const ts = this.ctx.timeScale ? Math.max(0.25, this.ctx.timeScale()) : 2;
+      const fx0 = num(ex.fx0, NaN), fy0 = num(ex.fy0, NaN);
+      const dur = num(ex.dur ?? ex.duration, 1) / ts;
+      this._oxiBolt(Number.isFinite(fx0) ? fx0 : at.x, Number.isFinite(fy0) ? fy0 : at.y, at.x, at.y,
+        Math.max(0.08, dur || 1), num(ex.c, spec.c), ex.key ?? null);
+      return;
+    }
     // 蕾缪安 S2: the aimed snipe ('crit' on the locked enemy, from her) ends that aim lock
     if (kind === 'crit' && ex.src != null && ex.id != null) {
       for (const L of this.locks) if (L.src === ex.src && L.id === ex.id) this._releaseLock(L);
@@ -78,6 +126,14 @@ export class FxSim {
         this.explosion(at.x, at.y, at.z, r, col, { smoke: spec.smoke, heavy: !!spec.heavy, tiles: ex.tiles ? tilesAround(at.x, at.y, r, ex.tiles) : null });
         break;
       }
+      // 盐坨子炮 (m10 device): the shell leaves the cannon's own tile (fx0/fy0) and craters its fixed landing tile
+      // after `t` game seconds — the blast is this shell's own (projectiles.js _shellBlast)
+      case 'cannon': {
+        const fx0 = num(ex.fx0 ?? ex.fx, NaN), fy0 = num(ex.fy0 ?? ex.fy, NaN);
+        this.cannonShell(at.x, at.y, r, num(ex.t ?? ex.flight ?? ex.dur ?? ex.duration, 0.9) / ts,
+          Number.isFinite(fx0) && Number.isFinite(fy0) ? { x: fx0, y: fy0 } : null, col);
+        break;
+      }
       case 'shell': {
         // 蕾缪安 S3: a shell fired now by `id` that lands at (x, y) after `t` game seconds (its 'bombard' explodes there)
         const flight = num(ex.t ?? ex.flight ?? ex.dur ?? ex.duration, 1) / ts;
@@ -95,6 +151,10 @@ export class FxSim {
           owner ? { owner, axis: ex.axis, dir: ex.dir || owner.dir } : null);
         break;
       }
+      // 足迹 (塔露拉 T2): the marked ground tiles themselves glow for `dur` s — one patch per fx, no ring behind it
+      case 'footprint':
+        this.tileFlash(tilesAround(at.x, at.y, r, ex.tiles), col, Math.max(0.5, dur || 4), false);
+        break;
       case 'telegraph': {
         const d = Math.max(0.4, dur || 1);
         if (r >= 12) { this.flashScreen(col, 0.45, d); break; }

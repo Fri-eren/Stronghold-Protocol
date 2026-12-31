@@ -13,7 +13,7 @@ if not exist "logs" mkdir "logs"
 :loop
 if exist "logs\server.log" for %%A in ("logs\server.log") do if %%~zA GTR 10485760 move /y "logs\server.log" "logs\server.old.log" >nul
 echo [%date% %time%] starting: "%NODE_EXE%" server\index.js (PORT=%PORT% HOST=%HOST%) >> "logs\server.log"
-"%NODE_EXE%" server\index.js >> "logs\server.log" 2>&1
+"%NODE_EXE%" server\index.js %* >> "logs\server.log" 2>&1
 echo [%date% %time%] server exited with code %errorlevel%, restarting in 5 s >> "logs\server.log"
 ping -n 6 127.0.0.1 >nul
 goto loop

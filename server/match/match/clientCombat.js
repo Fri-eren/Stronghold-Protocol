@@ -4,12 +4,11 @@
 // takeovers), field completion → the phase end, and the timers of it all.
 // Installed on Match.prototype by server/match/Match.js (a method container: never instantiated; `this` is the match).
 
-import { requiresTraitLayerAuthority } from '../operatorTraits.js';
 import { PHASE } from '../../../shared/constants.js';
 import { DeadBattle, syntheticResult, RESULT_GRACE_MS, HARD_CAP_SECONDS, HeadlessJob } from '../fields.js';
 import { buildBattleSpec, createBattleFromSpec } from '../../sim/spec.js';
-import { testSlice } from '../testTrace.js';
 import { morphBattleOpt } from '../../../shared/plugins/rules.js';
+import { testSlice } from '../testTrace.js';
 
 export class MatchClientCombat {
   /** Stop every client-combat timer and the headless pacer (phase end, finish, dispose). */
@@ -27,6 +26,9 @@ export class MatchClientCombat {
 
   _clearFieldTimers(f) {
     if (!f || !f.cc) return;
+    f.workerTask?.cancel();
+    f.workerTask = null;
+    f.verifying = false;
     for (const k of ['deadlineTimer', 'doneTimer', 'waitTimer', 'sliceTimer', 'verifyTimer']) if (f[k]) { this.cancel(f[k]); f[k] = null; }
     f.job = null;
     f.verifyJob = null;
@@ -40,7 +42,7 @@ export class MatchClientCombat {
     const seq = `${this.battlePrefix}.${this.round}.${++this._battleSeq}`;
     // protocol ids are ≤ 64 chars (shared/protocol.js isId): the field id is informational, the sequence is unique
     const battleId = seq.length + 1 + String(fieldId).length <= 64 ? `${seq}.${fieldId}` : seq;
-    const spec = buildBattleSpec({ ...opts, ...morphBattleOpt(this.rules), battleId, fieldId, kind, content: this.battleContent, boss, cs: this.cs, vs: this.vs });
+    const spec = buildBattleSpec({ ...opts, ...morphBattleOpt(this.rules), battleId, fieldId, kind, content: this.battleContent, boss, cs: this.cs, vs: this.vs, version: this.data.config?.version?.id });
     let total = 0;
     for (const x of spec.spawns) if (x && x.tag !== 'boss' && x.tag !== 'part' && x.countInTotal !== false) total += Math.max(1, Math.floor(Number(x.count) || 1));
     return {
@@ -82,9 +84,6 @@ export class MatchClientCombat {
 
   /** The connected human who simulates a field: lowest seat among its players (normal: the owner). */
   _authorityFor(f, exclude = null) {
-    // [ASSUMED] Layer traits require an authoritative run, even with SP_VERIFY=off.
-    // Use the existing sliced server path (also for shared boss pools) before assigning any client.
-    if (requiresTraitLayerAuthority(f.spec, this.gd)) return null;
     let best = null;
     for (const pid of f.players) {
       if (pid === exclude || (f.demoted && f.demoted.has(pid))) continue;
@@ -100,7 +99,7 @@ export class MatchClientCombat {
     return {
       t: 'b.start', battleId: f.battleId, fieldId: f.fieldId, kind: f.kind,
       spec: this.spectators.has(pid) ? this._spectatorSpec(f) : f.spec,
-      authoritative: !!(!f.done && !f.verifyJob && f.mode === 'client' && f.authority === pid && !watch),
+      authoritative: !!(!f.done && !f.verifying && !f.verifyJob && f.mode === 'client' && f.authority === pid && !watch),
       startAt: f.startAt, serverNow: this.sched.now(), elapsed: Math.round(this._fieldElapsed(f) * 1000) / 1000,
       speed: this.gameSpeed, watch: !!watch, done: !!f.done,
     };
@@ -137,7 +136,7 @@ export class MatchClientCombat {
   /** A client field's result deadline: its time limit on the field clock + RESULT_GRACE_MS (then the server takes over). */
   _armDeadline(f) {
     if (f.deadlineTimer) { this.cancel(f.deadlineTimer); f.deadlineTimer = null; }
-    if (f.verifyJob) return;
+    if (f.verifying || f.verifyJob) return;
     const lim = f.spec.timeLimit > 0 ? f.spec.timeLimit : 60;
     const at = f.startAt + Math.round((lim / this.gameSpeed) * 1000) + RESULT_GRACE_MS;
     f.deadlineTimer = this.later(Math.max(0, at - this.sched.now()), () => {
@@ -162,7 +161,10 @@ export class MatchClientCombat {
    * on the field's clock, so the teammates' progress UI and the round pacing stay as if it ran live); boss fields in
    * real time on the pacer (they share the pool), fast-forwarded to the field's clock on a takeover.
    */
-  _runOnServer(f, reason) {
+  _runOnServer(f, reason, { local = false } = {}) {
+    f.workerTask?.cancel();
+    f.workerTask = null;
+    f.verifying = false;
     const prev = f.mode === 'client' ? f.authority : null;
     if (prev) {
       this.verifyStats.takeovers++;
@@ -174,6 +176,28 @@ export class MatchClientCombat {
     // the former authority (still online after a timeout / an invalid result) stops reporting and keeps its view
     if (prev) this.sendTo(prev, { t: 'b.end', battleId: f.battleId, fieldId: f.fieldId, reason: 'takeover' });
     if (f.kind === 'boss' || f.kind === 'hidden') { this._bossServerRun(f); return; }
+    if (this.workerPool && !local) {
+      const battleId = f.battleId;
+      f.timeline = [[0, 0, f.progress.total]];
+      const task = this._submitWorker('battle', { spec: f.spec, players: f.players, progress: true }, {
+        priority: 1,
+        valid: () => this.fields.includes(f) && f.battleId === battleId && !f.done && f.workerTask === task,
+        progress: ({ reset, samples }) => { if (reset) f.timeline = samples; else f.timeline.push(...samples); },
+        complete: (out) => {
+          f.workerTask = null;
+          f.result = out.result;
+          f.resultSource = 'server';
+          f.timeline = out.timeline;
+          f.workerErrors = out.errors;
+          f.endGt = out.time;
+          this._armRelease(f);
+        },
+        failed: () => { f.workerTask = null; this._runOnServer(f, reason, { local: true }); },
+      });
+      f.workerTask = task;
+      this._armProgressTicker();
+      return;
+    }
     const job = new HeadlessJob(this._specBattle(f.spec), { onError: (e) => this.reportError(`field ${f.fieldId} step`, e), players: f.players });
     f.job = job;
     f.battle = job.battle;
@@ -190,9 +214,8 @@ export class MatchClientCombat {
       f.endGt = Number(run.battle.time) || 0;
       this._armRelease(f);
     };
-    const sliceCtl = testSlice(this);
     if (!Number.isFinite(this.headlessSliceMs)) {
-      job.run(Infinity, undefined, sliceCtl);
+      job.run(Infinity);
       complete();
     } else {
       // a real host: wall-clock-bounded slices in callbacks of their own (3 bot fields at combat start would otherwise
@@ -200,10 +223,10 @@ export class MatchClientCombat {
       const slice = () => {
         f.sliceTimer = null;
         if (f.job !== job || f.done) return;
-        if (job.run(this.headlessSliceMs, undefined, sliceCtl)) complete();
-        else f.sliceTimer = this.later(0, slice);
+        if (job.run(this.headlessSliceMs, undefined, testSlice(this))) complete();
+        else f.sliceTimer = this.laterWork(slice);
       };
-      f.sliceTimer = this.later(0, slice);
+      f.sliceTimer = this.laterWork(slice);
     }
     this._armProgressTicker();
   }
@@ -243,7 +266,7 @@ export class MatchClientCombat {
   /** An authoritative human disconnected / left: normal & 联防 fields → server takeover; boss → the partner or the server. */
   _authorityLost(ps, why) {
     for (const f of this.fields) {
-      if (!f.cc || f.done || f.verifyJob || f.mode !== 'client' || f.authority !== ps.playerId) continue;
+      if (!f.cc || f.done || f.verifying || f.verifyJob || f.mode !== 'client' || f.authority !== ps.playerId) continue;
       if (f.kind === 'boss' || f.kind === 'hidden') this._bossHandover(f, why);
       else this._runOnServer(f, why);
     }

@@ -1,0 +1,72 @@
+{
+  "season": "act3autochess@V3_1",
+  "bosses": [
+    {
+      "bossId": "boss_12",
+      "key": "enemy_9035_acspider",
+      "level": "act3autochess_h07_09",
+      "sort": 8,
+      "model": "enemy_9035_acspider"
+    },
+    {
+      "bossId": "boss_13",
+      "key": "enemy_9037_aceel",
+      "level": "act3autochess_h07_10",
+      "sort": 9,
+      "model": "enemy_9037_aceel"
+    },
+    {
+      "bossId": "boss_17",
+      "key": "enemy_2124_dyjsfg",
+      "level": "act3autochess_h07_11",
+      "sort": 10,
+      "model": "enemy_2124_dyjsfg"
+    },
+    {
+      "bossId": "boss_15",
+      "key": "enemy_9035_acspider_2",
+      "level": "act3autochess_h08_05",
+      "sort": 8,
+      "hidden": true,
+      "model": "enemy_9035_acspider_2",
+      "base": "enemy_9035_acspider",
+      "parts": [
+        "enemy_9036_acweb"
+      ]
+    },
+    {
+      "bossId": "boss_16",
+      "key": "enemy_9037_aceel_2",
+      "level": "act3autochess_h08_06",
+      "sort": 9,
+      "hidden": true,
+      "model": "enemy_9037_aceel",
+      "base": "enemy_9037_aceel"
+    }
+  ],
+  "source": {
+    "handbook": "client/excel/enemy_handbook_table493349",
+    "waves": "client/levels/level_act3autochess_h07_{09,10,11}{,_s}.bin and h08_{05,06}{,_s}.bin",
+    "pools": "client/excel/activity_table071163 bossInfoDict",
+    "attributes": "https://raw.githubusercontent.com/Kengxxiao/ArknightsGameData/master/zh_CN/gamedata/levels/enemydata/enemy_database.json",
+    "models": "https://torappu.prts.wiki/assets/enemy_spine/"
+  },
+  "scope": "Final Assault and Hidden Core leaders.",
+  "fallbacks": [
+    {
+      "id": "enemy_9036_acweb",
+      "field": "icon",
+      "uses": "enemy_9035_acspider"
+    },
+    {
+      "id": "enemy_9035_acspider_2",
+      "field": "icon",
+      "uses": "enemy_9035_acspider"
+    },
+    {
+      "id": "enemy_9037_aceel_2",
+      "field": "spine",
+      "uses": "enemy_9037_aceel"
+    }
+  ]
+}

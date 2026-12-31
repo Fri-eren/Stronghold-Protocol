@@ -1,0 +1,56 @@
+/* ==========================================================================================
+   screens/lobby-official.css — 用客户端解包的官方「卫戍协议」UI 素材替换大厅外观。
+   素材来源：public/assets/ui/autochess/（tools/ui-skin 的解包结果，见 ui-autochess/index.json）
+   这里只覆盖"皮"，不动布局；想恢复原样就注释掉 index.html 里对它的引用。
+   ========================================================================================== */
+
+/* ---- 背景：官方大厅底图（1560×960，含面板与网格） ---- */
+.lobby-hub {
+  background-image: url("/assets/ui/autochess/bkg.png") !important;
+  background-size: cover !important;
+  background-position: center !important;
+  background-repeat: no-repeat !important;
+}
+/* 官方底图已含光晕/舰船/网格，隐藏自绘的三层以免叠图 */
+.lobby-hub .hub-bg__glow,
+.lobby-hub .hub-bg__ship,
+.lobby-hub .hub-bg__grid { opacity: 0 !important; }
+
+/* ---- 面板：官方带角标的深色底板（img_left_bkg） ---- */
+.hub-plate,
+.hub-ach,
+.hub-tile,
+.pcard,
+.tips {
+  background-image: url("/assets/ui/autochess/img_left_bkg.png") !important;
+  background-size: 100% 100% !important;
+  background-repeat: no-repeat !important;
+  background-color: transparent !important;
+  border-color: transparent !important;
+}
+
+/* ---- 入口卡片：官方浅色条（btn_bg） ---- */
+.hub-entry {
+  background-image: url("/assets/ui/autochess/btn_bg.png") !important;
+  background-size: 100% 100% !important;
+  background-repeat: no-repeat !important;
+  border-color: transparent !important;
+}
+
+/* ---- 主要按钮：官方按钮底（btn_bg / 绿色高亮） ---- */
+.btn--primary,
+.proto-foot button,
+.hub-entry-wrap button {
+  background-image: url("/assets/ui/autochess/btn_bg_green.png") !important;
+  background-size: 100% 100% !important;
+  background-repeat: no-repeat !important;
+  border-color: transparent !important;
+}
+
+/* ---- 对话框：官方确认框底 ---- */
+.modal__box,
+.dialog__box {
+  background-image: url("/assets/ui/autochess/img_confirm_dialog_bg.png") !important;
+  background-size: 100% 100% !important;
+  background-repeat: no-repeat !important;
+}

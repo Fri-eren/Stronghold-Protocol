@@ -1,0 +1,196 @@
+/* Client roster: two rows, fixed card proportions and persistent skill choices. */
+.lo--deck { --card-h: clamp(170px, 30vh, 330px); --opw: calc(var(--card-h) * .55); --rail: calc(var(--card-h) * .16); --qw: calc(var(--card-h) * .30); color: #eee; }
+.lo--deck .lo__bg { background: radial-gradient(ellipse at center, transparent 35%, #080609ce 100%), repeating-linear-gradient(104deg,#ffffff06 0 1px,transparent 1px 4px), repeating-linear-gradient(0deg,transparent 0 159px,#c4c0bb0b 160px 161px), linear-gradient(115deg,#302b2e,#242023 55%,#302a2e); }
+.lo--deck .lo-top { display: flex; justify-content: space-between; height: .95rem; min-height: 64px; padding: .08rem .16rem; background: #14111455; border: 0; }
+.lo--deck .lo-top::after { display: none; }
+.lo--deck .lo-top__left { gap: .18rem; }
+.lo--deck .lo-top__center, .lo--deck .lo-info, .lo--deck .lo-top__note, .lo--deck .lo-count, .lo--deck .lo-sync, .lo--deck .lo-assist { display: none; }
+.lo--deck .lo-back { width: 1.7rem; min-width: 76px; height: .58rem; min-height: 36px; background: #444; border: 1px solid #555; justify-content: start; box-shadow: 0 4px 8px #0006; }
+.lo--deck .lo-back .btn__label { display: none; }
+.lo-client-action { display: flex; align-items: center; justify-content: space-between; gap: .2rem; height: .78rem; min-height: 48px; padding: .06rem .13rem; border: 2px solid #333; box-shadow: 0 .06rem .12rem #0008; font: inherit; color: #06443e; cursor: pointer; }
+.lo-client-action span { display: flex; flex-direction: column; text-align: left; font-size: max(11px,calc(.19 * var(--t))); line-height: 1.1; font-weight: 700; }
+.lo-client-action b { font-family: var(--font-num); font-size: max(18px,calc(.31 * var(--t))); font-weight: 500; }
+.lo-client-action .icon { width: .48rem; height: .48rem; }
+.lo-client-action--assist { background: #16b8a7; }
+.lo-client-action--diy { background: #ffb632; color: #5b3b00; }
+.lo-client-action--reset { background: #dedede; color: #333; }
+.lo-client-action--reset .icon { width: max(18px, .3rem); height: max(18px, .3rem); }
+.lo-client-action--reset:disabled { opacity: .6; cursor: default; }
+.lo--deck .lo-deckwrap { align-items: center; }
+.lo--deck .lo-deck { flex: 1; height: calc(var(--card-h) * 2 + 28px); padding: 0 .8rem 8px; gap: .3rem; scrollbar-color: #777 #2222; }
+.lo--deck .lo-tgroup { gap: .1rem; }
+.lo--deck .lo-tgrid { gap: 12px 18px; grid-template-rows: repeat(2, var(--card-h)); }
+.lo--deck .lo-tmark { width: calc(var(--card-h) * .42); background: linear-gradient(#a7a5a555,#181719bb); border: 1px solid #ffffff22; }
+.lo--deck .lo-tmark__art { width: 100%; height: 100%; max-height: 100%; object-fit: fill; }
+.lo--deck .lo-tmark__cnt { display: none; }
+.lo--deck .lo-op__card { background: linear-gradient(90deg,transparent 0 20%,#a7a5a51f 20% 100%); border: 0; border-radius: 0; box-shadow: none; padding: 0; column-gap: 3px; grid-template-rows: minmax(0,1fr) 17% 13%; }
+.lo--deck .lo-op.is-sel .lo-op__card { box-shadow: none; }
+.lo--deck .lo-op.is-sel .lo-op__pick { outline: 2px solid #00c8e1; }
+.lo--deck .lo-op__rail { background: transparent; border: 0; padding-top: 8px; gap: 12px; }
+.lo--deck .lo-op__tier.tier { width: 100%; height: auto; aspect-ratio: 1; }
+.lo--deck .lo-op__lv { background: #1d1c1dcc; border: 1px solid #aaa6; border-radius: 20px; padding: 6px 0; gap: 3px; }
+.lo--deck .lo-op__lvrow { gap: 0; }
+.lo--deck .lo-op__lvrow b { font-size: calc(var(--card-h) * .07); }
+.lo--deck .lo-op__phase { width: calc(var(--card-h) * .11); height: calc(var(--card-h) * .065); }
+.lo--deck .lo-op__pick { background: #fff; border: 1px solid #ddd; overflow: hidden; }
+.lo--deck .lo-op__art { inset: 0; }
+.lo--deck .lo-op__art img { object-fit: cover; object-position: center top; }
+.lo--deck .lo-op__kit { height: 28%; background: linear-gradient(transparent,#333d); padding: 3px; gap: 4px; align-items: end; }
+.lo--deck .lo-op__slot { width: 44%; height: auto; aspect-ratio: 1; background: #3339; border: 1px solid #aaa; }
+.lo--deck .lo-op__sub { width: 24%; height: auto; aspect-ratio: 1; background: #555b; }
+.lo--deck .lo-op__pick::after { content: none; }
+.lo--deck .lo-op__meta { align-items: center; justify-content: center; padding: 0; }
+.lo--deck .lo-op__pot { gap: 1px; }
+.lo--deck .lo-op__pot i { width: calc(var(--card-h) * .032); height: calc(var(--card-h) * .032); background: #aaa; clip-path: polygon(50% 0,62% 36%,100% 40%,70% 61%,80% 100%,50% 76%,20% 100%,30% 61%,0 40%,38% 36%); transform: none; }
+.lo--deck .lo-op__name { color: #eee; text-shadow: 0 1px 3px #000; font-size: calc(var(--card-h) * .078); }
+.lo--deck .lo-op__bonds { grid-column: 2; justify-content: center; padding: 0; align-items: center; }
+.lo--deck .lo-op__bond { width: calc(var(--card-h) * .105); height: calc(var(--card-h) * .105); background: #00d5b7; border: 2px solid #17473d; box-shadow: 0 0 5px #00d9bb80; }
+.lo--deck .lo-op__bond img { filter: brightness(0); width: 80%; height: 80%; }
+.lo--deck .lo-op__quick { --q: calc(var(--card-h) * .24); width: var(--qw); padding: 7px 5px; gap: 8px; background: #bdb9b92b; border: 0; margin: 8px 0 0; align-items: center; justify-content: start; }
+.lo--deck .lo-op__quick .lo-q { opacity: 1; width: var(--q); height: var(--q); border: 1px solid #ddd; background: #333; padding: 0; }
+.lo--deck .lo-op__quick .lo-q.is-on { border: 4px solid #009ed5; box-shadow: none; }
+/* The quick-choice button owns the selection frame. Do not nest SkillIcon's detail frame inside it. */
+.lo--deck .lo-op__quick .lo-q--skill .lo-sicon { width: 100%; height: 100%; border: 0; }
+.lo--deck .lo-op__quick .lo-q--skill .lo-sicon__outline,
+.lo--deck .lo-op__quick .lo-q--skill .lo-sicon__ring { display: none; }
+/* Imported themes use a fixed-size selection sprite; it must not draw a second, smaller frame over skills. */
+.lo.lo--deck .lo-op__quick .lo-q.lo-q--skill.is-on { border: 4px solid #009ed5; }
+.lo.lo--deck .lo-op__quick .lo-q.lo-q--skill.is-on::after { content: '✓'; position: absolute; left: auto; top: -5px; right: -3px; width: auto; height: 15px; color: #fff; background: #009ed5; font-size: 14px; line-height: 15px; pointer-events: none; }
+.lo--deck .lo-op__quick .lo-q.is-on::after { content: '✓'; position: absolute; top: -5px; right: -3px; color: #fff; background: #009ed5; font-size: 14px; line-height: 15px; }
+.lo--deck .lo-op__quick::after { content: ''; display: block; width: var(--q); height: var(--q); margin-top: auto; border: 1px solid #888; background: linear-gradient(135deg,transparent 49%,#9996 50%,transparent 52%),#7773; }
+.lo--deck .lo-deckbar { background: #15121466; border-color: #ffffff10; }
+@media (max-height: 500px) { .lo--deck { --card-h: max(125px,29vh); } .lo--deck .lo-top { min-height: 52px; } .lo-client-action { min-height: 40px; } }
+@media (max-width: 700px) { .lo--deck .lo-top { gap: 6px; } .lo--deck .lo-top__right { gap: 4px; } .lo-client-action { padding: 4px; gap: 4px; } .lo-client-action .icon { width: 24px; height: 24px; } .lo--deck .lo-back { min-width: 40px; width: 40px; } }
+.lo--deck .lo-op__quick .lo-sicon { width: 100%; height: 100%; }
+.lo--deck .lo-op__quick .lo-sicon > img { width: 100%; height: 100%; object-fit: contain; }
+.lo--deck .lo-op__quick::after { flex: 0 0 var(--q); }
+.lo--deck .lo-op__art img { object-position: 50% 12%; }
+.lo--deck .lo-op__art--custom img { object-position: 50% 0; }
+.lo--deck, .lo--deck * { text-shadow: none; }
+.lo--deck .lo-back .icon { width: 30px; height: 30px; }
+.lo--deck .lo-op__quick::after { display: none; }
+
+/* Group switch and the client-style selection rail. */
+.lo-group-switch { display: flex; flex: none; align-items: center; padding: 4px; border: 2px solid #888; border-radius: 40px; background: #5559; }
+.lo-group-switch button { display: flex; align-items: center; justify-content: center; gap: 7px; min-width: 50px; min-height: 40px; padding: 6px 13px; border: 0; border-radius: 30px; color: #ddd; background: transparent; font: inherit; cursor: pointer; }
+.lo-group-switch button[aria-pressed="true"] { background: #fff; color: #444; box-shadow: 0 1px 6px #0008; }
+.lo-group-switch .icon { width: 26px; height: 26px; }
+.lo-group-switch span { font-size: max(13px,calc(.2 * var(--t))); font-weight: 700; white-space: nowrap; }
+.lo--deck .lo-deckwrap { position: relative; }
+.lo-group-rail { align-self: stretch; flex: 0 0 152px; display: flex; flex-direction: column; z-index: 3; margin-top: -10px; background: #080a0be8; border-left: 2px solid #7777; }
+.lo-group-rail.is-collapsed { flex-basis: 48px; }
+.lo-group-rail button { display: flex; align-items: center; justify-content: center; gap: 10px; width: 100%; min-height: 70px; padding: 12px 8px; border: 0; color: #eee; background: transparent; font: inherit; font-size: max(14px,calc(.2 * var(--t))); cursor: pointer; }
+.lo-group-rail button.is-on { color: #00ffdc; background: linear-gradient(90deg,transparent,#008d80aa); box-shadow: inset -2px 0 #00fddd; }
+.lo-group-rail button:hover { background-color: #ffffff12; }
+.lo-group-rail img { width: 36px; height: 36px; object-fit: contain; filter: brightness(0) invert(1); }
+.lo-group-rail .tier { flex: none; }
+.lo-group-rail .tier img { width: 100%; height: 100%; filter: none; }
+.lo-group-rail button.is-on img { filter: brightness(0) saturate(100%) invert(86%) sepia(92%) saturate(2336%) hue-rotate(102deg); }
+.lo-group-rail .lo-group-rail__toggle { min-height: 48px; color: #00f5d4; font-size: 14px; }
+.lo-group-rail.is-collapsed .lo-group-rail__toggle { flex-direction: column; }
+.lo-group-rail__items { flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: thin; scrollbar-color: #777 #111; }
+.lo--deck .lo-tmark--bond { padding: 25px 8px; background: linear-gradient(#7779,#25252688 46%,#080909); border: 2px solid #aaa5; box-shadow: 6px 3px 0 #ffffff16; }
+.lo-tmark--bond .lo-tmark__bond { width: 100%; height: auto; aspect-ratio: 1; object-fit: contain; filter: brightness(0) invert(1); }
+.lo-tmark--bond > b { padding-top: 12px; color: #ddd; font-size: 17px; }
+.lo-tmark--bond > span { position: absolute; bottom: 26px; left: 8px; writing-mode: vertical-rl; transform: rotate(180deg); font: 9px sans-serif; color: #bbb8; }
+.lo--bond .lo-bbar__tiers { visibility: hidden; }
+
+/* Official roster controls: the tier/bond pill and a translucent overlay rail. */
+.lo--deck .lo-top { padding-right: 178px; }
+.lo--deck.lo--rail-closed .lo-top { padding-right: 118px; }
+.lo-client-toolbar { margin-left: auto; }
+.lo-group-switch { width: 262px; height: 66px; padding: 5px; background: #555b; border: 2px solid #858585; box-shadow: inset 0 0 4px #ffffff44; }
+.lo-group-switch button { min-width: 0; height: 100%; min-height: 0; padding: 6px 11px; gap: 9px; flex: 0 0 66px; }
+.lo-group-switch button[aria-pressed="true"] { flex: 1; }
+.lo-group-switch button:not([aria-pressed="true"]) > span { display: none; }
+.lo-group-switch .icon { width: 29px; height: 29px; padding: 3px; background: #ddd; color: #555; border-radius: 4px; }
+.lo-group-switch button[aria-pressed="true"] .icon { background: #555; color: #fff; }
+.lo-group-switch span { font-size: 23px; }
+.lo-group-rail { position: fixed; inset: 0 0 0 auto; width: 160px; margin: 0; background: #000c; border-left: 2px solid #85858588; box-shadow: -4px 0 9px #0005; z-index: 7; }
+.lo-group-rail .lo-group-rail__toggle { flex: 0 0 80px; min-height: 0; gap: 12px; font-size: 17px; font-weight: 700; background: #000d; }
+.lo-group-rail__items { display: flex; flex-direction: column; }
+.lo-group-rail__items > button { position: relative; flex: 1 0 82px; min-height: 82px; padding: 12px 8px; }
+.lo-group-rail__items > button:first-child { flex: 0 0 96px; min-height: 96px; }
+.lo-group-rail__items > button.is-on { background: linear-gradient(90deg,#002a2744,#009d8fb8); box-shadow: inset -4px 0 #00ffe5; }
+.lo-group-rail__items > button.is-on::after { content: ''; position: absolute; right: 0; top: calc(50% - 8px); border-top: 8px solid transparent; border-bottom: 8px solid transparent; border-right: 8px solid #00ffe5; }
+.lo-group-rail__items > button > span { white-space: nowrap; }
+.lo-group-rail .tier { width: 28px; height: 28px; }
+.lo-rail-arrow { display: block; width: 10px; height: 10px; border-top: 3px solid #00ffdc; border-right: 3px solid #00ffdc; transform: rotate(45deg); }
+.lo-group-rail.is-collapsed { inset: 10px 0 auto auto; width: 96px; height: 64px; border: 2px solid #777; box-shadow: 0 0 6px #ccc8; }
+.lo-group-rail.is-collapsed .lo-group-rail__toggle { flex-basis: 100%; gap: 5px; font-size: 18px; }
+.lo-group-rail.is-collapsed .lo-rail-arrow { transform: rotate(135deg); width: 9px; height: 9px; }
+.lo-client-locknote { position: absolute; bottom: 0; left: 0; padding: 8px 16px; color: #ffd45e; background: #111d; font-size: 14px; }
+@media(max-width:700px) {
+  .lo--deck .lo-top { padding-right: 104px; }
+  .lo--deck.lo--rail-closed .lo-top { padding-right: 74px; }
+  .lo-group-switch { width: 176px; height: 44px; padding: 3px; }
+  .lo-group-switch button { flex-basis: 44px; gap: 4px; padding: 4px 6px; }
+  .lo-group-switch .icon { width: 22px; height: 22px; }
+  .lo-group-switch span { font-size: 15px; }
+  .lo-group-rail { width: 100px; }
+  .lo-group-rail .lo-group-rail__toggle { flex-basis: 52px; font-size: 14px; }
+  .lo-group-rail__items > button { flex-basis: 57px; min-height: 57px; }
+  .lo-group-rail__items > button:first-child { flex-basis: 58px; min-height: 58px; }
+  .lo-group-rail.is-collapsed { width: 64px; height: 44px; top: 5px; }
+  .lo-group-rail.is-collapsed .lo-group-rail__toggle { font-size: 13px; }
+}
+
+/* Editable detail sheet inside 干员调配, independent of the in-match popup. */
+.lo--deck { --drawer-w: clamp(300px,25vw,430px); }
+.lo--deck .lo-drawer { position: fixed; top: 0; bottom: 0; z-index: 8; width: var(--drawer-w); background: #eee; border: 0; }
+.lo--deck .lo-drawer__close { height: 58px; min-height: 58px; width: 176px; margin: 18px 16px 8px; padding: 0 18px; background: #444; color: #ddd; box-shadow: 0 5px 8px #0004; border: 0; font-size: 0; }
+.lo--deck .lo-drawer__close .icon { width: 34px; height: 34px; }
+.lo-client-detail { display: flex; flex-direction: column; overflow: hidden; background: #f6f6f6; color: #444; padding: 0; }
+.lo-client-detail__head { flex: none; display: flex; flex-direction: column; gap: 18px; padding: 12px 12px 20px; }
+.lo-client-detail .didentity__name h3 { font-size: 27px; }
+.lo-client-detail .lo-client-skin { flex:none; min-width:44px; min-height:36px; padding:4px 8px; border:1px solid #888; border-radius:3px; background:#ddd; color:#333; font:inherit; font-size:14px; cursor:pointer; align-self:center; }
+.lo-client-detail .lo-client-skin:hover,.lo-client-detail .lo-client-skin:focus-visible { border-color:#007f70; background:#c9e6df; }
+.lo-client-detail .didentity { flex-wrap:wrap; }
+.lo-skin-modal { background:#ededed; color:#333; }
+.lo-skin-modal .modal__title,.lo-skin-modal .utility-modal__close { color:#333; }
+.lo-client-detail .didentity__name > span { font-size: 16px; }
+.lo-client-detail .didentity__tier { padding: 8px; gap: 6px; min-height: 45px; font-size: 18px; white-space: nowrap; }
+.lo-client-detail .didentity__class img { width: 42px; height: 45px; }
+.lo-client-detail .dpromotion > button { flex: 1; display: flex; align-items: center; justify-content: space-evenly; border: 0; border-radius: 40px; color: #444; background: transparent; padding: 6px; cursor: pointer; font: inherit; }
+.lo-client-detail .dpromotion > button.is-current { background: #333536; color: #fff; box-shadow: 0 5px 8px #0003; }
+.lo-client-detail .dpromotion > button:disabled { opacity: .45; cursor: default; }
+.lo-client-detail .dpromotion b { font-size: 22px; }
+.lo-client-detail .dpromotion img { width: 40px; height: 25px; object-fit: contain; }
+.lo-client-detail .dpromotion small { font-size: 18px; }
+.lo-client-detail .ddetail-tabs { margin: 0; }
+.lo-client-detail .ddetail-tabs button { font-size: 22px; padding: 10px 0; }
+.lo-client-detail__body { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 22px; padding: 22px 9px; scrollbar-width: thin; }
+.lo-client-bonds, .lo-client-kit, .lo-client-detail .lo-sec, .lo-client-detail .cult-sec { border-radius: 20px; padding: 10px; background: linear-gradient(#c4c4c4,#e5e5e5 65px); color: #444; border: 0; }
+.lo-client-bonds > h3, .lo-client-kit > h3 { text-align: center; color: #222; margin: 0 0 20px; font-size: 22px; }
+.lo-client-bond { display: grid; grid-template-columns: 82px minmax(0,1fr); gap: 12px; margin-bottom: 12px; }
+.lo-client-bond > div { display: flex; flex-direction: column; align-items: center; gap: 6px; color: #222; font-size: 20px; }
+.lo-client-bond img { width: 64px; height: 64px; padding: 10px; border-radius: 50%; background: #333; border: 4px solid #888; object-fit: contain; filter: none; }
+.lo-client-bond p { margin: 0; font-size: 17px; line-height: 1.5; }
+.lo-client-reset { border: 1px solid #aaa; background: #ddd; padding: 10px; color: #444; font: inherit; cursor: pointer; }
+.lo-client-detail .lo-sec__head h3, .lo-client-detail .lo-minfo__v, .lo-client-detail .lo-minfo__k, .lo-client-detail .lo-skill__name { color: #333; }
+.lo-client-detail .lo-stats__cap { color: #666; }
+.lo-client-detail .dgarrison__text { font-size: 17px; }
+.lo-client-detail .dgarrison__type { font-size: 18px; }
+.lo-client-detail .dgarrison__k { font-size: 22px; }
+.lo-client-detail .dstat__v { font-size: 18px; }
+.lo-client-detail .dstat__k { font-size: 10px; }
+.lo-client-detail .drange > .dstat__k { font-size: 16px; }
+@media(max-width:700px) {
+  .lo-group-rail { flex-basis: 100px; }
+  .lo-group-rail button { min-height: 58px; gap: 4px; font-size: 12px; }
+  .lo-group-rail img { width: 26px; height: 26px; }
+  .lo-group-switch button { min-width: 32px; padding: 4px 7px; }
+  .lo-group-switch span { font-size: 12px; }
+  .lo--deck .lo-top__right > .lo-count { display: none; }
+  .lo--deck .lo-drawer { max-width: calc(100vw - 48px); }
+}
+.lo--deck .lo-op__quick .lo-q:not(.is-on):not(.lo-q--empty) { opacity: 1; }
+.lo--deck .lo-op__quick .lo-q--empty { margin-top: 0; background: linear-gradient(135deg,transparent 49%,#9996 50%,transparent 52%),#7773; border-color: #888; }
+
+.lo-client-detail .lo-mods{display:flex;flex-wrap:wrap;gap:12px}.lo-client-detail .lo-mod{border-radius:0;min-width:78px}.lo-client-detail .lo-mod.is-on{border:3px solid #00b8e8;box-shadow:0 3px 6px #0005}.lo-client-detail .lo-client-kit h4{display:table;background:#00000012;padding:2px 5px}
+
+@media (max-width: 480px) {
+  .lo-client-action--reset span { display: none; }
+  .lo.lo--deck .lo-top:has(.lo-client-action--reset) { height: auto; flex-wrap: wrap; }
+  .lo.lo--deck .lo-top__right.lo-client-toolbar { flex-basis: 100%; margin: 0; justify-content: flex-end; }
+}

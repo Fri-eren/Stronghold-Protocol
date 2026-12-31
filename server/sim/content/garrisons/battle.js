@@ -9,8 +9,8 @@
 //                       its data cap like a native one: 华法琳's garrison_95 stops at 7 / 14 layers per battle (PRTS 下半
 //                       3月27日更新#2: 「从 初始12/精锐24 降低至 初始7/精锐14」; GitHub #175, PR #192 by @kukiC).
 //   layer events        act1autochess_gar_event_useskill (skillStart) · _selfkillenemy (kill, every check_cnt) ·
-//                       _selfdead (death 'killed'; texts with 替身 also on every substitute ⇄ body swap, read from the
-//                       dollkeeper flag unit.trait.doll) · _consume_ammo (ammoUsed; range_id 0-1 self, 1-1 front tile,
+//                       _selfdead (death 'killed'; texts with 替身 watch unit.trait.doll, 傀儡发生替换 uses dollSwap) ·
+//                       _consume_ammo (ammoUsed; range_id 0-1 self, 1-1 front tile,
 //                       x-5 self + 4 adjacent, pooled counter) · _enemy_abflag_inrange (an enemy in range ENTERS
 //                       'freeze', × prob) · act2autochess_gar_event_onstart (every deploy) ·
 //                       act2autochess_gar_event_allyenemy_sleepstun_inrange (an enemy or operator in range ENTERS
@@ -37,21 +37,148 @@
 //                       ignore and dealt/taken multipliers; a tie keeps the type).
 //   NONE                风丸 "2 copies merge" — prep rule (chess.upgradeNum 2), nothing in battle.
 //
-// Hooks: priority 0, except 弱点伤害 (hit, WEAKNESS_PRIORITY −10: decided on the final amount after the ATK
+// Hooks: priority 0, except 弱点伤害 (damageCalculate, WEAKNESS_PRIORITY −10: decided on the final amount after the ATK
 // multipliers). install() registers nothing when no operator carries an IN_BATTLE garrison.
 
 import * as S from '../support/index.js';
-import { mitigate } from '../../damage.js';
+import { mitigate, attackInput } from '../../attack.js';
 import { frontOf } from '../../dir.js';
 
 const ids = (s) => String(s ?? '').split(',').map((x) => x.trim()).filter(Boolean);
 const EMPTY = Object.freeze([]);
+
+function thirdInScope(it, target) {
+  const u = it.unit;
+  if (it.bb.use_global_range) return true;
+  const dr = Math.abs(target.y - u.y), dc = Math.abs(target.x - u.x);
+  switch (it.bbStr.range_id) {
+    case '0-1': return target === u;
+    case 'x-4': return target !== u && dr <= 1 && dc <= 1;
+    case 'x-5': return dr + dc <= 1;
+    case '1-1': case '1-5': {
+      const [r, c] = frontOf(u.tileR, u.tileC, u.dir);
+      return target.tileR === r && target.tileC === c;
+    }
+    default: return S.inRange(u, target);
+  }
+}
+
+/** Effect records that read bbStr.bond_id as a *layer source* ("每叠加N层" → triggerThirdBuff's `steps`), never as a
+ * target filter: 142_a/b · 144_a/b "使自身及周围四格的干员…" buff every operator in reach. The other records keep the
+ * official filter semantic — 146_a/b "使周围八格的【阿戈尔】干员回复N点技力" reads the same field as its filter (same
+ * key family), and bbStr.filter_bond_ids is the explicit filter (227_a / 228_b). */
+const BOND_ID_IS_LAYER_SOURCE = new Set(['act3autochess_gar_effect_attrbybond_inrange']);
+
+function thirdTargets(battle, it) {
+  const filter = it.bbStr.filter_bond_ids || (BOND_ID_IS_LAYER_SOURCE.has(it.key) ? '' : it.bbStr.bond_id);
+  const bonds = ids(filter);
+  return S.playerOps(battle, it.unit.ownerId).filter(t => thirdInScope(it, t)
+    && (!bonds.length || bonds.some(b => S.unitBonds(t).includes(b)))
+    && (!it.bb.filter_bond_by_self || (t !== it.unit && S.unitBonds(t).some(b => S.unitBonds(it.unit).includes(b)))));
+}
+
+function triggerThirdBuff(battle, it) {
+  const bb = it.bb, key = `gar:${it.gid}:${it.unit.id}`;
+  const steps = Math.floor(ids(it.bbStr.bond_id).reduce((sum, id) => sum + (S.bondActive(battle, it.unit.ownerId, id) ? S.bondLayers(battle, it.unit.ownerId, id) : 0), 0) / Math.max(1, S.num(bb.denominator, 1)));
+  switch (it.key) {
+    case 'act3autochess_gar_effect_addsp_inrange':
+      // SP gifts go through the skill runtime's gainSp (skills.js): the engine has no addSp, and an optional-call on a
+      // missing method threw on every trigger (the whole 技力回复 family was dead, 莎草's 二阶 included).
+      for (const t of thirdTargets(battle, it)) if (S.onField(t) && t.skill) t.skill.gainSp(S.num(bb.sp), 'talent');
+      break;
+    case 'act3autochess_gar_effect_attrbybond_inrange':
+      for (const t of thirdTargets(battle, it)) if (S.onField(t)) battle.addBuff(t, { key, duration: S.num(bb.attr_duration, 30),
+        mods: S.directMods({ atk: steps * S.num(bb.atk_base) }, { aspd: steps * S.num(bb.attack_speed_base) }) });
+      break;
+    case 'act3autochess_gar_effect_minus_respawn':
+      for (const t of S.playerOps(battle, it.unit.ownerId)) {
+        if (S.onField(t) || !(t.respawnAt > battle.time)) continue;
+        if (bb.use_to_attackrange && !S.inRange(it.unit, t)) continue;
+        const remaining = t.respawnAt - battle.time;
+        t.respawnAt = battle.time + Math.max(0, bb.is_ratio ? remaining * S.num(bb.remaining_respawn_time, 1) : remaining - S.num(bb.remaining_respawn_time));
+      }
+      break;
+    case 'act3autochess_gar_effect_bondstackmax':
+      for (const t of thirdTargets(battle, it)) {
+        t.mem.thirdGarrisonCaps ??= {};
+        t.mem.thirdGarrisonCaps[key] = { add: S.num(bb.max_add), factor: S.num(bb.max_factor) };
+      }
+      break;
+    case 'act3autochess_gar_effect_switchcharinhand[trigger]':
+      return battle.deployReserve(it.unit, ids(it.bbStr.switch_bond_id)) ? 1 : 0;
+    default: return 0;
+  }
+  return 1;
+}
+
+function installThirdTraits(battle, all) {
+  // Root effect records execute immediately only when the table explicitly says so;
+  // the other effect records are payloads of a separate event rune.
+  for (const it of all) if (it.bb.garrison_executed_on_start && !INSTALLERS[it.key]) {
+    battle.on('battleStart', () => triggerThirdBuff(battle, it), { once: true });
+  }
+  const cold = all.filter(it => it.key === 'act3autochess_gar_effect_firstdamgecold');
+  const slows = all.filter(it => it.key === 'act3autochess_gar_effect_attackslow_inrange');
+  if (cold.length || slows.length) battle.on('damaged', c => {
+    if (!c.source || c.target?.side !== 'enemy' || !c.target.alive || !(c.amount > 0) || c.type === 'element') return;
+    for (const it of cold) {
+      if (it.unit !== c.source) continue;
+      it.seen ??= new Set();
+      if (it.seen.has(c.target)) continue;
+      it.seen.add(c.target);
+      battle.applyStatus(c.target, 'cold', { duration: S.num(it.bb.cold), source: it.unit });
+    }
+    for (const it of slows) {
+      if (!S.onField(it.unit) || c.source.ownerId !== it.unit.ownerId || !thirdInScope(it, c.source)) continue;
+      const L = ids(it.bbStr.bond_id).reduce((n, id) => n + (S.bondActive(battle, it.unit.ownerId, id) ? S.bondLayers(battle, it.unit.ownerId, id) : 0), 0);
+      const slow = Math.floor(L / Math.max(1, S.num(it.bb.denominator))) * S.num(it.bb.numerator);
+      battle.addBuff(c.target, { key: `gar:${it.gid}:${it.unit.id}`, duration: S.num(it.bb.slow_duration, 3), mods: { moveMul: Math.max(0, 1 + slow) } });
+    }
+  });
+  const recovery = all.filter(it => it.key === 'act3autochess_gar_effect_block_eprecoverspeed_inrange');
+  if (recovery.length) battle.on('tick', ({ dt }) => {
+    for (const it of recovery) {
+      const L = ids(it.bbStr.bond_id).reduce((n, id) => n + (S.bondActive(battle, it.unit.ownerId, id) ? S.bondLayers(battle, it.unit.ownerId, id) : 0), 0);
+      const extra = Math.floor(L / Math.max(1, S.num(it.bb.denominator))) * S.num(it.bb.ep_break_recover_speed_base);
+      for (const e of battle.enemies) if (e.alive) for (const buff of e.buffs) {
+        if (buff.key === 'erosionBurst' && buff.timeLeft > 0) buff.timeLeft = Math.max(0, buff.timeLeft - extra * dt);
+      }
+    }
+  });
+}
 /** Status keys for check_ab_flag values used by the data (16 = 冻结). */
 const AB_FLAG_STATUS = Object.freeze({ 16: 'freeze' });
 
 function garrisonIdsOf(u) {
   const list = u?.def?.raw?.garrisonIds ?? u?.def?.garrisonIds;
   return Array.isArray(list) ? list : EMPTY;
+}
+
+/** 远牙: the trait its own traits grant also gains on body / substitute switches (act2autochess_gar_event_onstart). */
+const FAR_TOOTH_CHAR = 'char_430_fartth';
+let FAR_TOOTH = null;
+let FAR_TOOTH_DATA = null;
+const FAR_TOOTH_DEFAULT = Object.freeze(new Set(['garrison_108_a', 'garrison_108_b']));
+/**
+ * The garrison ids 远牙's own traits grant (bbStr.give_garrison_id): garrison_108_a/b (granted by garrison_148_a/b), or
+ * on another version's build (S.isVersionData) the grants found by charId over its official chess records — garrison
+ * and chess ids are season-local.
+ */
+function farToothGrants() {
+  const d = S.gameData();
+  if (!S.isVersionData(d)) return FAR_TOOTH_DEFAULT;
+  if (FAR_TOOTH_DATA !== d) {
+    FAR_TOOTH_DATA = d;
+    FAR_TOOTH = new Set();
+    for (const [id, c] of Object.entries(d.chess || {})) {
+      if (c?.charId !== FAR_TOOTH_CHAR || !S.isOfficialId('chess', id) || !Array.isArray(c.garrisonIds)) continue;
+      for (const gid of c.garrisonIds) {
+        const give = S.garrisonRecord(gid)?.bbStr?.give_garrison_id;
+        if (typeof give === 'string' && give) FAR_TOOTH.add(give);
+      }
+    }
+  }
+  return FAR_TOOTH;
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -66,10 +193,13 @@ export function install(battle) {
     if (set.has(g.garrisonId)) return null;
     set.add(g.garrisonId);
     const bb = g.bb || {};
-    const cap = S.num(bb.max_add_count_per_battle, 0) > 0 ? S.num(bb.max_add_count_per_battle) : Infinity;
+    const effects = battle.players.find(p => p.playerId === unit.ownerId)?.playerEffects ?? EMPTY;
+    const commandCapBonus = effects.filter(e => e.key === 'command' && e.data?.kind === 'cap' && e.data.uid === unit.uid)
+      .reduce((n, e) => n + e.data.round, 0);
+    const baseCap = S.num(bb.max_add_count_per_battle);
     const it = {
       unit, g, gid: g.garrisonId, key: g.effectKey, bb, bbStr: g.bbStr || {}, grantedBy,
-      cap, capKey: `gar:${g.garrisonId}:${unit.id}`, cnt: 0, k: -1,
+      cap: baseCap > 0 ? baseCap : Infinity, commandCapBonus, capKey: `gar:${g.garrisonId}:${unit.id}`, cnt: 0, k: -1,
     };
     all.push(it);
     return it;
@@ -85,8 +215,8 @@ export function install(battle) {
 
   const grants = [];
   for (const it of all.slice()) {
-    if (it.key !== 'ADD_BOND') continue;
-    const g2 = S.garrisonRecord(it.bbStr.give_garrison_id);
+    if (it.key !== 'ADD_BOND' && it.g.battleRuneKey !== 'give_garrion_to_front') continue;
+    const g2 = S.garrisonRecord(it.bbStr.give_garrison_id ?? it.bbStr.give_garrion_id);
     if (!g2 || g2.eventType !== 'IN_BATTLE') continue;
     for (const t of grantTargets(battle, it)) {
       const got = add(t, g2, it);
@@ -106,6 +236,7 @@ export function install(battle) {
   }
   installHitMods(battle, by);
   installReaders(battle, by);
+  installThirdTraits(battle, all);
 
   if (grants.length) {
     battle.on('battleStart', () => {
@@ -187,20 +318,33 @@ function conditionMet(battle, it) {
 /** Fire a layer-gain garrison instance. Returns the layers added. */
 export function fireGain(battle, it) {
   if (!conditionMet(battle, it)) return 0;
+  if (it.bbStr.garrison_type === 'garrison_trigger_buff') {
+    const g = S.garrisonRecord(it.bbStr.garrison_trigger_buff_garrison_key);
+    return g ? triggerThirdBuff(battle, { ...it, g, gid: g.garrisonId, key: g.effectKey, bb: g.bb || {}, bbStr: g.bbStr || {} }) : 0;
+  }
   const bonds = targetBonds(battle, it);
   if (!bonds.length) return 0;
   let n = amountOf(battle, it);
+  if (it.bb.bond_add_as_tmp) {
+    let total = 0;
+    for (const id of bonds) total += battle.addTemporaryLayers(it.unit.ownerId, id, n);
+    return total;
+  }
   // bond_actived_maxstack (塑心 garrison_90 "当前已激活且层数最多的盟约层数+1（每场作战至多10层）"): the cap is the instance's
   // own over the battle, whichever bond is the highest at each gain — per (instance, bond) a change of the highest bond
   // granted a fresh 10 (PR #178 review). The base amount counts toward it (魔王's extra does not, as in gainLayers).
-  const whole = it.bbStr.bond_type === 'bond_actived_maxstack' && Number.isFinite(it.cap);
+  const bonuses = Object.values(it.unit.mem.thirdGarrisonCaps || {});
+  const factor = 1 + bonuses.reduce((n, b) => n + b.factor, 0);
+  const flatBonus = bonuses.reduce((n, b) => n + b.add, 0) + (it.commandCapBonus ?? 0);
+  const cap = Number.isFinite(it.cap) ? Math.floor(it.cap * factor + flatBonus) : it.cap;
+  const whole = it.bbStr.bond_type === 'bond_actived_maxstack' && Number.isFinite(cap);
   if (whole) {
-    n = Math.min(Math.floor(n), Math.max(0, Math.floor(it.cap) - (it.wholeUsed ?? 0)));
+    n = Math.min(Math.floor(n), Math.max(0, Math.floor(cap) - (it.wholeUsed ?? 0)));
     if (!(n > 0)) return 0;
   }
   const added = S.gainLayers(battle, {
     playerId: it.unit.ownerId, bonds, n, requireActive: true, source: it.unit, reason: 'garrison',
-    cap: whole ? Infinity : it.cap, capKey: whole ? null : it.capKey,
+    cap: whole ? Infinity : cap, capKey: whole ? null : it.capKey,
   });
   if (whole && added > 0) it.wholeUsed = (it.wholeUsed ?? 0) + n;
   if (added > 0) S.fxOn(battle, 'garrison', it.unit, `gar:${it.gid}`, it.key, { n: added });
@@ -241,6 +385,54 @@ function ammoScope(it, u) {
 }
 
 const INSTALLERS = {
+  act3autochess_gar_event_battlestart(battle, list) {
+    battle.on('battleStart', () => { for (const it of list) if (S.onField(it.unit)) fireGain(battle, it); }, { once: true });
+  },
+  act3autochess_gar_effect_switchhand_triggergar(battle, list) {
+    battle.on('death', ({ unit, reason }) => {
+      if (reason !== 'killed') return;
+      for (const it of list) if (unit === it.unit) {
+        const reserve = battle.deployReserve(unit, ids(it.bbStr.switch_bond_id));
+        if (!reserve) continue;
+        fireGain(battle, it);
+        fireGain(battle, { ...it, unit: reserve, capKey: `${it.capKey}:reserve:${reserve.id}` });
+      }
+    });
+  },
+  act3autochess_gar_event_enemy_epbreak_inrange(battle, list) {
+    battle.on('elementBurst', ({ target }) => {
+      if (target.side !== 'enemy') return;
+      for (const it of list) if (S.onField(it.unit) && thirdInScope(it, target)) fireGain(battle, it);
+    });
+  },
+  act3autochess_gar_event_onstart_inrange(battle, list) {
+    battle.on('deploy', ({ unit }) => {
+      if (!S.isOp(unit)) return;
+      for (const it of list) if (S.onField(it.unit) && unit.ownerId === it.unit.ownerId && S.inRange(it.unit, unit)) fireGain(battle, it);
+    });
+  },
+  act1autochess_gar_event_enemykilled_inrange(battle, list) {
+    battle.on('death', ({ unit, reason }) => {
+      if (unit?.side !== 'enemy' || reason !== 'killed') return;
+      for (const it of list) {
+        if (!S.onField(it.unit) || !S.inRange(it.unit, unit)) continue;
+        it.cnt++;
+        if (it.cnt % Math.max(1, S.num(it.bb.kill_count, 1)) === 0) fireGain(battle, it);
+      }
+    });
+  },
+  act1autochess_gar_event_recoverhp_enemy_abflag_inrange(battle, list) {
+    battle.on('statusApplied', ({ target, status, entered }) => {
+      if (!entered || target?.side !== 'enemy') return;
+      for (const it of list) {
+        if (status !== (AB_FLAG_STATUS[S.num(it.bb.check_ab_flag, 16)] ?? 'freeze') || !S.onField(it.unit) || !S.inRange(it.unit, target)) continue;
+        // [ASSUMED] The text only says "数次". One pulse immediately, then two at one-second intervals.
+        for (let i = 0; i < 3; i++) battle.after(i, () => {
+          if (S.onField(it.unit)) battle.heal({ source: it.unit, target: it.unit, amount: it.unit.s.maxHp * S.num(it.bb.hp_ratio) });
+        });
+      }
+    });
+  },
   act1autochess_gar_event_useskill(battle, list) {
     const m = byUnit(list);
     battle.on('skillStart', ({ unit }) => {
@@ -270,14 +462,19 @@ const INSTALLERS = {
       const arr = m.get(unit);
       if (arr) for (const it of arr) fireGain(battle, it);
     });
-    const swaps = list.filter((it) => /替身/.test(it.g.desc || ''));
-    if (!swaps.length) return;
-    for (const it of swaps) it.doll = false;
+    // 风丸's third-season trait names a puppet replacement. Count the two actual form switches as they happen.
+    const swaps = byUnit(list.filter((it) => it.g.desc?.includes('傀儡发生替换')));
+    if (swaps.size) battle.on('dollSwap', ({ unit }) => {
+      const arr = swaps.get(unit);
+      if (arr) for (const it of arr) fireGain(battle, it);
+    });
+    const watched = list.filter((it) => it.g.desc?.includes('替身') && !swaps.get(it.unit)?.includes(it));
+    if (!watched.length) return;
+    for (const it of watched) it.doll = false;
     battle.on('tick', () => {
-      for (let i = 0; i < swaps.length; i++) {
-        const it = swaps[i];
+      for (const it of watched) {
         const u = it.unit;
-        const doll = !!(u.trait && u.trait.doll);
+        const doll = !!u.trait?.doll;
         if (doll === it.doll) continue;
         it.doll = doll;
         if (u.alive && u.deployed) fireGain(battle, it);
@@ -318,7 +515,8 @@ const INSTALLERS = {
     });
     // Player-confirmed: 远牙's granted trait also gains on each body / substitute switch (DESIGN §28.5).
     // Restrict this extra trigger to that trait; use its existing amounts, active-bond checks and battle cap.
-    const farTooth = byUnit(list.filter((it) => it.gid === 'garrison_108_a' || it.gid === 'garrison_108_b'));
+    const granted = farToothGrants();
+    const farTooth = byUnit(list.filter((it) => granted.has(it.gid)));
     if (farTooth.size) battle.on('dollSwap', ({ unit }) => {
       const arr = farTooth.get(unit);
       if (arr) for (const it of arr) fireGain(battle, it);
@@ -345,6 +543,18 @@ const INSTALLERS = {
     });
   },
 
+  // 235 (阿米娅) 「通过卫戍能力或装备提升盟约层数时，每次提升的层数额外+1（不受叠层上限影响）」：同样的 layerGain hook
+  // 形状，但任何卫戍/装备引起的增益都算（魔王's act1autochess_gar_event_addition_cnt 只认身前格特质增益）。
+  act3autochess_gar_effect_ex_bond_cnt(battle, list) {
+    battle.on('layerGain', (ctx) => {
+      if (ctx.reason !== 'garrison' && ctx.reason !== 'item') return;
+      for (const it of list) {
+        const h = it.unit;
+        if (h.ownerId !== ctx.playerId || !S.onField(h)) continue;
+        ctx.n += S.num(it.bb.extra_cnt, 0);
+      }
+    });
+  },
   GAIN_BUFF(battle, list) {
     for (const it of list) {
       const mods = {};
@@ -468,15 +678,17 @@ export function weaknessType(source, target, dmg) {
     resIgnorePct: S.num(dmg.resIgnorePct, 0) + (ss ? S.num(ss.resIgnorePct, 0) : 0),
     resIgnoreFlat: S.num(dmg.resIgnoreFlat, 0) + (ss ? S.num(ss.resIgnoreFlat, 0) : 0),
   };
-  const ph = mitigate(dmg.amount, 'phys', target.s, ign) * (ss ? S.num(ss.physDealtMul, 1) : 1) * S.num(target.s.physTakenMul, 1);
-  const ar = mitigate(dmg.amount, 'arts', target.s, ign) * (ss ? S.num(ss.artsDealtMul, 1) : 1) * S.num(target.s.artsTakenMul, 1);
+  const ts = target.s;
+  // Native weakness theory includes ATK/scales/additions/penetration, not source damage or injury multipliers.
+  const ph = mitigate(attackInput(dmg.amount, 'phys', ts), 'phys', ts, ign);
+  const ar = mitigate(attackInput(dmg.amount, 'arts', ts), 'arts', ts, ign);
   if (ar > ph + 1e-9) return 'arts';
   if (ph > ar + 1e-9) return 'phys';
   return dmg.type;
 }
 const bound = (t) => !!(t.s && t.s.flags && t.s.flags.bind) || !!t.findBuff('bind');
 
-/** Priority of the 弱点伤害 conversion: after every default-priority hit modifier, so the final amount decides. */
+/** Priority of the 弱点伤害 conversion: after default-priority source calculation modifiers, so the scaled input decides. */
 export const WEAKNESS_PRIORITY = -10;
 
 function installHitMods(battle, by) {
@@ -508,7 +720,7 @@ function installHitMods(battle, by) {
   }
   const chaos = new Set((by.get('act1autochess_gar_eff_chaos') ?? EMPTY).map((it) => it.unit));
   if (chaos.size) {
-    battle.on('hit', ({ source, target, dmg }) => {
+    battle.on('damageCalculate', ({ source, target, dmg }) => {
       if (!source || !chaos.has(source) || !target || target.side !== 'enemy' || !dmg) return;
       if (dmg.type === 'phys' || dmg.type === 'arts') dmg.type = weaknessType(source, target, dmg);
     }, { priority: WEAKNESS_PRIORITY });

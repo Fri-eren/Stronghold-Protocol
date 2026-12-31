@@ -159,7 +159,7 @@ describe('§20.15 the picked teammate and the camera half', () => {
     assert.equal(watchedPlayer(null, 'u'), null);
     assert.equal(watchedPlayer({ fieldId: 'u' }, 'u'), null);
   });
-  test('playerLayer: the ‹ › half of a picked player on a two-half field; null for a normal / lone field or a stranger', () => {
+  test('playerLayer: the ‹ › half of a picked player on a two-half field; null for a normal field or a stranger', () => {
     const pub = PUB({ phase: 'UNITE' });
     const two = { fieldId: 'u', kind: 'unite', players: ['p2', 'ai_4'], sides: { p2: 'R', ai_4: 'L' }, local: true };
     assert.equal(playerLayer(two, pub, 'p3', 'p2'), 'R');
@@ -167,7 +167,7 @@ describe('§20.15 the picked teammate and the camera half', () => {
     assert.equal(playerLayer(two, pub, 'p3', 'p1'), null, 'not on that field');
     const pair = { fieldId: 'b1', kind: 'boss', players: ['p1', 'p3'], sides: { p1: 'L', p3: 'R' }, local: true };
     assert.equal(playerLayer(pair, pub, 'p2', 'p3'), 'R');
-    assert.equal(playerLayer({ fieldId: 'b2', kind: 'boss', players: ['p3'], sides: { p3: 'L' } }, pub, 'p2', 'p3'), null, 'a lone boss field has no halves');
+    assert.equal(playerLayer({ fieldId: 'b2', kind: 'boss', players: ['p3'], sides: { p3: 'L' } }, pub, 'p2', 'p3'), 'L', 'a lone boss field still has a left view');
     assert.equal(playerLayer({ fieldId: 'n:p2', kind: 'normal', players: ['p2'] }, pub, ME, 'p2'), null);
     assert.equal(playerLayer(null, pub, ME, 'p2'), null);
   });
@@ -234,7 +234,7 @@ describe('§20.15 screenStrip: the game screen\'s state → whose bonds (every w
 describe('§20.15 the ‹ › pill of a shared field watched with 前往查看 (ui/combatHud.js)', () => {
   const layers = [{ key: 'L', label: '华法琳', self: false, watch: true }, { key: 'ALL', label: '全景', self: false, watch: false }, { key: 'R', label: '阿米娅', self: false, watch: true }];
   test('observing + halves: the ‹ › pill (the picked player\'s half) with 返回战场 — no separate observing pill', () => {
-    const v = CombatHud({ pub: {}, myId: ME, watching: 'u', hud: null, myDone: false, client: { observing: { name: '阿米娅' }, onBack() {}, layers, layer: 'R', onLayer() {} } });
+    const v = CombatHud({ pub: {}, myId: ME, watching: 'u', hud: null, myDone: false, client: { observing: { name: '阿米娅' }, onBack() {} }, camera: { layers, layer: 'R', onLayer() {} } });
     const pill = [...walk(v)].find((x) => hasClass(x, 'chud__layers'));
     assert.ok(pill && hasClass(pill, 'is-observing'));
     assert.match(textOf(pill), /阿米娅/);
@@ -242,10 +242,10 @@ describe('§20.15 the ‹ › pill of a shared field watched with 前往查看 (
     assert.ok(![...walk(v)].some((x) => hasClass(x, 'chud__observe')));
   });
   test('observing a normal field: the "👁 name" pill + 返回战场; a helper\'s own pill has no 返回战场', () => {
-    const v = CombatHud({ pub: {}, myId: ME, watching: 'n:p2', hud: null, myDone: true, client: { observing: { name: '阿米娅' }, onBack() {}, layers: [], layer: 'ALL' } });
+    const v = CombatHud({ pub: {}, myId: ME, watching: 'n:p2', hud: null, myDone: true, client: { observing: { name: '阿米娅' }, onBack() {} } });
     const pill = [...walk(v)].find((x) => hasClass(x, 'chud__observe'));
     assert.ok(pill && /阿米娅/.test(textOf(pill)) && /返回战场/.test(textOf(pill)));
-    const own = CombatHud({ pub: {}, myId: ME, watching: null, hud: null, myDone: false, client: { observing: null, onBack() {}, layers, layer: 'ALL', onLayer() {} } });
+    const own = CombatHud({ pub: {}, myId: ME, watching: null, hud: null, myDone: false, client: { observing: null, onBack() {} }, camera: { layers, layer: 'ALL', onLayer() {} } });
     const p2 = [...walk(own)].find((x) => hasClass(x, 'chud__layers'));
     assert.ok(p2 && !hasClass(p2, 'is-observing') && !/返回战场/.test(textOf(p2)));
   });
@@ -352,11 +352,21 @@ describe('§20.15 the strip and the popup say whose bonds they show', () => {
     assert.ok(!hasClass(r2, 'is-other') && r2.props['data-owner'] == null);
     assert.ok(![...walk(mine)].some((v) => hasClass(v, 'bstrip__owner')));
   });
-  test('a teammate without bonds: "name 尚未激活盟约" with the tag', () => {
-    const v = BondStrip({ bonds: [], owner: 'AI·煌', onOpen() {} });
-    assert.match(textOf(v), /AI·煌 尚未激活盟约/);
-    assert.ok([...walk(v)].some((x) => hasClass(x, 'bstrip__owner')));
-    assert.match(textOf(BondStrip({ bonds: [], onOpen() {} })), /部署干员以激活盟约/);
+  test('an empty bond strip draws no placeholder for self or a teammate', () => {
+    assert.equal(BondStrip({ bonds: [], owner: 'AI·煌', onOpen() {} }), null);
+    assert.equal(BondStrip({ bonds: [], onOpen() {} }), null);
+  });
+  test('wide and compact popups show the effect stage and clear it on deactivation', () => {
+    const bondId = 'steadShip';
+    const stageOf = (entry, wide, off = false) => [...walk(BondPopup({ bondId, entry, wide, off }))]
+      .filter((v) => hasClass(v, 'bpop__stage')).map(textOf);
+    for (const wide of [true, false]) {
+      const entry = { ...bond(bondId, 2, 4, 1), thresholds: [2, 3] };
+      assert.deepEqual(stageOf(entry, wide), ['阶段 I']);
+      assert.deepEqual(stageOf({ ...entry, count: 3 }, wide), ['阶段 II']);
+      assert.deepEqual(stageOf({ ...entry, active: false }, wide), []);
+      assert.deepEqual(stageOf(entry, wide, true), []);
+    }
   });
   test('the popup of a teammate\'s bond: "👁 name 的盟约", their count / layers, members from their board', () => {
     const id = ids[0];
@@ -386,7 +396,7 @@ test('§20.15 wiring: the game screen feeds the strip, the popup and the detail 
   assert.match(src, /onOpen=\$\{\(id\) => openBond\(id, strip\.ownerId, 'strip'\)\}/, 'the strip opens its owner\'s bond');
   assert.match(src, /const detailOwner = detailBondOwner\(detailTarget, \{ pub, myId, stripOwnerId: strip\.ownerId \}\)/);
   assert.match(src, /onBond=\$\{\(id\) => openBond\(id, detailOwner, 'detail'\)\}/, 'a card\'s chip opens the same owner\'s bond as its chips show');
-  assert.match(src, /onMember=\$\{\(id, items, standInFor, diy\) => setDetail\(\{ kind: 'chess', id, owner: bondPop\.ownerId, items: items \|\| null, standInFor: standInFor \|\| null, diy: diy \|\| null \}\)\}/,
+  assert.match(src, /onMember=\$\{\(id, items, standInFor, diy\) => setDetail\(\{\s*kind: 'chess', id, fromBond: true, owner: bondPop\.ownerId, items: items \|\| null, standInFor: standInFor \|\| null, diy: diy \|\| null,?\s*\}\)\}/,
     'a member card keeps the popup\'s player (and a 变形同构体 row\'s items, a 补位 row\'s standInFor, a teammate\'s 自选 row\'s pick)');
   assert.match(src, /openId=\$\{bondPop && bondPop\.ownerId === strip\.ownerId \? bondPop\.bondId : null\}/, 'the strip marks only its own owner\'s popup');
   assert.match(src, /setBondOpen\(\(b\) => \(b && b\.from === 'strip' \? null : b\)\)/, 'a strip popup closes when the strip changes hands');

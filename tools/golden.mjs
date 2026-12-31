@@ -10,6 +10,7 @@
 //   node tools/golden.mjs --update        recompute and rewrite test/golden/*.json   (npm run golden:update)
 //   options: --family roster,bonds,fields,matches,standins   --fast (the test's default subset)   --only <id,id>
 //            --jobs N (worker threads, default: up to 4)   --list   --coverage (skills cast, stages, enemies…)
+//            --version <id> historical data and test/golden/<slug>/ (default: act2autochess)
 //            --twice  determinism: compute twice in this process (the second pass in reverse order) and compare
 //
 // Families (all scenarios are generated from data/*.json in a fixed order — no randomness outside the seeds):
@@ -59,7 +60,9 @@
 // Damage / healing sums are rounded to integers and HP to 2 decimals (float dust from a reassociated sum is not a
 // gameplay change; anything that changes a fight changes the snapshot hashes too).
 
-import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
+import { toolVersion } from './versions/runtime.mjs';
+import { DEFAULT_VERSION, versionById, versionSlug } from '../shared/versions.js';
+import { readFileSync, writeFileSync, mkdirSync, writeSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { dirname, join } from 'node:path';
 import { availableParallelism } from 'node:os';
@@ -79,19 +82,25 @@ import { diyRecordOf, DIY_TIERS } from '../shared/diy.js';
 import { unitForm } from '../shared/standIn.js';
 import { POTENTIAL_DEFAULT, CULTIVATE_DEFAULT } from '../shared/potential.js';
 import { OPERATOR_KITS, KITTED_CHARS } from '../server/sim/content/kits/index.js';
-import { GEO } from '../shared/constants.js';
+import { REGULATION_DIY_KITS } from '../server/sim/content/kits/shared/regulation-diy.js';
+import { GEO, modeIdFor } from '../shared/constants.js';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 /** The default player's 潜能 / 练度 of every owned operator (shared/potential.js; the owner's decision of 2026-10-08). */
 const DEFAULT_CULTIVATION = Object.freeze({ potential: POTENTIAL_DEFAULT, cultivate: CULTIVATE_DEFAULT });
-export const GOLDEN_DIR = join(ROOT, 'test', 'golden');
+export const GOLDEN_DIR = join(ROOT, 'test', 'golden', ...(toolVersion === DEFAULT_VERSION ? [] : [versionSlug(versionById(toolVersion))]));
 export const FAMILY_NAMES = Object.freeze(['roster', 'bonds', 'fields', 'matches', 'standins', 'diy']);
 
 const QUIET = Object.freeze({ warn() {}, error() {}, info() {}, log() {}, debug() {} });
 const data = getData({ log: QUIET });
 const ds = new DataSource(data, null); // what Match and browsers use (no research fallback)
 const gdCache = new Map();
-const gdFor = (modeId) => { let g = gdCache.get(modeId); if (!g) { g = new GameData(data, modeId); gdCache.set(modeId, g); } return g; };
+const regulation = data.config.season === 'act3autochess';
+// The regulation presets use numbered levels for solo difficulties above 极速模拟.
+const regulationSolo = { mode_single_normal: 'mode_single_5', mode_single_hard: 'mode_single_14', mode_single_abyss: 'mode_single_20' };
+const availableMode = (modeId) => data.config.modes[modeId] ? modeId
+  : (regulation ? regulationSolo[modeId] : undefined) ?? modeId.replace('_abyss', '_hard');
+const gdFor = (modeId) => { modeId = availableMode(modeId); let g = gdCache.get(modeId); if (!g) { g = new GameData(data, modeId); gdCache.set(modeId, g); } return g; };
 const byId = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -141,6 +150,7 @@ export function runBattle(sc, probe = {}) {
   const snapEvery = probe.snapEvery ?? SNAP_EVERY;
   const drainEvery = probe.drainEvery ?? DRAIN_EVERY;
   const spec = buildBattleSpec({
+    version: toolVersion,
     battleId: sc.id, fieldId: sc.fieldId ?? 'g', kind: sc.kind, seed: sc.seed, modeId: sc.modeId, round: sc.round,
     stageId: sc.stageId, rect: sc.rect, timeLimit: sc.timeLimit, players: sc.players, spawns: sc.spawns, routes: sc.routes,
     flags: sc.flags, enemyOverrides: sc.enemyOverrides ?? {}, waveId: sc.waveId ?? null, bossId: sc.bossId ?? null,
@@ -582,6 +592,7 @@ export function fieldScenarios() {
       const modeId = solo ? (i % 4 < 2 ? 'mode_single_hard' : 'mode_single_abyss') : (i % 4 < 2 ? 'mode_multi_hard' : 'mode_multi_abyss');
       const gd = gdFor(modeId);
       const round = hidden ? gd.hiddenRound : gd.bossRound;
+      if (regulation && !gd.roundCfg(round)?.bossTemplates?.[bossId]) continue;
       const stageId = STAGES[(i * 5) % STAGES.length];
       const seed = deriveSeed(20261005, `boss:${bossId}:${solo ? 's' : 'p'}`);
       const setup = setupMatchWaves(gd, createRng(deriveSeed(seed, 'setup')));
@@ -731,7 +742,11 @@ export function matchScenarios() {
     human: { notOwned: STANDIN_CHESS.filter((c) => !c.isGolden).map((c) => c.chessId) } });
   const humanAbout = (h) => (h.notOwned ? ` + 1 human seat (AI 托管) without ${h.notOwned.length} operators (补位 stand-ins)`
     : ` + 1 human seat (AI 托管) with ${Object.keys(h.diy || {}).length} 自选 picks${h.shopLevel ? ` and its 调度中心 at level ${h.shopLevel} from the first prep` : ''}`);
-  return out.map((m) => ({ ...m, family: 'matches', kind: 'match', about: `${m.mode} ${m.difficulty}, ${m.bots} bot seat(s)${m.human ? humanAbout(m.human) : ''}, seed ${m.seed}${m.clientCombat === false ? ', server-run combat' : ''}${m.boost ? `, LP ${m.boost.lp} and ${m.boost.layers} layers per bond from the first prep` : ''}` }));
+  return out.map((m) => {
+    const requested = modeIdFor(m.mode, m.difficulty);
+    const modeId = regulation ? availableMode(requested) : requested;
+    return { ...m, modeId, family: 'matches', kind: 'match', about: `${m.mode} ${m.difficulty}, ${m.bots} bot seat(s)${m.human ? humanAbout(m.human) : ''}, seed ${m.seed}${m.clientCombat === false ? ', server-run combat' : ''}${m.boost ? `, LP ${m.boost.lp} and ${m.boost.layers} layers per bond from the first prep` : ''}` };
+  }).filter((m) => data.config.modes[m.modeId]);
 }
 
 /**
@@ -785,7 +800,7 @@ export function runMatch(cfg) {
   const logged = [];
   const log = { info() {}, debug() {}, warn() {}, error: (...a) => logged.push(a.map(String).join(' ').slice(0, 120)) };
   const m = new Match({
-    roomCode: 'GOLD', mode: cfg.mode, difficulty: cfg.difficulty, seats, seed: cfg.seed, data, log, scheduler: sched,
+    roomCode: 'GOLD', mode: cfg.mode, modeId: cfg.modeId, difficulty: cfg.difficulty, seats, seed: cfg.seed, data, log, scheduler: sched,
     send: () => true, broadcast: () => {}, onEnd: (s) => { summary = s; },
     clientCombat: cfg.clientCombat !== false, verify: 'off',
   });
@@ -859,6 +874,7 @@ export function runMatch(cfg) {
     }
     return summary != null;
   }, { maxSteps: 5e6 });
+  if (regulation && !summary) throw new Error(`${cfg.id}: match stopped in ${m.phase} R${m.round}`);
   const rng = {};
   for (const [name, key] of [['setup', 'rngSetup'], ['shop', 'rngShop'], ['waves', 'rngWaves'], ['draft', 'rngDraft'], ['bots', 'rngBots'], ['meta', 'rngMeta']]) {
     rng[name] = m[key] && typeof m[key].state === 'function' ? rngDraws(deriveSeed(m.seed, name), m[key].state()) : null;
@@ -874,7 +890,7 @@ export function runMatch(cfg) {
     };
   }
   const digest = {
-    mode: cfg.mode, difficulty: cfg.difficulty, seats: cfg.bots, seed: cfg.seed, combat: cfg.clientCombat === false ? 'server' : 'client', boost: cfg.boost ?? null,
+    mode: cfg.mode, ...(regulation ? { modeId: m.modeId } : null), difficulty: cfg.difficulty, seats: cfg.bots, seed: cfg.seed, combat: cfg.clientCombat === false ? 'server' : 'client', boost: cfg.boost ?? null,
     setup,
     end: {
       victory: s.victory ?? null, roundsPassed: s.roundsPassed ?? null, hiddenReached: s.hiddenReached ?? null, hiddenCleared: s.hiddenCleared ?? null,
@@ -916,7 +932,7 @@ function diyConfigs() {
   const diy = data.backups?.diy;
   if (!diy) return [];
   const out = [];
-  for (const charId of Object.keys(OPERATOR_KITS)) {
+  for (const charId of [...Object.keys(OPERATOR_KITS), ...Object.keys(REGULATION_DIY_KITS)]) {
     if (!diy.ownedPool.includes(charId)) continue;
     for (const tier of DIY_TIERS) {
       for (const elite of [false, true]) {
@@ -1053,7 +1069,10 @@ export function scenariosOf(family) {
     const gen = GENERATORS[family];
     if (!gen) throw new Error(`unknown golden family ${family}`);
     const list = gen();
-    for (const sc of list) sc.fast = isFast(sc);
+    for (const sc of list) {
+      if (sc.modeId) sc.modeId = availableMode(sc.modeId);
+      sc.fast = isFast(sc);
+    }
     scenarioCache.set(family, list);
   }
   return scenarioCache.get(family);
@@ -1197,7 +1216,7 @@ export async function computeDigests(families, { select = () => true, jobs = 1, 
     let failed = null;
     const n = Math.min(jobs, queue.length);
     for (let w = 0; w < n; w++) {
-      const worker = new Worker(fileURLToPath(import.meta.url), { workerData: { golden: true } });
+      const worker = new Worker(fileURLToPath(import.meta.url), { workerData: { golden: true, version: toolVersion } });
       live++;
       const feed = () => { const t = queue.shift(); if (t) worker.postMessage(t); else worker.postMessage(null); };
       worker.on('message', (msg) => {
@@ -1226,6 +1245,7 @@ function order(out, families) {
 export function goldenDocument(family, digests) {
   const list = scenariosOf(family);
   return {
+    ...(toolVersion !== DEFAULT_VERSION ? { version: toolVersion } : {}),
     family,
     about: ABOUT[family],
     note: 'Generated by `npm run golden:update` (tools/golden.mjs). A refactor must never change this file; see test/golden/README.md.',
@@ -1282,6 +1302,17 @@ if (!isMainThread && workerData && workerData.golden) {
   });
 }
 
+/** Blocking write of `text` to stdout. A pipe may accept only part of one write; loop until all of it is in the kernel. */
+function writeStdoutSync(text) {
+  const buf = Buffer.from(text);
+  let offset = 0;
+  while (offset < buf.length) {
+    const n = writeSync(1, buf, offset, buf.length - offset);
+    if (n <= 0) throw new Error('golden --list: stdout accepted no bytes');
+    offset += n;
+  }
+}
+
 const isMain = isMainThread && process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href;
 if (isMain) {
   const argv = process.argv.slice(2);
@@ -1296,7 +1327,15 @@ if (isMain) {
   const select = (sc) => (!only || only.has(sc.id)) && (!opt.fast || sc.fast);
   const jobs = Math.max(1, Number(opt.jobs) || Math.min(4, Math.max(1, availableParallelism() - 1)));
   if (opt.list) {
-    for (const f of families) for (const sc of scenariosOf(f)) if (select(sc)) console.log(`${f}\t${sc.id}\t${sc.fast ? 'fast' : ''}\t${sc.about ?? ''}`.slice(0, 220));
+    const lines = [];
+    for (const f of families) for (const sc of scenariosOf(f)) if (select(sc)) lines.push(`${f}\t${sc.id}\t${sc.fast ? 'fast' : ''}\t${sc.about ?? ''}`.slice(0, 220));
+    // A POSIX pipe takes stdout asynchronously, and process.exit() abandons writes still queued in
+    // userland (Node's documented pipe behaviour). Ubuntu's Node 22 job lost the tail of this list for
+    // act2autochess@V2_1: the child exited 0 and the captured lines stopped at diy-103, while the same
+    // commit's smaller version lists, Windows (pipes write synchronously) and Node 24 printed diy-126.
+    // writeSync blocks until the kernel has accepted every byte. The list is generated from the version
+    // directory's tracked JSON and the kit sources; it does not read data/local-assets.json, data/local-fx.json or .cache.
+    if (lines.length) writeStdoutSync(`${lines.join('\n')}\n`);
     process.exit(0);
   }
   const t0 = performance.now();

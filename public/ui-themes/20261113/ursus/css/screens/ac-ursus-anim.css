@@ -1,0 +1,2016 @@
+/* 乌萨斯齐心团 · 由 AnimationClip 自动生成的 CSS 动画（tools/ursus_anim.py） */
+/* 用法：给场景容器加 .u-<clip>，节点渲染时带 data-u="<index>"。 */
+
+/* btn_double_check · autochess_shop_card_item · 0.37s · 12 节点 */
+.u-btn_double_check [data-u] { animation-duration: 0.367s; animation-timing-function: linear; animation-fill-mode: both; animation-iteration-count: 1; }
+@keyframes u-btn_double_check-0 {
+  0.0% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+  27.27% { opacity: 0.8; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+}
+.u-btn_double_check [data-u="53"] { animation-name: u-btn_double_check-0; }
+@keyframes u-btn_double_check-1 {
+  0.0% { opacity: 1.0; transform: translate(0.0px,18.0px); }
+  22.73% { opacity: 1.0; transform: translate(0.0px,4.87px); }
+  72.73% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+}
+.u-btn_double_check [data-u="57"] { animation-name: u-btn_double_check-1; }
+@keyframes u-btn_double_check-2 {
+  0.0% { opacity: 0.0; transform: translate(0.0px,120.51px); }
+  14.38% { opacity: 0.32; transform: translate(0.0px,42.47px); }
+  39.48% { opacity: 0.87; transform: translate(0.0px,9.64px); }
+  45.45% { opacity: 1.0; transform: translate(0.0px,8.52px); }
+  90.91% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+}
+.u-btn_double_check [data-u="55"] { animation-name: u-btn_double_check-2; }
+@keyframes u-btn_double_check-3 {
+  0.0% { opacity: 0.0; transform: translate(0.0px,28.47px); }
+  13.64% { opacity: 0.15; transform: translate(0.0px,7.7px); }
+  45.45% { opacity: 0.5; transform: translate(0.0px,-0.0px); }
+  72.73% { opacity: 0.8; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 0.8; transform: translate(0.0px,-0.0px); }
+}
+.u-btn_double_check [data-u="58"] { animation-name: u-btn_double_check-3; }
+@keyframes u-btn_double_check-4 {
+  0.0% { opacity: 0.0; transform: translate(0.0px,18.0px); }
+  13.64% { opacity: 0.15; transform: translate(0.0px,4.87px); }
+  45.45% { opacity: 0.5; transform: translate(0.0px,-0.0px); }
+  72.73% { opacity: 0.8; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 0.8; transform: translate(0.0px,-0.0px); }
+}
+.u-btn_double_check [data-u="56"] { animation-name: u-btn_double_check-4; }
+@keyframes u-btn_double_check-5 {
+  0.0% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+  27.27% { opacity: 0.8; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+}
+.u-btn_double_check [data-u="54"] { animation-name: u-btn_double_check-5; }
+@keyframes u-btn_double_check-6 {
+  0.0% { opacity: 1.0; transform: translate(0.0px,18.0px); }
+  22.73% { opacity: 1.0; transform: translate(0.0px,4.87px); }
+  72.73% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+}
+.u-btn_double_check [data-u="50"] { animation-name: u-btn_double_check-6; }
+@keyframes u-btn_double_check-7 {
+  0.0% { opacity: 0.0; transform: translate(0.0px,18.0px); }
+  13.64% { opacity: 0.15; transform: translate(0.0px,4.87px); }
+  45.45% { opacity: 0.5; transform: translate(0.0px,-0.0px); }
+  72.73% { opacity: 0.8; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 0.8; transform: translate(0.0px,-0.0px); }
+}
+.u-btn_double_check [data-u="49"] { animation-name: u-btn_double_check-7; }
+@keyframes u-btn_double_check-8 {
+  0.0% { opacity: 0.0; transform: translate(0.0px,120.51px); }
+  13.64% { opacity: 0.3; transform: translate(0.0px,42.47px); }
+  40.91% { opacity: 0.9; transform: translate(0.0px,9.64px); }
+  45.45% { opacity: 1.0; transform: translate(0.0px,8.76px); }
+  90.91% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+}
+.u-btn_double_check [data-u="48"] { animation-name: u-btn_double_check-8; }
+@keyframes u-btn_double_check-9 {
+  0.0% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+  27.27% { opacity: 0.8; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+}
+.u-btn_double_check [data-u="47"] { animation-name: u-btn_double_check-9; }
+@keyframes u-btn_double_check-10 {
+  0.0% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+  27.27% { opacity: 0.8; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+}
+.u-btn_double_check [data-u="45"] { animation-name: u-btn_double_check-10; }
+@keyframes u-btn_double_check-11 {
+  0.0% { opacity: 0.0; transform: translate(0.0px,28.47px); }
+  13.64% { opacity: 0.15; transform: translate(0.0px,7.7px); }
+  45.45% { opacity: 0.5; transform: translate(0.0px,-0.0px); }
+  72.73% { opacity: 0.8; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 0.8; transform: translate(0.0px,-0.0px); }
+}
+.u-btn_double_check [data-u="51"] { animation-name: u-btn_double_check-11; }
+
+/* btn_ready_switch · panel_prep_ready · 0.33s · 4 节点 */
+.u-btn_ready_switch [data-u] { animation-duration: 0.333s; animation-timing-function: linear; animation-fill-mode: both; animation-iteration-count: 1; }
+@keyframes u-btn_ready_switch-0 {
+  0.0% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+  20.0% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+}
+.u-btn_ready_switch [data-u="10"] { animation-name: u-btn_ready_switch-0; }
+@keyframes u-btn_ready_switch-1 {
+  0.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  20.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  50.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+}
+.u-btn_ready_switch [data-u="17"] { animation-name: u-btn_ready_switch-1; }
+@keyframes u-btn_ready_switch-2 {
+  0.0% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+  20.0% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+  70.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+}
+.u-btn_ready_switch [data-u="18"] { animation-name: u-btn_ready_switch-2; }
+@keyframes u-btn_ready_switch-3 {
+  0.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  60.0% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+}
+.u-btn_ready_switch [data-u="2"] { animation-name: u-btn_ready_switch-3; }
+
+/* btn_upgrade_doublecheck_in · panel_shop_main · 0.78s · 8 节点 */
+.u-btn_upgrade_doublecheck_in [data-u] { animation-duration: 0.783s; animation-timing-function: linear; animation-fill-mode: both; animation-iteration-count: 1; }
+@keyframes u-btn_upgrade_doublecheck_in-0 {
+  0.0% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+  21.28% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+}
+.u-btn_upgrade_doublecheck_in [data-u="77"] { animation-name: u-btn_upgrade_doublecheck_in-0; }
+@keyframes u-btn_upgrade_doublecheck_in-1 {
+  0.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  19.15% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  63.83% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+}
+.u-btn_upgrade_doublecheck_in [data-u="83"] { animation-name: u-btn_upgrade_doublecheck_in-1; }
+@keyframes u-btn_upgrade_doublecheck_in-2 {
+  0.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  2.13% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+}
+.u-btn_upgrade_doublecheck_in [data-u="88"] { animation-name: u-btn_upgrade_doublecheck_in-2; }
+@keyframes u-btn_upgrade_doublecheck_in-3 {
+  0.0% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+  2.13% { opacity: 0.5; transform: translate(0.0px,-0.0px); }
+  10.64% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+  19.15% { opacity: 0.7; transform: translate(0.0px,-0.0px); }
+  27.66% { opacity: 0.3; transform: translate(0.0px,-0.0px); }
+  36.17% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+}
+.u-btn_upgrade_doublecheck_in [data-u="89"] { animation-name: u-btn_upgrade_doublecheck_in-3; }
+@keyframes u-btn_upgrade_doublecheck_in-4 {
+  0.0% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+  27.66% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+  36.17% { opacity: 0.23; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+}
+.u-btn_upgrade_doublecheck_in [data-u="90"] { animation-name: u-btn_upgrade_doublecheck_in-4; }
+@keyframes u-btn_upgrade_doublecheck_in-5 {
+  0.0% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+  2.13% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+  44.68% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+}
+.u-btn_upgrade_doublecheck_in [data-u="92"] { animation-name: u-btn_upgrade_doublecheck_in-5; }
+@keyframes u-btn_upgrade_doublecheck_in-6 {
+  0.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  2.13% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+}
+.u-btn_upgrade_doublecheck_in [data-u="62"] { animation-name: u-btn_upgrade_doublecheck_in-6; }
+@keyframes u-btn_upgrade_doublecheck_in-7 {
+  0.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  36.17% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  78.72% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+}
+.u-btn_upgrade_doublecheck_in [data-u="73"] { animation-name: u-btn_upgrade_doublecheck_in-7; }
+
+/* btn_upgrade_doublecheck_out · panel_shop_main · 0.27s · 8 节点 */
+.u-btn_upgrade_doublecheck_out [data-u] { animation-duration: 0.267s; animation-timing-function: linear; animation-fill-mode: both; animation-iteration-count: 1; }
+@keyframes u-btn_upgrade_doublecheck_out-0 {
+  0.0% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+}
+.u-btn_upgrade_doublecheck_out [data-u="90"] { animation-name: u-btn_upgrade_doublecheck_out-0; }
+@keyframes u-btn_upgrade_doublecheck_out-1 {
+  0.0% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+  75.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+}
+.u-btn_upgrade_doublecheck_out [data-u="73"] { animation-name: u-btn_upgrade_doublecheck_out-1; }
+@keyframes u-btn_upgrade_doublecheck_out-2 {
+  0.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  75.0% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+}
+.u-btn_upgrade_doublecheck_out [data-u="77"] { animation-name: u-btn_upgrade_doublecheck_out-2; }
+@keyframes u-btn_upgrade_doublecheck_out-3 {
+  0.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  75.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+}
+.u-btn_upgrade_doublecheck_out [data-u="83"] { animation-name: u-btn_upgrade_doublecheck_out-3; }
+@keyframes u-btn_upgrade_doublecheck_out-4 {
+  0.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  75.0% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+}
+.u-btn_upgrade_doublecheck_out [data-u="89"] { animation-name: u-btn_upgrade_doublecheck_out-4; }
+@keyframes u-btn_upgrade_doublecheck_out-5 {
+  0.0% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+  75.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+}
+.u-btn_upgrade_doublecheck_out [data-u="88"] { animation-name: u-btn_upgrade_doublecheck_out-5; }
+@keyframes u-btn_upgrade_doublecheck_out-6 {
+  0.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  25.0% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+}
+.u-btn_upgrade_doublecheck_out [data-u="92"] { animation-name: u-btn_upgrade_doublecheck_out-6; }
+@keyframes u-btn_upgrade_doublecheck_out-7 {
+  0.0% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+  25.0% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+}
+.u-btn_upgrade_doublecheck_out [data-u="62"] { animation-name: u-btn_upgrade_doublecheck_out-7; }
+
+/* btn_upgrade_level_up · panel_shop_main · 1.17s · 4 节点 */
+.u-btn_upgrade_level_up [data-u] { animation-duration: 1.167s; animation-timing-function: linear; animation-fill-mode: both; animation-iteration-count: 1; }
+@keyframes u-btn_upgrade_level_up-0 {
+  0.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  14.29% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  40.0% { opacity: 0.34; transform: translate(0.0px,-0.0px); }
+  97.14% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+}
+.u-btn_upgrade_level_up [data-u="96"] { animation-name: u-btn_upgrade_level_up-0; }
+@keyframes u-btn_upgrade_level_up-1 {
+  0.0% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+  14.29% { opacity: 0.4; transform: translate(0.0px,-0.0px); }
+  57.14% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+}
+.u-btn_upgrade_level_up [data-u="97"] { animation-name: u-btn_upgrade_level_up-1; }
+@keyframes u-btn_upgrade_level_up-2 {
+  0.0% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+  14.29% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  71.43% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+}
+.u-btn_upgrade_level_up [data-u="34"] { animation-name: u-btn_upgrade_level_up-2; }
+@keyframes u-btn_upgrade_level_up-3 {
+  0.0% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+  14.29% { opacity: 0.8; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+}
+.u-btn_upgrade_level_up [data-u="99"] { animation-name: u-btn_upgrade_level_up-3; }
+
+/* card_frozen · autochess_shop_card_item · 0.88s · 5 节点 */
+.u-card_frozen [data-u] { animation-duration: 0.883s; animation-timing-function: linear; animation-fill-mode: both; animation-iteration-count: 1; }
+@keyframes u-card_frozen-0 {
+  0.0% { opacity: 1.0; transform: translate(0.0px,-197.46px); }
+  9.43% { opacity: 1.0; transform: translate(0.0px,54.86px); }
+  18.87% { opacity: 1.0; transform: translate(0.0px,156.21px); }
+  22.64% { opacity: 0.95; transform: translate(0.0px,196.75px); }
+  47.17% { opacity: 0.62; transform: translate(0.0px,280.47px); }
+  94.34% { opacity: 0.0; transform: translate(0.0px,329.84px); }
+  100.0% { opacity: 0.0; transform: translate(0.0px,329.84px); }
+}
+.u-card_frozen [data-u="37"] { animation-name: u-card_frozen-0; }
+@keyframes u-card_frozen-1 {
+  0.0% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+  15.09% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+}
+.u-card_frozen [data-u="34"] { animation-name: u-card_frozen-1; }
+@keyframes u-card_frozen-2 {
+  0.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  13.21% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  43.4% { opacity: 0.3; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+}
+.u-card_frozen [data-u="36"] { animation-name: u-card_frozen-2; }
+@keyframes u-card_frozen-3 {
+  0.0% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+  7.55% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  94.34% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+}
+.u-card_frozen [data-u="40"] { animation-name: u-card_frozen-3; }
+@keyframes u-card_frozen-4 {
+  0.0% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+  3.77% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+  7.55% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  37.74% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  94.34% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+}
+.u-card_frozen [data-u="39"] { animation-name: u-card_frozen-4; }
+
+/* countdown_arrow_loop · help_battle · 1.00s · 3 节点 */
+.u-countdown_arrow_loop [data-u] { animation-duration: 1.000s; animation-timing-function: linear; animation-fill-mode: both; animation-iteration-count: 1; }
+@keyframes u-countdown_arrow_loop-0 {
+  0.0% { opacity: 0.92; transform: translate(0.0px,-0.0px); }
+  8.33% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  33.33% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  66.67% { opacity: 0.25; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 0.92; transform: translate(0.0px,-0.0px); }
+}
+.u-countdown_arrow_loop [data-u="7"] { animation-name: u-countdown_arrow_loop-0; }
+@keyframes u-countdown_arrow_loop-1 {
+  0.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  16.67% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  50.0% { opacity: 0.25; transform: translate(0.0px,-0.0px); }
+  91.67% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+}
+.u-countdown_arrow_loop [data-u="6"] { animation-name: u-countdown_arrow_loop-1; }
+@keyframes u-countdown_arrow_loop-2 {
+  0.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  33.33% { opacity: 0.25; transform: translate(0.0px,-0.0px); }
+  75.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+}
+.u-countdown_arrow_loop [data-u="5"] { animation-name: u-countdown_arrow_loop-2; }
+
+/* countdown_color_switch · panel_countdown · 0.17s · 3 节点 */
+.u-countdown_color_switch [data-u] { animation-duration: 0.167s; animation-timing-function: linear; animation-fill-mode: both; animation-iteration-count: 1; }
+@keyframes u-countdown_color_switch-0 {
+  0.0% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+}
+.u-countdown_color_switch [data-u="8"] { animation-name: u-countdown_color_switch-0; }
+@keyframes u-countdown_color_switch-1 {
+  0.0% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+}
+.u-countdown_color_switch [data-u="12"] { animation-name: u-countdown_color_switch-1; }
+@keyframes u-countdown_color_switch-2 {
+  0.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+}
+.u-countdown_color_switch [data-u="11"] { animation-name: u-countdown_color_switch-2; }
+
+/* countdown_continue_switch · panel_countdown · 0.17s · 3 节点 */
+.u-countdown_continue_switch [data-u] { animation-duration: 0.167s; animation-timing-function: linear; animation-fill-mode: both; animation-iteration-count: 1; }
+@keyframes u-countdown_continue_switch-0 {
+  0.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+}
+.u-countdown_continue_switch [data-u="6"] { animation-name: u-countdown_continue_switch-0; }
+@keyframes u-countdown_continue_switch-1 {
+  0.0% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+}
+.u-countdown_continue_switch [data-u="24"] { animation-name: u-countdown_continue_switch-1; }
+@keyframes u-countdown_continue_switch-2 {
+  0.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  20.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+}
+.u-countdown_continue_switch [data-u="26"] { animation-name: u-countdown_continue_switch-2; }
+
+/* countdown_mode_switch · panel_countdown · 0.33s · 2 节点 */
+.u-countdown_mode_switch [data-u] { animation-duration: 0.333s; animation-timing-function: linear; animation-fill-mode: both; animation-iteration-count: 1; }
+@keyframes u-countdown_mode_switch-0 {
+  0.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+}
+.u-countdown_mode_switch [data-u="7"] { animation-name: u-countdown_mode_switch-0; }
+@keyframes u-countdown_mode_switch-1 {
+  0.0% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+}
+.u-countdown_mode_switch [data-u="16"] { animation-name: u-countdown_mode_switch-1; }
+
+/* hud_lose_hp · group_hud · 0.58s · 2 节点 */
+.u-hud_lose_hp [data-u] { animation-duration: 0.583s; animation-timing-function: linear; animation-fill-mode: both; animation-iteration-count: 1; }
+@keyframes u-hud_lose_hp-0 {
+  0.0% { opacity: 0.0; transform: translate(-22.9px,-0.0px); }
+  17.14% { opacity: 1.0; transform: translate(125.7px,-0.0px); }
+  45.71% { opacity: 0.66; transform: translate(174.13px,-0.0px); }
+  74.29% { opacity: 0.31; transform: translate(174.13px,-0.0px); }
+  100.0% { opacity: 0.0; transform: translate(174.13px,-0.0px); }
+}
+.u-hud_lose_hp [data-u="11"] { animation-name: u-hud_lose_hp-0; }
+@keyframes u-hud_lose_hp-1 {
+  0.0% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+  17.14% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  74.29% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+}
+.u-hud_lose_hp [data-u="17"] { animation-name: u-hud_lose_hp-1; }
+
+/* iron_game_start_dialog_show · game_start · 3.42s · 3 节点 */
+.u-iron_game_start_dialog_show [data-u] { animation-duration: 3.417s; animation-timing-function: linear; animation-fill-mode: both; animation-iteration-count: 1; }
+@keyframes u-iron_game_start_dialog_show-0 {
+  0.0% { opacity: 0.0; transform: translate(-56.36px,-0.0px); }
+  4.88% { opacity: 0.0; transform: translate(-56.36px,-0.0px); }
+  9.76% { opacity: 0.67; transform: translate(-13.83px,-0.0px); }
+  12.2% { opacity: 1.0; transform: translate(-10.38px,-0.0px); }
+  19.51% { opacity: 1.0; transform: translate(-0.0px,-0.0px); }
+  79.02% { opacity: 1.0; transform: translate(-0.0px,-0.0px); }
+  89.27% { opacity: 0.0; transform: translate(-0.0px,-0.0px); }
+  100.0% { opacity: 0.0; transform: translate(-0.0px,-0.0px); }
+}
+.u-iron_game_start_dialog_show [data-u="3"] { animation-name: u-iron_game_start_dialog_show-0; }
+@keyframes u-iron_game_start_dialog_show-1 {
+  0.0% { opacity: 0.0; transform: translate(71.8px,-0.0px); }
+  4.88% { opacity: 0.0; transform: translate(71.8px,-0.0px); }
+  9.76% { opacity: 0.33; transform: translate(15.94px,-0.0px); }
+  17.07% { opacity: 0.83; transform: translate(3.98px,-0.0px); }
+  19.51% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  29.27% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  79.02% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  89.76% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+}
+.u-iron_game_start_dialog_show [data-u="5"] { animation-name: u-iron_game_start_dialog_show-1; }
+@keyframes u-iron_game_start_dialog_show-2 {
+  0.0% { opacity: 0.0; transform: translate(102.64px,-0.0px); }
+  4.88% { opacity: 0.0; transform: translate(102.64px,-0.0px); }
+  9.76% { opacity: 0.48; transform: translate(21.82px,-0.0px); }
+  14.63% { opacity: 0.97; transform: translate(10.91px,-0.0px); }
+  19.51% { opacity: 0.97; transform: translate(-0.0px,-0.0px); }
+  79.02% { opacity: 1.0; transform: translate(-0.0px,-0.0px); }
+  89.27% { opacity: 0.0; transform: translate(-0.0px,-0.0px); }
+  100.0% { opacity: 0.0; transform: translate(-0.0px,-0.0px); }
+}
+.u-iron_game_start_dialog_show [data-u="4"] { animation-name: u-iron_game_start_dialog_show-2; }
+
+/* iron_help_battle · help_battle · 3.00s · 10 节点 */
+.u-iron_help_battle [data-u] { animation-duration: 3.000s; animation-timing-function: linear; animation-fill-mode: both; animation-iteration-count: 1; }
+@keyframes u-iron_help_battle-0 {
+  0.0% { opacity: 0.0; transform: translate(31.55px,-0.0px); }
+  1.67% { opacity: 0.0; transform: translate(31.55px,-0.0px); }
+  5.0% { opacity: 0.5; transform: translate(8.57px,-0.0px); }
+  8.33% { opacity: 1.0; transform: translate(5.35px,-0.0px); }
+  13.89% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  88.89% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+}
+.u-iron_help_battle [data-u="3"] { animation-name: u-iron_help_battle-0; }
+@keyframes u-iron_help_battle-1 {
+  0.0% { opacity: 0.0; transform: translate(40.79px,-0.0px); }
+  1.67% { opacity: 0.0; transform: translate(40.79px,-0.0px); }
+  5.0% { opacity: 0.5; transform: translate(14.14px,-0.0px); }
+  8.33% { opacity: 1.0; transform: translate(8.84px,-0.0px); }
+  13.89% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  88.89% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  93.33% { opacity: 0.43; transform: translate(0.0px,-0.0px); }
+  96.67% { opacity: 0.0; transform: translate(20.4px,-0.0px); }
+  100.0% { opacity: 0.0; transform: translate(40.79px,-0.0px); }
+}
+.u-iron_help_battle [data-u="12"] { animation-name: u-iron_help_battle-1; }
+@keyframes u-iron_help_battle-2 {
+  0.0% { opacity: 0.0; transform: translate(0.0px,-25.0px); }
+  3.33% { opacity: 0.0; transform: translate(0.0px,-25.0px); }
+  6.67% { opacity: 0.5; transform: translate(0.0px,-11.98px); }
+  10.0% { opacity: 1.0; transform: translate(0.0px,-4.36px); }
+  10.56% { opacity: 1.0; transform: translate(0.0px,-3.09px); }
+  15.56% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  88.89% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  96.67% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+}
+.u-iron_help_battle [data-u="13"] { animation-name: u-iron_help_battle-2; }
+@keyframes u-iron_help_battle-3 {
+  0.0% { opacity: 0.0; transform: translate(-56.45px,-0.0px); }
+  3.33% { opacity: 0.0; transform: translate(-56.45px,-0.0px); }
+  6.67% { opacity: 0.32; transform: translate(-26.87px,-0.0px); }
+  10.56% { opacity: 0.68; transform: translate(-6.73px,-0.0px); }
+  13.89% { opacity: 1.0; transform: translate(-2.24px,-0.0px); }
+  15.56% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  88.89% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  93.33% { opacity: 0.43; transform: translate(-6.35px,-0.0px); }
+  96.67% { opacity: 0.0; transform: translate(-33.65px,-0.0px); }
+  100.0% { opacity: 0.0; transform: translate(-33.65px,-0.0px); }
+}
+.u-iron_help_battle [data-u="10"] { animation-name: u-iron_help_battle-3; }
+@keyframes u-iron_help_battle-4 {
+  0.0% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+  6.67% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+  10.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  88.89% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  96.67% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+}
+.u-iron_help_battle [data-u="4"] { animation-name: u-iron_help_battle-4; }
+@keyframes u-iron_help_battle-5 {
+  0.0% { opacity: 1.0; transform: translate(-80.86px,-0.0px); }
+  6.67% { opacity: 1.0; transform: translate(-80.86px,-0.0px); }
+  10.0% { opacity: 1.0; transform: translate(-45.3px,-0.0px); }
+  15.0% { opacity: 1.0; transform: translate(-10.1px,-0.0px); }
+  22.22% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  33.33% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  43.89% { opacity: 0.0; transform: translate(47.0px,-0.0px); }
+  52.22% { opacity: 0.0; transform: translate(-80.86px,-0.0px); }
+  55.56% { opacity: 0.55; transform: translate(-45.3px,-0.0px); }
+  58.33% { opacity: 1.0; transform: translate(-25.74px,-0.0px); }
+  60.56% { opacity: 1.0; transform: translate(-10.1px,-0.0px); }
+  67.78% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  82.78% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  93.33% { opacity: 0.0; transform: translate(47.0px,-0.0px); }
+  100.0% { opacity: 0.0; transform: translate(47.0px,-0.0px); }
+}
+.u-iron_help_battle [data-u="9"] { animation-name: u-iron_help_battle-5; }
+@keyframes u-iron_help_battle-6 {
+  0.0% { opacity: 1.0; transform: translate(-97.62px,-0.0px); }
+  6.67% { opacity: 1.0; transform: translate(-97.62px,-0.0px); }
+  10.0% { opacity: 1.0; transform: translate(-56.12px,-0.0px); }
+  15.0% { opacity: 1.0; transform: translate(-13.87px,-0.0px); }
+  22.22% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  35.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  45.56% { opacity: 0.0; transform: translate(47.0px,-0.0px); }
+  53.89% { opacity: 0.0; transform: translate(-97.62px,-0.0px); }
+  57.22% { opacity: 0.55; transform: translate(-56.12px,-0.0px); }
+  60.0% { opacity: 1.0; transform: translate(-32.65px,-0.0px); }
+  62.22% { opacity: 1.0; transform: translate(-13.87px,-0.0px); }
+  69.44% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  84.44% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  95.0% { opacity: 0.0; transform: translate(47.0px,-0.0px); }
+  100.0% { opacity: 0.0; transform: translate(47.0px,-0.0px); }
+}
+.u-iron_help_battle [data-u="8"] { animation-name: u-iron_help_battle-6; }
+@keyframes u-iron_help_battle-7 {
+  0.0% { opacity: 1.0; transform: translate(-114.39px,-0.0px); }
+  6.67% { opacity: 1.0; transform: translate(-114.39px,-0.0px); }
+  10.0% { opacity: 1.0; transform: translate(-66.95px,-0.0px); }
+  15.0% { opacity: 1.0; transform: translate(-17.65px,-0.0px); }
+  22.22% { opacity: 1.0; transform: translate(-0.0px,-0.0px); }
+  36.67% { opacity: 1.0; transform: translate(-0.0px,-0.0px); }
+  47.22% { opacity: 0.0; transform: translate(47.0px,-0.0px); }
+  55.56% { opacity: 0.0; transform: translate(-114.39px,-0.0px); }
+  58.89% { opacity: 0.55; transform: translate(-66.95px,-0.0px); }
+  61.67% { opacity: 1.0; transform: translate(-39.56px,-0.0px); }
+  63.89% { opacity: 1.0; transform: translate(-17.65px,-0.0px); }
+  71.11% { opacity: 1.0; transform: translate(-0.0px,-0.0px); }
+  86.11% { opacity: 1.0; transform: translate(-0.0px,-0.0px); }
+  96.67% { opacity: 0.0; transform: translate(47.0px,-0.0px); }
+  100.0% { opacity: 0.0; transform: translate(47.0px,-0.0px); }
+}
+.u-iron_help_battle [data-u="7"] { animation-name: u-iron_help_battle-7; }
+@keyframes u-iron_help_battle-8 {
+  0.0% { opacity: 1.0; transform: translate(-131.16px,-0.0px); }
+  6.67% { opacity: 1.0; transform: translate(-131.16px,-0.0px); }
+  10.0% { opacity: 1.0; transform: translate(-77.77px,-0.0px); }
+  15.0% { opacity: 1.0; transform: translate(-21.42px,-0.0px); }
+  22.22% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  38.33% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  48.89% { opacity: 0.0; transform: translate(47.0px,-0.0px); }
+  57.22% { opacity: 0.0; transform: translate(-131.16px,-0.0px); }
+  60.56% { opacity: 0.55; transform: translate(-77.77px,-0.0px); }
+  63.33% { opacity: 1.0; transform: translate(-46.47px,-0.0px); }
+  65.56% { opacity: 1.0; transform: translate(-21.42px,-0.0px); }
+  72.78% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  87.78% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  98.33% { opacity: 0.0; transform: translate(47.0px,-0.0px); }
+  100.0% { opacity: 0.0; transform: translate(47.0px,-0.0px); }
+}
+.u-iron_help_battle [data-u="6"] { animation-name: u-iron_help_battle-8; }
+@keyframes u-iron_help_battle-9 {
+  0.0% { opacity: 1.0; transform: translate(-147.92px,-0.0px); }
+  6.67% { opacity: 1.0; transform: translate(-147.92px,-0.0px); }
+  10.0% { opacity: 1.0; transform: translate(-88.6px,-0.0px); }
+  15.0% { opacity: 1.0; transform: translate(-25.19px,-0.0px); }
+  22.22% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  40.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  50.56% { opacity: 0.0; transform: translate(47.0px,-0.0px); }
+  58.89% { opacity: 0.0; transform: translate(-147.92px,-0.0px); }
+  62.22% { opacity: 0.55; transform: translate(-88.6px,-0.0px); }
+  65.0% { opacity: 1.0; transform: translate(-53.37px,-0.0px); }
+  67.22% { opacity: 1.0; transform: translate(-25.19px,-0.0px); }
+  74.44% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  89.44% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 0.0; transform: translate(47.0px,-0.0px); }
+}
+.u-iron_help_battle [data-u="5"] { animation-name: u-iron_help_battle-9; }
+
+/* iron_panel_your_turn_show · effect_choose_self_select · 1.25s · 5 节点 */
+.u-iron_panel_your_turn_show [data-u] { animation-duration: 1.250s; animation-timing-function: linear; animation-fill-mode: both; animation-iteration-count: 1; }
+@keyframes u-iron_panel_your_turn_show-0 {
+  0.0% { opacity: 0.0; transform: translate(3.38px,-15.9px); }
+  4.0% { opacity: 0.0; transform: translate(3.38px,-15.9px); }
+  14.67% { opacity: 0.35; transform: translate(1.22px,-5.0px); }
+  34.67% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+}
+.u-iron_panel_your_turn_show [data-u="8"] { animation-name: u-iron_panel_your_turn_show-0; }
+@keyframes u-iron_panel_your_turn_show-1 {
+  0.0% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+  1.33% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+  8.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+}
+.u-iron_panel_your_turn_show [data-u="7"] { animation-name: u-iron_panel_your_turn_show-1; }
+@keyframes u-iron_panel_your_turn_show-2 {
+  0.0% { opacity: 0.0; transform: translate(-81.85px,-0.0px); }
+  13.33% { opacity: 0.0; transform: translate(-81.85px,-0.0px); }
+  24.0% { opacity: 1.0; transform: translate(-37.25px,-0.0px); }
+  37.33% { opacity: 1.0; transform: translate(-8.03px,-0.0px); }
+  54.67% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+}
+.u-iron_panel_your_turn_show [data-u="5"] { animation-name: u-iron_panel_your_turn_show-2; }
+@keyframes u-iron_panel_your_turn_show-3 {
+  0.0% { opacity: 0.0; transform: translate(-83.25px,-0.0px); }
+  6.67% { opacity: 0.0; transform: translate(-83.25px,-0.0px); }
+  17.33% { opacity: 1.0; transform: translate(-34.77px,-0.0px); }
+  30.67% { opacity: 1.0; transform: translate(-7.87px,-0.0px); }
+  46.67% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+}
+.u-iron_panel_your_turn_show [data-u="4"] { animation-name: u-iron_panel_your_turn_show-3; }
+@keyframes u-iron_panel_your_turn_show-4 {
+  0.0% { opacity: 0.0; transform: translate(28.33px,-0.0px); }
+  6.67% { opacity: 0.25; transform: translate(16.97px,-0.0px); }
+  20.0% { opacity: 0.75; transform: translate(4.8px,-0.0px); }
+  26.67% { opacity: 1.0; transform: translate(3.47px,-0.0px); }
+  44.0% { opacity: 1.0; transform: translate(-0.0px,-0.0px); }
+  100.0% { opacity: 1.0; transform: translate(-0.0px,-0.0px); }
+}
+.u-iron_panel_your_turn_show [data-u="6"] { animation-name: u-iron_panel_your_turn_show-4; }
+
+/* iron_round_end_done · round_result · 3.00s · 7 节点
+   片段的曲线路径是 panel_miss 组（bg / desc_1 / desc_1\/desc_2 / img_title / tag_miss / desc / light_1），
+   按 prefab 的节点 id 绑定：13 / 24 / 25 / 22 / 15 / 14 / 21。原先生成器按同名 rel 取了 panel_perfect 的
+   副本（3 / 10 / 11 / 8 / 7），而 ursusBanners.js 只保留 panel_miss 时那些曲线会打在隐藏节点上。 */
+.u-iron_round_end_done [data-u] { animation-duration: 3.000s; animation-timing-function: linear; animation-fill-mode: both; animation-iteration-count: 1; }
+@keyframes u-iron_round_end_done-0 {
+  0.0% { opacity: 0.0; transform: translate(31.55px,-0.0px); }
+  1.67% { opacity: 0.0; transform: translate(31.55px,-0.0px); }
+  5.0% { opacity: 0.5; transform: translate(8.57px,-0.0px); }
+  8.33% { opacity: 1.0; transform: translate(5.35px,-0.0px); }
+  13.89% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  88.89% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+}
+.u-iron_round_end_done [data-u="13"] { animation-name: u-iron_round_end_done-0; }
+@keyframes u-iron_round_end_done-1 {
+  0.0% { opacity: 0.0; transform: translate(40.79px,-0.0px); }
+  1.67% { opacity: 0.0; transform: translate(40.79px,-0.0px); }
+  5.0% { opacity: 0.5; transform: translate(14.14px,-0.0px); }
+  8.33% { opacity: 1.0; transform: translate(8.84px,-0.0px); }
+  13.89% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  22.22% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  88.89% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  93.33% { opacity: 0.43; transform: translate(0.0px,-0.0px); }
+  96.67% { opacity: 0.0; transform: translate(20.4px,-0.0px); }
+  100.0% { opacity: 0.0; transform: translate(40.79px,-0.0px); }
+}
+.u-iron_round_end_done [data-u="24"] { animation-name: u-iron_round_end_done-1; }
+@keyframes u-iron_round_end_done-2 {
+  0.0% { opacity: 0.0; transform: translate(0.0px,-25.0px); }
+  3.33% { opacity: 0.0; transform: translate(0.0px,-25.0px); }
+  6.67% { opacity: 0.5; transform: translate(0.0px,-11.98px); }
+  10.0% { opacity: 1.0; transform: translate(0.0px,-4.36px); }
+  10.56% { opacity: 1.0; transform: translate(0.0px,-3.09px); }
+  15.56% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  88.89% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  96.67% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+}
+.u-iron_round_end_done [data-u="25"] { animation-name: u-iron_round_end_done-2; }
+@keyframes u-iron_round_end_done-3 {
+  0.0% { opacity: 0.0; transform: translate(-56.45px,-0.0px); }
+  3.33% { opacity: 0.0; transform: translate(-56.45px,-0.0px); }
+  6.67% { opacity: 0.32; transform: translate(-26.87px,-0.0px); }
+  10.56% { opacity: 0.68; transform: translate(-6.73px,-0.0px); }
+  13.89% { opacity: 1.0; transform: translate(-2.24px,-0.0px); }
+  15.56% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  88.89% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  93.33% { opacity: 0.43; transform: translate(-6.35px,-0.0px); }
+  96.67% { opacity: 0.0; transform: translate(-33.65px,-0.0px); }
+  100.0% { opacity: 0.0; transform: translate(-33.65px,-0.0px); }
+}
+.u-iron_round_end_done [data-u="22"] { animation-name: u-iron_round_end_done-3; }
+@keyframes u-iron_round_end_done-4 {
+  0.0% { opacity: 0.0; transform: translate(-28.21px,-0.0px); }
+  6.67% { opacity: 0.0; transform: translate(-28.21px,-0.0px); }
+  10.0% { opacity: 0.0; transform: translate(-16.48px,-0.0px); }
+  15.0% { opacity: 0.0; transform: translate(-4.83px,-0.0px); }
+  22.22% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+  88.89% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+  93.33% { opacity: 0.0; transform: translate(-7.17px,-0.0px); }
+  96.67% { opacity: 0.0; transform: translate(-28.61px,-0.0px); }
+  100.0% { opacity: 0.0; transform: translate(-28.61px,-0.0px); }
+}
+.u-iron_round_end_done [data-u="15"] { animation-name: u-iron_round_end_done-4; }
+@keyframes u-iron_round_end_done-5 {
+  0.0% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+  1.67% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+  8.33% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+}
+.u-iron_round_end_done [data-u="14"] { animation-name: u-iron_round_end_done-5; }
+@keyframes u-iron_round_end_done-6 {
+  0.0% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+}
+.u-iron_round_end_done [data-u="21"] { animation-name: u-iron_round_end_done-6; }
+
+/* iron_round_end_miss · round_result · 3.00s · 7 节点
+   与 done 同一组：panel_miss 的 13 / 24 / 25 / 22 / 15 / 21，加 desc 的 14。 */
+.u-iron_round_end_miss [data-u] { animation-duration: 3.000s; animation-timing-function: linear; animation-fill-mode: both; animation-iteration-count: 1; }
+@keyframes u-iron_round_end_miss-0 {
+  0.0% { opacity: 0.0; transform: translate(31.55px,-0.0px); }
+  1.67% { opacity: 0.0; transform: translate(31.55px,-0.0px); }
+  5.0% { opacity: 0.5; transform: translate(8.57px,-0.0px); }
+  8.33% { opacity: 1.0; transform: translate(5.35px,-0.0px); }
+  13.89% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  88.89% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+}
+.u-iron_round_end_miss [data-u="13"] { animation-name: u-iron_round_end_miss-0; }
+@keyframes u-iron_round_end_miss-1 {
+  0.0% { opacity: 0.0; transform: translate(40.79px,-0.0px); }
+  1.67% { opacity: 0.0; transform: translate(40.79px,-0.0px); }
+  5.0% { opacity: 0.5; transform: translate(14.14px,-0.0px); }
+  8.33% { opacity: 1.0; transform: translate(8.84px,-0.0px); }
+  13.89% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  22.22% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  88.89% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  93.33% { opacity: 0.43; transform: translate(0.0px,-0.0px); }
+  96.67% { opacity: 0.0; transform: translate(20.4px,-0.0px); }
+  100.0% { opacity: 0.0; transform: translate(40.79px,-0.0px); }
+}
+.u-iron_round_end_miss [data-u="24"] { animation-name: u-iron_round_end_miss-1; }
+@keyframes u-iron_round_end_miss-2 {
+  0.0% { opacity: 0.0; transform: translate(0.0px,-25.0px); }
+  3.33% { opacity: 0.0; transform: translate(0.0px,-25.0px); }
+  6.67% { opacity: 0.5; transform: translate(0.0px,-11.98px); }
+  10.0% { opacity: 1.0; transform: translate(0.0px,-4.36px); }
+  10.56% { opacity: 1.0; transform: translate(0.0px,-3.09px); }
+  15.56% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  88.89% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  96.67% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+}
+.u-iron_round_end_miss [data-u="25"] { animation-name: u-iron_round_end_miss-2; }
+@keyframes u-iron_round_end_miss-3 {
+  0.0% { opacity: 0.0; transform: translate(-56.45px,-0.0px); }
+  3.33% { opacity: 0.0; transform: translate(-56.45px,-0.0px); }
+  6.67% { opacity: 0.32; transform: translate(-26.87px,-0.0px); }
+  10.56% { opacity: 0.68; transform: translate(-6.73px,-0.0px); }
+  13.89% { opacity: 1.0; transform: translate(-2.24px,-0.0px); }
+  15.56% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  88.89% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  93.33% { opacity: 0.43; transform: translate(-6.35px,-0.0px); }
+  96.67% { opacity: 0.0; transform: translate(-33.65px,-0.0px); }
+  100.0% { opacity: 0.0; transform: translate(-33.65px,-0.0px); }
+}
+.u-iron_round_end_miss [data-u="22"] { animation-name: u-iron_round_end_miss-3; }
+@keyframes u-iron_round_end_miss-4 {
+  0.0% { opacity: 0.0; transform: translate(-54.12px,-0.0px); }
+  6.67% { opacity: 0.0; transform: translate(-54.12px,-0.0px); }
+  10.56% { opacity: 1.0; transform: translate(-23.07px,-0.0px); }
+  15.56% { opacity: 1.0; transform: translate(-6.32px,-0.0px); }
+  22.22% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  88.89% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  93.33% { opacity: 0.43; transform: translate(-7.17px,-0.0px); }
+  96.67% { opacity: 0.0; transform: translate(-28.61px,-0.0px); }
+  100.0% { opacity: 0.0; transform: translate(-28.61px,-0.0px); }
+}
+.u-iron_round_end_miss [data-u="15"] { animation-name: u-iron_round_end_miss-4; }
+@keyframes u-iron_round_end_miss-5 {
+  0.0% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+  6.67% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+  7.78% { opacity: 0.57; transform: translate(0.0px,-0.0px); }
+  10.56% { opacity: 0.57; transform: translate(0.0px,-0.0px); }
+  12.22% { opacity: 0.51; transform: translate(0.0px,-0.0px); }
+  17.22% { opacity: 0.33; transform: translate(0.0px,-0.0px); }
+  20.56% { opacity: 0.21; transform: translate(0.0px,-0.0px); }
+  26.67% { opacity: 0.1; transform: translate(0.0px,-0.0px); }
+  32.22% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+}
+.u-iron_round_end_miss [data-u="21"] { animation-name: u-iron_round_end_miss-5; }
+@keyframes u-iron_round_end_miss-6 {
+  0.0% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+  1.67% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+  8.33% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+}
+.u-iron_round_end_miss [data-u="14"] { animation-name: u-iron_round_end_miss-6; }
+
+/* iron_round_end_perfect · round_result · 3.00s · 6 节点
+   这一条的路径是 panel_perfect 组：bg 3 / desc_1 10 / desc_2 11 / img_title 8 / tag_perfect 4 / light_1 7。 */
+.u-iron_round_end_perfect [data-u] { animation-duration: 3.000s; animation-timing-function: linear; animation-fill-mode: both; animation-iteration-count: 1; }
+@keyframes u-iron_round_end_perfect-0 {
+  0.0% { opacity: 0.0; transform: translate(31.55px,-0.0px); }
+  1.67% { opacity: 0.0; transform: translate(31.55px,-0.0px); }
+  5.0% { opacity: 0.5; transform: translate(8.57px,-0.0px); }
+  8.33% { opacity: 1.0; transform: translate(5.35px,-0.0px); }
+  13.89% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  88.89% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+}
+.u-iron_round_end_perfect [data-u="3"] { animation-name: u-iron_round_end_perfect-0; }
+@keyframes u-iron_round_end_perfect-1 {
+  0.0% { opacity: 0.0; transform: translate(40.79px,-0.0px); }
+  1.67% { opacity: 0.0; transform: translate(40.79px,-0.0px); }
+  5.0% { opacity: 0.5; transform: translate(14.14px,-0.0px); }
+  8.33% { opacity: 1.0; transform: translate(8.84px,-0.0px); }
+  13.89% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  88.89% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  93.33% { opacity: 0.43; transform: translate(0.0px,-0.0px); }
+  96.67% { opacity: 0.0; transform: translate(20.4px,-0.0px); }
+  100.0% { opacity: 0.0; transform: translate(40.79px,-0.0px); }
+}
+.u-iron_round_end_perfect [data-u="10"] { animation-name: u-iron_round_end_perfect-1; }
+@keyframes u-iron_round_end_perfect-2 {
+  0.0% { opacity: 0.0; transform: translate(0.0px,-25.0px); }
+  3.33% { opacity: 0.0; transform: translate(0.0px,-25.0px); }
+  6.67% { opacity: 0.5; transform: translate(0.0px,-11.98px); }
+  10.0% { opacity: 1.0; transform: translate(0.0px,-4.36px); }
+  10.56% { opacity: 1.0; transform: translate(0.0px,-3.09px); }
+  15.56% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  88.89% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  96.67% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+}
+.u-iron_round_end_perfect [data-u="11"] { animation-name: u-iron_round_end_perfect-2; }
+@keyframes u-iron_round_end_perfect-3 {
+  0.0% { opacity: 0.0; transform: translate(-56.45px,-0.0px); }
+  3.33% { opacity: 0.0; transform: translate(-56.45px,-0.0px); }
+  6.67% { opacity: 0.32; transform: translate(-26.87px,-0.0px); }
+  10.56% { opacity: 0.68; transform: translate(-6.73px,-0.0px); }
+  13.89% { opacity: 1.0; transform: translate(-2.24px,-0.0px); }
+  15.56% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  88.89% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  93.33% { opacity: 0.43; transform: translate(-6.35px,-0.0px); }
+  96.67% { opacity: 0.0; transform: translate(-33.65px,-0.0px); }
+  100.0% { opacity: 0.0; transform: translate(-33.65px,-0.0px); }
+}
+.u-iron_round_end_perfect [data-u="8"] { animation-name: u-iron_round_end_perfect-3; }
+@keyframes u-iron_round_end_perfect-4 {
+  0.0% { opacity: 0.0; transform: translate(-43.61px,-0.0px); }
+  8.33% { opacity: 0.0; transform: translate(-43.61px,-0.0px); }
+  10.56% { opacity: 0.57; transform: translate(-23.56px,-0.0px); }
+  12.22% { opacity: 1.0; transform: translate(-17.4px,-0.0px); }
+  15.56% { opacity: 1.0; transform: translate(-5.08px,-0.0px); }
+  23.89% { opacity: 1.0; transform: translate(-0.0px,-0.0px); }
+  88.89% { opacity: 1.0; transform: translate(-0.0px,-0.0px); }
+  93.33% { opacity: 0.43; transform: translate(-7.26px,-0.0px); }
+  96.67% { opacity: 0.0; transform: translate(-28.7px,-0.0px); }
+  100.0% { opacity: 0.0; transform: translate(-28.7px,-0.0px); }
+}
+.u-iron_round_end_perfect [data-u="4"] { animation-name: u-iron_round_end_perfect-4; }
+@keyframes u-iron_round_end_perfect-5 {
+  0.0% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+  6.67% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+  7.78% { opacity: 0.71; transform: translate(0.0px,-0.0px); }
+  10.56% { opacity: 0.71; transform: translate(0.0px,-0.0px); }
+  12.22% { opacity: 0.64; transform: translate(0.0px,-0.0px); }
+  17.22% { opacity: 0.41; transform: translate(0.0px,-0.0px); }
+  20.56% { opacity: 0.26; transform: translate(0.0px,-0.0px); }
+  26.67% { opacity: 0.12; transform: translate(0.0px,-0.0px); }
+  32.22% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+}
+.u-iron_round_end_perfect [data-u="7"] { animation-name: u-iron_round_end_perfect-5; }
+
+/* iron_round_start_in · round_start · 1.17s · 18 节点 */
+.u-iron_round_start_in [data-u] { animation-duration: 1.167s; animation-timing-function: linear; animation-fill-mode: both; animation-iteration-count: 1; }
+@keyframes u-iron_round_start_in-0 {
+  0.0% { opacity: 0.0; transform: translate(31.55px,-0.0px); }
+  4.29% { opacity: 0.0; transform: translate(31.55px,-0.0px); }
+  12.86% { opacity: 0.5; transform: translate(8.57px,-0.0px); }
+  21.43% { opacity: 1.0; transform: translate(5.35px,-0.0px); }
+  35.71% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+}
+.u-iron_round_start_in [data-u="3"] { animation-name: u-iron_round_start_in-0; }
+@keyframes u-iron_round_start_in-1 {
+  0.0% { opacity: 0.0; transform: translate(-23.7px,-0.0px); }
+  8.57% { opacity: 0.0; transform: translate(-23.7px,-0.0px); }
+  21.43% { opacity: 1.0; transform: translate(-6.7px,-0.0px); }
+  35.71% { opacity: 1.0; transform: translate(-0.56px,-0.0px); }
+  48.57% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+}
+.u-iron_round_start_in [data-u="12"] { animation-name: u-iron_round_start_in-1; }
+@keyframes u-iron_round_start_in-2 {
+  0.0% { opacity: 0.0; transform: translate(0.0px,-36.52px); }
+  35.71% { opacity: 0.0; transform: translate(0.0px,-36.52px); }
+  42.86% { opacity: 0.33; transform: translate(0.0px,-9.49px); }
+  57.14% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+}
+.u-iron_round_start_in [data-u="16"] { animation-name: u-iron_round_start_in-2; }
+@keyframes u-iron_round_start_in-3 {
+  0.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  35.71% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  42.86% { opacity: 0.67; transform: translate(0.0px,7.12px); }
+  57.14% { opacity: 0.0; transform: translate(0.0px,9.58px); }
+  100.0% { opacity: 0.0; transform: translate(0.0px,9.58px); }
+}
+.u-iron_round_start_in [data-u="15"] { animation-name: u-iron_round_start_in-3; }
+@keyframes u-iron_round_start_in-4 {
+  0.0% { opacity: 0.0; transform: translate(-23.7px,-0.0px); }
+  8.57% { opacity: 0.0; transform: translate(-23.7px,-0.0px); }
+  21.43% { opacity: 1.0; transform: translate(-6.7px,-0.0px); }
+  35.71% { opacity: 1.0; transform: translate(-0.56px,-0.0px); }
+  48.57% { opacity: 1.0; transform: translate(-0.0px,-0.0px); }
+  100.0% { opacity: 1.0; transform: translate(-0.0px,-0.0px); }
+}
+.u-iron_round_start_in [data-u="17"] { animation-name: u-iron_round_start_in-4; }
+@keyframes u-iron_round_start_in-5 {
+  0.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  68.57% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  75.71% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  78.57% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  85.71% { opacity: 0.67; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+}
+.u-iron_round_start_in [data-u="24"] { animation-name: u-iron_round_start_in-5; }
+@keyframes u-iron_round_start_in-6 {
+  0.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  71.43% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  81.43% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+}
+.u-iron_round_start_in [data-u="20"] { animation-name: u-iron_round_start_in-6; }
+@keyframes u-iron_round_start_in-7 {
+  0.0% { opacity: 1.0; transform: translate(11.0px,-0.0px); }
+  68.57% { opacity: 1.0; transform: translate(11.0px,-0.0px); }
+  77.14% { opacity: 1.0; transform: translate(3.39px,-0.0px); }
+  92.86% { opacity: 1.0; transform: translate(-0.0px,-0.0px); }
+  100.0% { opacity: 1.0; transform: translate(-0.0px,-0.0px); }
+}
+.u-iron_round_start_in [data-u="22"] { animation-name: u-iron_round_start_in-7; }
+@keyframes u-iron_round_start_in-8 {
+  0.0% { opacity: 0.0; transform: translate(17.7px,-0.0px); }
+  68.57% { opacity: 0.0; transform: translate(17.7px,-0.0px); }
+  77.14% { opacity: 0.0; transform: translate(3.39px,-0.0px); }
+  87.14% { opacity: 1.0; transform: translate(1.23px,-0.0px); }
+  92.86% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+}
+.u-iron_round_start_in [data-u="21"] { animation-name: u-iron_round_start_in-8; }
+@keyframes u-iron_round_start_in-9 {
+  0.0% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+  77.14% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+  87.14% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+}
+.u-iron_round_start_in [data-u="23"] { animation-name: u-iron_round_start_in-9; }
+@keyframes u-iron_round_start_in-10 {
+  0.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  71.43% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+}
+.u-iron_round_start_in [data-u="25"] { animation-name: u-iron_round_start_in-10; }
+@keyframes u-iron_round_start_in-11 {
+  0.0% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+  5.71% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+  14.29% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+}
+.u-iron_round_start_in [data-u="4"] { animation-name: u-iron_round_start_in-11; }
+@keyframes u-iron_round_start_in-12 {
+  0.0% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+  8.57% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+  11.43% { opacity: 0.42; transform: translate(0.0px,-0.0px); }
+  18.57% { opacity: 0.42; transform: translate(0.0px,-0.0px); }
+  22.86% { opacity: 0.38; transform: translate(0.0px,-0.0px); }
+  35.71% { opacity: 0.24; transform: translate(0.0px,-0.0px); }
+  44.29% { opacity: 0.15; transform: translate(0.0px,-0.0px); }
+  60.0% { opacity: 0.07; transform: translate(0.0px,-0.0px); }
+  74.29% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+}
+.u-iron_round_start_in [data-u="9"] { animation-name: u-iron_round_start_in-12; }
+@keyframes u-iron_round_start_in-13 {
+  0.0% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+  8.57% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+  11.43% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  20.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  28.57% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  35.71% { opacity: 0.77; transform: translate(0.0px,-0.0px); }
+  60.0% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+}
+.u-iron_round_start_in [data-u="5"] { animation-name: u-iron_round_start_in-13; }
+@keyframes u-iron_round_start_in-14 {
+  0.0% { opacity: 1.0; transform: translate(28.86px,-0.0px); }
+  8.57% { opacity: 1.0; transform: translate(28.86px,-0.0px); }
+  17.14% { opacity: 1.0; transform: translate(8.66px,-0.0px); }
+  25.71% { opacity: 1.0; transform: translate(5.42px,-0.0px); }
+  40.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  50.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+}
+.u-iron_round_start_in [data-u="7"] { animation-name: u-iron_round_start_in-14; }
+@keyframes u-iron_round_start_in-15 {
+  0.0% { opacity: 1.0; transform: translate(15.66px,-0.0px); }
+  8.57% { opacity: 1.0; transform: translate(15.66px,-0.0px); }
+  17.14% { opacity: 1.0; transform: translate(4.59px,-0.0px); }
+  40.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+}
+.u-iron_round_start_in [data-u="6"] { animation-name: u-iron_round_start_in-15; }
+@keyframes u-iron_round_start_in-16 {
+  0.0% { opacity: 0.0; transform: translate(40.79px,-0.0px); }
+  4.29% { opacity: 0.0; transform: translate(40.79px,-0.0px); }
+  12.86% { opacity: 0.5; transform: translate(14.14px,-0.0px); }
+  21.43% { opacity: 1.0; transform: translate(8.84px,-0.0px); }
+  35.71% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+}
+.u-iron_round_start_in [data-u="10"] { animation-name: u-iron_round_start_in-16; }
+@keyframes u-iron_round_start_in-17 {
+  0.0% { opacity: 0.0; transform: translate(0.0px,-25.0px); }
+  8.57% { opacity: 0.0; transform: translate(0.0px,-25.0px); }
+  17.14% { opacity: 0.5; transform: translate(0.0px,-11.98px); }
+  25.71% { opacity: 1.0; transform: translate(0.0px,-4.36px); }
+  27.14% { opacity: 1.0; transform: translate(0.0px,-3.09px); }
+  40.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+}
+.u-iron_round_start_in [data-u="11"] { animation-name: u-iron_round_start_in-17; }
+
+/* iron_round_start_out · round_start · 0.33s · 18 节点 */
+.u-iron_round_start_out [data-u] { animation-duration: 0.333s; animation-timing-function: linear; animation-fill-mode: both; animation-iteration-count: 1; }
+@keyframes u-iron_round_start_out-0 {
+  0.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+}
+.u-iron_round_start_out [data-u="3"] { animation-name: u-iron_round_start_out-0; }
+@keyframes u-iron_round_start_out-1 {
+  0.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  40.0% { opacity: 0.43; transform: translate(0.0px,-0.0px); }
+  70.0% { opacity: 0.0; transform: translate(20.4px,-0.0px); }
+  100.0% { opacity: 0.0; transform: translate(40.79px,-0.0px); }
+}
+.u-iron_round_start_out [data-u="10"] { animation-name: u-iron_round_start_out-1; }
+@keyframes u-iron_round_start_out-2 {
+  0.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  70.0% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+}
+.u-iron_round_start_out [data-u="11"] { animation-name: u-iron_round_start_out-2; }
+@keyframes u-iron_round_start_out-3 {
+  0.0% { opacity: 0.97; transform: translate(0.0px,-0.0px); }
+  70.0% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+}
+.u-iron_round_start_out [data-u="12"] { animation-name: u-iron_round_start_out-3; }
+@keyframes u-iron_round_start_out-4 {
+  0.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+}
+.u-iron_round_start_out [data-u="16"] { animation-name: u-iron_round_start_out-4; }
+@keyframes u-iron_round_start_out-5 {
+  0.0% { opacity: 0.0; transform: translate(0.0px,9.58px); }
+  100.0% { opacity: 0.0; transform: translate(0.0px,9.58px); }
+}
+.u-iron_round_start_out [data-u="15"] { animation-name: u-iron_round_start_out-5; }
+@keyframes u-iron_round_start_out-6 {
+  0.0% { opacity: 0.97; transform: translate(0.0px,-0.0px); }
+  70.0% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+}
+.u-iron_round_start_out [data-u="17"] { animation-name: u-iron_round_start_out-6; }
+@keyframes u-iron_round_start_out-7 {
+  0.0% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+}
+.u-iron_round_start_out [data-u="24"] { animation-name: u-iron_round_start_out-7; }
+@keyframes u-iron_round_start_out-8 {
+  0.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+}
+.u-iron_round_start_out [data-u="20"] { animation-name: u-iron_round_start_out-8; }
+@keyframes u-iron_round_start_out-9 {
+  0.0% { opacity: 1.0; transform: translate(-0.0px,-0.0px); }
+  100.0% { opacity: 1.0; transform: translate(-0.0px,-0.0px); }
+}
+.u-iron_round_start_out [data-u="22"] { animation-name: u-iron_round_start_out-9; }
+@keyframes u-iron_round_start_out-10 {
+  0.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+}
+.u-iron_round_start_out [data-u="21"] { animation-name: u-iron_round_start_out-10; }
+@keyframes u-iron_round_start_out-11 {
+  0.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+}
+.u-iron_round_start_out [data-u="23"] { animation-name: u-iron_round_start_out-11; }
+@keyframes u-iron_round_start_out-12 {
+  0.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+}
+.u-iron_round_start_out [data-u="25"] { animation-name: u-iron_round_start_out-12; }
+@keyframes u-iron_round_start_out-13 {
+  0.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  50.0% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+}
+.u-iron_round_start_out [data-u="4"] { animation-name: u-iron_round_start_out-13; }
+@keyframes u-iron_round_start_out-14 {
+  0.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  50.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  70.0% { opacity: 1.0; transform: translate(15.66px,-0.0px); }
+  100.0% { opacity: 1.0; transform: translate(15.66px,-0.0px); }
+}
+.u-iron_round_start_out [data-u="6"] { animation-name: u-iron_round_start_out-14; }
+@keyframes u-iron_round_start_out-15 {
+  0.0% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+  50.0% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+  70.0% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+}
+.u-iron_round_start_out [data-u="9"] { animation-name: u-iron_round_start_out-15; }
+@keyframes u-iron_round_start_out-16 {
+  0.0% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+  50.0% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+  70.0% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+}
+.u-iron_round_start_out [data-u="5"] { animation-name: u-iron_round_start_out-16; }
+@keyframes u-iron_round_start_out-17 {
+  0.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  50.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  70.0% { opacity: 1.0; transform: translate(-31.57px,-0.0px); }
+  100.0% { opacity: 1.0; transform: translate(-31.57px,-0.0px); }
+}
+.u-iron_round_start_out [data-u="7"] { animation-name: u-iron_round_start_out-17; }
+
+/* loop_btn_refresh_sweep · panel_shop_main · 5.00s · 2 节点 */
+.u-loop_btn_refresh_sweep [data-u] { animation-duration: 5.000s; animation-timing-function: linear; animation-fill-mode: both; animation-iteration-count: 1; }
+@keyframes u-loop_btn_refresh_sweep-0 {
+  0.0% { opacity: 1.0; transform: translate(-129.63px,-0.0px); }
+  3.33% { opacity: 1.0; transform: translate(-129.63px,-0.0px); }
+  11.0% { opacity: 1.0; transform: translate(-87.87px,-0.0px); }
+  22.33% { opacity: 1.0; transform: translate(29.68px,-0.0px); }
+  35.67% { opacity: 1.0; transform: translate(99.92px,-0.0px); }
+  53.33% { opacity: 1.0; transform: translate(123.63px,-0.0px); }
+  100.0% { opacity: 1.0; transform: translate(123.63px,-0.0px); }
+}
+.u-loop_btn_refresh_sweep [data-u="33"] { animation-name: u-loop_btn_refresh_sweep-0; }
+@keyframes u-loop_btn_refresh_sweep-1 {
+  0.0% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+  13.33% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  50.0% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+}
+.u-loop_btn_refresh_sweep [data-u="32"] { animation-name: u-loop_btn_refresh_sweep-1; }
+
+/* loop_triple · autochess_shop_card_item · 2.50s · 2 节点 */
+.u-loop_triple [data-u] { animation-duration: 2.500s; animation-timing-function: linear; animation-fill-mode: both; animation-iteration-count: 1; }
+@keyframes u-loop_triple-0 {
+  0.0% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+  13.33% { opacity: 0.55; transform: translate(0.0px,-0.0px); }
+  26.67% { opacity: 0.55; transform: translate(0.0px,-0.0px); }
+  46.67% { opacity: 0.55; transform: translate(0.0px,-0.0px); }
+  80.0% { opacity: 0.55; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 0.55; transform: translate(0.0px,-0.0px); }
+}
+.u-loop_triple [data-u="27"] { animation-name: u-loop_triple-0; }
+@keyframes u-loop_triple-1 {
+  0.0% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+  13.33% { opacity: 0.8; transform: translate(0.0px,-0.0px); }
+  26.67% { opacity: 0.8; transform: translate(0.0px,-0.0px); }
+  46.67% { opacity: 0.8; transform: translate(0.0px,-0.0px); }
+  80.0% { opacity: 0.8; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 0.8; transform: translate(0.0px,-0.0px); }
+}
+.u-loop_triple [data-u="28"] { animation-name: u-loop_triple-1; }
+
+/* shop_disable · panel_shop_main · 1.00s · 6 节点 */
+.u-shop_disable [data-u] { animation-duration: 1.000s; animation-timing-function: linear; animation-fill-mode: both; animation-iteration-count: 1; }
+@keyframes u-shop_disable-0 {
+  0.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+}
+.u-shop_disable [data-u="1"] { animation-name: u-shop_disable-0; }
+@keyframes u-shop_disable-1 {
+  0.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+}
+.u-shop_disable [data-u="8"] { animation-name: u-shop_disable-1; }
+@keyframes u-shop_disable-2 {
+  0.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+}
+.u-shop_disable [data-u="17"] { animation-name: u-shop_disable-2; }
+@keyframes u-shop_disable-3 {
+  0.0% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+}
+.u-shop_disable [data-u="108"] { animation-name: u-shop_disable-3; }
+@keyframes u-shop_disable-4 {
+  0.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+}
+.u-shop_disable [data-u="119"] { animation-name: u-shop_disable-4; }
+@keyframes u-shop_disable-5 {
+  0.0% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+}
+.u-shop_disable [data-u="114"] { animation-name: u-shop_disable-5; }
+
+/* shop_fold · panel_shop_main · 0.33s · 11 节点 */
+.u-shop_fold [data-u] { animation-duration: 0.333s; animation-timing-function: linear; animation-fill-mode: both; animation-iteration-count: 1; }
+@keyframes u-shop_fold-0 {
+  0.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  10.0% { opacity: 0.5; transform: translate(420.59px,-0.0px); }
+  20.0% { opacity: 0.25; transform: translate(841.2px,-0.0px); }
+  30.0% { opacity: 0.0; transform: translate(1100.0px,-0.0px); }
+  100.0% { opacity: 0.0; transform: translate(1100.0px,-0.0px); }
+}
+.u-shop_fold [data-u="55"] { animation-name: u-shop_fold-0; }
+@keyframes u-shop_fold-1 {
+  0.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  10.0% { opacity: 0.3; transform: translate(0.0px,-0.0px); }
+  40.0% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+}
+.u-shop_fold [data-u="18"] { animation-name: u-shop_fold-1; }
+@keyframes u-shop_fold-2 {
+  0.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  40.0% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+}
+.u-shop_fold [data-u="23"] { animation-name: u-shop_fold-2; }
+@keyframes u-shop_fold-3 {
+  0.0% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+  10.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+}
+.u-shop_fold [data-u="8"] { animation-name: u-shop_fold-3; }
+@keyframes u-shop_fold-4 {
+  0.0% { opacity: 0.0; transform: translate(-72.0px,-0.0px); }
+  10.0% { opacity: 0.7; transform: translate(-40.96px,-0.0px); }
+  15.52% { opacity: 0.87; transform: translate(-23.84px,-0.0px); }
+  20.0% { opacity: 1.0; transform: translate(-20.71px,-0.0px); }
+  41.13% { opacity: 1.0; transform: translate(-5.93px,-0.0px); }
+  100.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+}
+.u-shop_fold [data-u="11"] { animation-name: u-shop_fold-4; }
+@keyframes u-shop_fold-5 {
+  0.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  50.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+}
+.u-shop_fold [data-u="17"] { animation-name: u-shop_fold-5; }
+@keyframes u-shop_fold-6 {
+  0.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  30.0% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+}
+.u-shop_fold [data-u="108"] { animation-name: u-shop_fold-6; }
+@keyframes u-shop_fold-7 {
+  0.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+}
+.u-shop_fold [data-u="112"] { animation-name: u-shop_fold-7; }
+@keyframes u-shop_fold-8 {
+  0.0% { opacity: 1.0; transform: translate(0.0px,-76.0px); }
+  15.0% { opacity: 1.0; transform: translate(0.0px,-18.13px); }
+  50.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+}
+.u-shop_fold [data-u="119"] { animation-name: u-shop_fold-8; }
+@keyframes u-shop_fold-9 {
+  0.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+}
+.u-shop_fold [data-u="1"] { animation-name: u-shop_fold-9; }
+@keyframes u-shop_fold-10 {
+  0.0% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+  40.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+}
+.u-shop_fold [data-u="114"] { animation-name: u-shop_fold-10; }
+
+/* shop_unfold · panel_shop_main · 0.47s · 14 节点 */
+.u-shop_unfold [data-u] { animation-duration: 0.467s; animation-timing-function: linear; animation-fill-mode: both; animation-iteration-count: 1; }
+@keyframes u-shop_unfold-0 {
+  0.0% { opacity: 0.0; transform: translate(846.06px,-0.0px); }
+  14.29% { opacity: 0.67; transform: translate(180.74px,-0.0px); }
+  21.43% { opacity: 1.0; transform: translate(30.0px,-0.0px); }
+  100.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+}
+.u-shop_unfold [data-u="55"] { animation-name: u-shop_unfold-0; }
+@keyframes u-shop_unfold-1 {
+  0.0% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+  14.29% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+}
+.u-shop_unfold [data-u="18"] { animation-name: u-shop_unfold-1; }
+@keyframes u-shop_unfold-2 {
+  0.0% { opacity: 0.0; transform: translate(0.0px,78.0px); }
+  21.43% { opacity: 0.33; transform: translate(0.0px,21.1px); }
+  64.29% { opacity: 1.0; transform: translate(0.0px,3.01px); }
+  71.43% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+}
+.u-shop_unfold [data-u="23"] { animation-name: u-shop_unfold-2; }
+@keyframes u-shop_unfold-3 {
+  0.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  21.43% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+}
+.u-shop_unfold [data-u="8"] { animation-name: u-shop_unfold-3; }
+@keyframes u-shop_unfold-4 {
+  0.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+}
+.u-shop_unfold [data-u="17"] { animation-name: u-shop_unfold-4; }
+@keyframes u-shop_unfold-5 {
+  0.0% { opacity: 1.0; transform: translate(0.0px,4.0px); }
+  100.0% { opacity: 1.0; transform: translate(0.0px,4.0px); }
+}
+.u-shop_unfold [data-u="53"] { animation-name: u-shop_unfold-5; }
+@keyframes u-shop_unfold-6 {
+  0.0% { opacity: 1.0; transform: translate(0.0px,4.0px); }
+  100.0% { opacity: 1.0; transform: translate(0.0px,4.0px); }
+}
+.u-shop_unfold [data-u="41"] { animation-name: u-shop_unfold-6; }
+@keyframes u-shop_unfold-7 {
+  0.0% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+  57.14% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+}
+.u-shop_unfold [data-u="108"] { animation-name: u-shop_unfold-7; }
+@keyframes u-shop_unfold-8 {
+  0.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  28.57% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+}
+.u-shop_unfold [data-u="112"] { animation-name: u-shop_unfold-8; }
+@keyframes u-shop_unfold-9 {
+  0.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  17.86% { opacity: 1.0; transform: translate(-72.0px,-0.0px); }
+  100.0% { opacity: 1.0; transform: translate(-72.0px,-0.0px); }
+}
+.u-shop_unfold [data-u="11"] { animation-name: u-shop_unfold-9; }
+@keyframes u-shop_unfold-10 {
+  0.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  21.43% { opacity: 1.0; transform: translate(0.0px,-51.73px); }
+  71.43% { opacity: 1.0; transform: translate(0.0px,-76.0px); }
+  100.0% { opacity: 1.0; transform: translate(0.0px,-76.0px); }
+}
+.u-shop_unfold [data-u="119"] { animation-name: u-shop_unfold-10; }
+@keyframes u-shop_unfold-11 {
+  0.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+}
+.u-shop_unfold [data-u="1"] { animation-name: u-shop_unfold-11; }
+@keyframes u-shop_unfold-12 {
+  0.0% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+  35.71% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+}
+.u-shop_unfold [data-u="20"] { animation-name: u-shop_unfold-12; }
+@keyframes u-shop_unfold-13 {
+  0.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  28.57% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+}
+.u-shop_unfold [data-u="114"] { animation-name: u-shop_unfold-13; }
+
+/* trans_battle · group_hud · 2.67s · 15 节点 */
+.u-trans_battle [data-u] { animation-duration: 2.667s; animation-timing-function: linear; animation-fill-mode: both; animation-iteration-count: 1; }
+@keyframes u-trans_battle-0 {
+  0.0% { opacity: 0.0; transform: translate(0.0px,30.0px); }
+  87.5% { opacity: 1.0; transform: translate(0.0px,30.0px); }
+  91.25% { opacity: 1.0; transform: translate(0.0px,6.0px); }
+  100.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+}
+.u-trans_battle [data-u="31"] { animation-name: u-trans_battle-0; }
+@keyframes u-trans_battle-1 {
+  0.0% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+  2.5% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  77.5% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  86.25% { opacity: 1.0; transform: translate(0.0px,-7.96px); }
+  90.0% { opacity: 0.0; transform: translate(0.0px,-31.0px); }
+  100.0% { opacity: 0.0; transform: translate(0.0px,-31.0px); }
+}
+.u-trans_battle [data-u="37"] { animation-name: u-trans_battle-1; }
+@keyframes u-trans_battle-2 {
+  0.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  53.75% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  56.25% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+}
+.u-trans_battle [data-u="38"] { animation-name: u-trans_battle-2; }
+@keyframes u-trans_battle-3 {
+  0.0% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+  38.75% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+}
+.u-trans_battle [data-u="43"] { animation-name: u-trans_battle-3; }
+@keyframes u-trans_battle-4 {
+  0.0% { opacity: 0.0; transform: translate(0.0px,32.01px); }
+  87.5% { opacity: 0.0; transform: translate(0.0px,32.01px); }
+  91.25% { opacity: 1.0; transform: translate(0.0px,5.13px); }
+  100.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+}
+.u-trans_battle [data-u="47"] { animation-name: u-trans_battle-4; }
+@keyframes u-trans_battle-5 {
+  0.0% { opacity: 1.0; transform: translate(0.21px,51.46px); }
+  5.0% { opacity: 1.0; transform: translate(0.21px,11.66px); }
+  7.5% { opacity: 1.0; transform: translate(0.21px,16.56px); }
+  11.25% { opacity: 1.0; transform: translate(0.21px,16.56px); }
+  17.5% { opacity: 1.0; transform: translate(2.12px,15.5px); }
+  23.75% { opacity: 1.0; transform: translate(4.02px,16.56px); }
+  30.0% { opacity: 1.0; transform: translate(5.93px,15.5px); }
+  36.25% { opacity: 1.0; transform: translate(7.83px,16.56px); }
+  37.5% { opacity: 1.0; transform: translate(8.21px,16.56px); }
+  40.0% { opacity: 1.0; transform: translate(0.27px,12.84px); }
+  42.5% { opacity: 1.0; transform: translate(-1.01px,16.56px); }
+  45.0% { opacity: 1.0; transform: translate(-2.29px,16.56px); }
+  100.0% { opacity: 1.0; transform: translate(-2.29px,16.56px); }
+}
+.u-trans_battle [data-u="39"] { animation-name: u-trans_battle-5; }
+@keyframes u-trans_battle-6 {
+  0.0% { opacity: 1.0; transform: translate(63.2px,-0.0px); }
+  8.75% { opacity: 1.0; transform: translate(38.2px,-0.0px); }
+  37.5% { opacity: 1.0; transform: translate(-10.87px,-0.0px); }
+  40.0% { opacity: 1.0; transform: translate(0.32px,-0.0px); }
+  45.0% { opacity: 1.0; transform: translate(3.39px,-0.0px); }
+  100.0% { opacity: 1.0; transform: translate(3.39px,-0.0px); }
+}
+.u-trans_battle [data-u="42"] { animation-name: u-trans_battle-6; }
+@keyframes u-trans_battle-7 {
+  0.0% { opacity: 1.0; transform: translate(2.84px,-1.07px); }
+  38.75% { opacity: 1.0; transform: translate(2.84px,-1.07px); }
+  41.25% { opacity: 1.0; transform: translate(-0.0px,0.0px); }
+  100.0% { opacity: 1.0; transform: translate(-0.0px,0.0px); }
+}
+.u-trans_battle [data-u="40"] { animation-name: u-trans_battle-7; }
+@keyframes u-trans_battle-8 {
+  0.0% { opacity: 1.0; transform: translate(42.5px,-0.0px); }
+  53.75% { opacity: 1.0; transform: translate(42.5px,-0.0px); }
+  61.25% { opacity: 1.0; transform: translate(9.18px,-0.0px); }
+  80.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+}
+.u-trans_battle [data-u="44"] { animation-name: u-trans_battle-8; }
+@keyframes u-trans_battle-9 {
+  0.0% { opacity: 0.0; transform: translate(-30.0px,-0.0px); }
+  53.75% { opacity: 0.0; transform: translate(-30.0px,-0.0px); }
+  58.75% { opacity: 1.0; transform: translate(-14.32px,-0.0px); }
+  61.25% { opacity: 1.0; transform: translate(-6.48px,-0.0px); }
+  80.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+}
+.u-trans_battle [data-u="46"] { animation-name: u-trans_battle-9; }
+@keyframes u-trans_battle-10 {
+  0.0% { opacity: 0.0; transform: translate(-30.0px,-0.0px); }
+  53.75% { opacity: 0.0; transform: translate(-30.0px,-0.0px); }
+  58.75% { opacity: 0.6; transform: translate(-14.32px,-0.0px); }
+  61.25% { opacity: 0.6; transform: translate(-6.48px,-0.0px); }
+  80.0% { opacity: 0.6; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 0.6; transform: translate(0.0px,-0.0px); }
+}
+.u-trans_battle [data-u="45"] { animation-name: u-trans_battle-10; }
+@keyframes u-trans_battle-11 {
+  0.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+}
+.u-trans_battle [data-u="2"] { animation-name: u-trans_battle-11; }
+@keyframes u-trans_battle-12 {
+  0.0% { opacity: 0.0; transform: translate(150.63px,-0.0px); }
+  100.0% { opacity: 0.0; transform: translate(150.63px,-0.0px); }
+}
+.u-trans_battle [data-u="3"] { animation-name: u-trans_battle-12; }
+@keyframes u-trans_battle-13 {
+  0.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+}
+.u-trans_battle [data-u="9"] { animation-name: u-trans_battle-13; }
+@keyframes u-trans_battle-14 {
+  0.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+}
+.u-trans_battle [data-u="5"] { animation-name: u-trans_battle-14; }
+
+/* trans_boss · group_hud · 3.97s · 22 节点 */
+.u-trans_boss [data-u] { animation-duration: 3.967s; animation-timing-function: linear; animation-fill-mode: both; animation-iteration-count: 1; }
+@keyframes u-trans_boss-0 {
+  0.0% { opacity: 1.0; transform: translate(-14.4px,-0.0px); }
+  77.31% { opacity: 0.09; transform: translate(-14.4px,-0.0px); }
+  79.83% { opacity: 0.06; transform: translate(-16.56px,1.14px); }
+  82.35% { opacity: 0.03; transform: translate(-27.35px,2.29px); }
+  84.03% { opacity: 0.01; transform: translate(-50.34px,3.05px); }
+  84.87% { opacity: 0.0; transform: translate(-61.83px,3.05px); }
+  100.0% { opacity: 0.0; transform: translate(-61.83px,3.05px); }
+}
+.u-trans_boss [data-u="74"] { animation-name: u-trans_boss-0; }
+@keyframes u-trans_boss-1 {
+  0.0% { opacity: 0.0; transform: translate(16.44px,-0.0px); }
+  83.19% { opacity: 1.0; transform: translate(16.44px,-0.0px); }
+  85.71% { opacity: 1.0; transform: translate(5.56px,-0.0px); }
+  91.6% { opacity: 1.0; transform: translate(-0.0px,-0.0px); }
+  100.0% { opacity: 1.0; transform: translate(-0.0px,-0.0px); }
+}
+.u-trans_boss [data-u="86"] { animation-name: u-trans_boss-1; }
+@keyframes u-trans_boss-2 {
+  0.0% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+  1.68% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  46.22% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  53.78% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+}
+.u-trans_boss [data-u="78"] { animation-name: u-trans_boss-2; }
+@keyframes u-trans_boss-3 {
+  0.0% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+  46.22% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+}
+.u-trans_boss [data-u="82"] { animation-name: u-trans_boss-3; }
+@keyframes u-trans_boss-4 {
+  0.0% { opacity: 1.0; transform: translate(28.0px,-0.0px); }
+  1.68% { opacity: 1.0; transform: translate(28.0px,-0.0px); }
+  3.36% { opacity: 1.0; transform: translate(19.22px,-0.0px); }
+  5.88% { opacity: 1.0; transform: translate(6.05px,-0.0px); }
+  11.76% { opacity: 1.0; transform: translate(1.81px,-0.0px); }
+  14.29% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+}
+.u-trans_boss [data-u="79"] { animation-name: u-trans_boss-4; }
+@keyframes u-trans_boss-5 {
+  0.0% { opacity: 1.0; transform: translate(-28.0px,-0.0px); }
+  1.68% { opacity: 1.0; transform: translate(-28.0px,-0.0px); }
+  3.36% { opacity: 1.0; transform: translate(-19.22px,-0.0px); }
+  5.88% { opacity: 1.0; transform: translate(-6.05px,-0.0px); }
+  11.76% { opacity: 1.0; transform: translate(-1.81px,-0.0px); }
+  14.29% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+}
+.u-trans_boss [data-u="80"] { animation-name: u-trans_boss-5; }
+@keyframes u-trans_boss-6 {
+  0.0% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+  11.76% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  21.01% { opacity: 0.4; transform: translate(0.0px,-0.0px); }
+  29.41% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  37.82% { opacity: 0.4; transform: translate(0.0px,-0.0px); }
+  46.22% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  54.62% { opacity: 0.4; transform: translate(0.0px,-0.0px); }
+  63.03% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  71.43% { opacity: 0.4; transform: translate(0.0px,-0.0px); }
+  84.87% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+}
+.u-trans_boss [data-u="76"] { animation-name: u-trans_boss-6; }
+@keyframes u-trans_boss-7 {
+  0.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  3.36% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  11.76% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+}
+.u-trans_boss [data-u="81"] { animation-name: u-trans_boss-7; }
+@keyframes u-trans_boss-8 {
+  0.0% { opacity: 1.0; transform: translate(42.5px,-0.0px); }
+  48.74% { opacity: 1.0; transform: translate(42.5px,-0.0px); }
+  52.94% { opacity: 1.0; transform: translate(42.5px,-0.0px); }
+  59.66% { opacity: 1.0; transform: translate(42.5px,-0.0px); }
+  64.71% { opacity: 1.0; transform: translate(9.18px,-0.0px); }
+  77.31% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+}
+.u-trans_boss [data-u="83"] { animation-name: u-trans_boss-8; }
+@keyframes u-trans_boss-9 {
+  0.0% { opacity: 0.0; transform: translate(-30.0px,-0.0px); }
+  59.66% { opacity: 0.0; transform: translate(-30.0px,-0.0px); }
+  63.03% { opacity: 0.6; transform: translate(-14.32px,-0.0px); }
+  64.71% { opacity: 0.6; transform: translate(-6.48px,-0.0px); }
+  77.31% { opacity: 0.6; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 0.6; transform: translate(0.0px,-0.0px); }
+}
+.u-trans_boss [data-u="84"] { animation-name: u-trans_boss-9; }
+@keyframes u-trans_boss-10 {
+  0.0% { opacity: 0.0; transform: translate(-30.0px,-0.0px); }
+  59.66% { opacity: 0.0; transform: translate(-30.0px,-0.0px); }
+  63.03% { opacity: 1.0; transform: translate(-14.32px,-0.0px); }
+  64.71% { opacity: 1.0; transform: translate(-6.48px,-0.0px); }
+  77.31% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+}
+.u-trans_boss [data-u="85"] { animation-name: u-trans_boss-10; }
+@keyframes u-trans_boss-11 {
+  0.0% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+  83.19% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+  88.24% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+}
+.u-trans_boss [data-u="94"] { animation-name: u-trans_boss-11; }
+@keyframes u-trans_boss-12 {
+  0.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  59.66% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  64.71% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  82.35% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  84.03% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+}
+.u-trans_boss [data-u="75"] { animation-name: u-trans_boss-12; }
+@keyframes u-trans_boss-13 {
+  0.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  79.83% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  84.87% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+}
+.u-trans_boss [data-u="77"] { animation-name: u-trans_boss-13; }
+@keyframes u-trans_boss-14 {
+  0.0% { opacity: 0.0; transform: translate(102.68px,-0.0px); }
+  83.19% { opacity: 0.0; transform: translate(102.68px,-0.0px); }
+  88.24% { opacity: 1.0; transform: translate(39.07px,-0.0px); }
+  92.44% { opacity: 1.0; transform: translate(5.92px,-0.0px); }
+  100.0% { opacity: 1.0; transform: translate(-0.0px,-0.0px); }
+}
+.u-trans_boss [data-u="87"] { animation-name: u-trans_boss-14; }
+@keyframes u-trans_boss-15 {
+  0.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  84.03% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  88.24% { opacity: 1.0; transform: translate(3.39px,-0.0px); }
+  90.76% { opacity: 1.0; transform: translate(12.54px,-0.0px); }
+  94.12% { opacity: 1.0; transform: translate(18.43px,-0.0px); }
+  100.0% { opacity: 1.0; transform: translate(19.8px,-0.0px); }
+}
+.u-trans_boss [data-u="9"] { animation-name: u-trans_boss-15; }
+@keyframes u-trans_boss-16 {
+  0.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  79.83% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  84.03% { opacity: 0.5; transform: translate(-34.27px,-0.0px); }
+  85.71% { opacity: 0.3; transform: translate(-78.49px,-0.0px); }
+  88.24% { opacity: 0.0; transform: translate(-122.19px,-0.0px); }
+  90.76% { opacity: 0.0; transform: translate(-140.01px,-0.0px); }
+  100.0% { opacity: 0.0; transform: translate(-150.64px,-0.0px); }
+}
+.u-trans_boss [data-u="2"] { animation-name: u-trans_boss-16; }
+@keyframes u-trans_boss-17 {
+  0.0% { opacity: 0.0; transform: translate(150.63px,-0.0px); }
+  79.83% { opacity: 0.0; transform: translate(150.63px,-0.0px); }
+  84.03% { opacity: 1.0; transform: translate(116.84px,-0.0px); }
+  85.71% { opacity: 1.0; transform: translate(72.39px,-0.0px); }
+  88.24% { opacity: 1.0; transform: translate(29.41px,-0.0px); }
+  90.76% { opacity: 1.0; transform: translate(10.38px,-0.0px); }
+  100.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+}
+.u-trans_boss [data-u="3"] { animation-name: u-trans_boss-17; }
+@keyframes u-trans_boss-18 {
+  0.0% { opacity: 1.0; transform: translate(-38.09px,-0.0px); }
+  83.19% { opacity: 1.0; transform: translate(-38.09px,-0.0px); }
+  88.24% { opacity: 1.0; transform: translate(-68.62px,-0.0px); }
+  92.44% { opacity: 1.0; transform: translate(-10.02px,-0.0px); }
+  100.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+}
+.u-trans_boss [data-u="97"] { animation-name: u-trans_boss-18; }
+@keyframes u-trans_boss-19 {
+  0.0% { opacity: 1.0; transform: translate(169.69px,-0.0px); }
+  83.19% { opacity: 1.0; transform: translate(169.69px,-0.0px); }
+  88.24% { opacity: 1.0; transform: translate(72.21px,-0.0px); }
+  92.44% { opacity: 1.0; transform: translate(12.98px,-0.0px); }
+  100.0% { opacity: 1.0; transform: translate(-0.0px,-0.0px); }
+}
+.u-trans_boss [data-u="101"] { animation-name: u-trans_boss-19; }
+@keyframes u-trans_boss-20 {
+  0.0% { opacity: 1.0; transform: translate(54.3px,-0.0px); }
+  83.19% { opacity: 1.0; transform: translate(54.3px,-0.0px); }
+  88.24% { opacity: 1.0; transform: translate(7.16px,-0.0px); }
+  92.44% { opacity: 1.0; transform: translate(4.6px,-0.0px); }
+  100.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+}
+.u-trans_boss [data-u="95"] { animation-name: u-trans_boss-20; }
+@keyframes u-trans_boss-21 {
+  0.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  76.47% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  84.87% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+}
+.u-trans_boss [data-u="5"] { animation-name: u-trans_boss-21; }
+
+/* trans_coop · group_hud · 3.27s · 18 节点 */
+.u-trans_coop [data-u] { animation-duration: 3.267s; animation-timing-function: linear; animation-fill-mode: both; animation-iteration-count: 1; }
+@keyframes u-trans_coop-0 {
+  0.0% { opacity: 0.0; transform: translate(0.0px,30.0px); }
+  89.8% { opacity: 1.0; transform: translate(0.0px,30.0px); }
+  92.86% { opacity: 1.0; transform: translate(0.0px,6.0px); }
+  100.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+}
+.u-trans_coop [data-u="52"] { animation-name: u-trans_coop-0; }
+@keyframes u-trans_coop-1 {
+  0.0% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+  2.04% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  81.63% { opacity: 0.19; transform: translate(0.0px,-0.0px); }
+  88.78% { opacity: 0.11; transform: translate(0.0px,-7.96px); }
+  91.84% { opacity: 0.08; transform: translate(0.0px,-31.0px); }
+  100.0% { opacity: 0.0; transform: translate(0.0px,-31.0px); }
+}
+.u-trans_coop [data-u="58"] { animation-name: u-trans_coop-1; }
+@keyframes u-trans_coop-2 {
+  0.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  62.24% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  64.29% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+}
+.u-trans_coop [data-u="59"] { animation-name: u-trans_coop-2; }
+@keyframes u-trans_coop-3 {
+  0.0% { opacity: 1.0; transform: translate(6.31px,34.81px); }
+  4.08% { opacity: 1.0; transform: translate(6.31px,-3.14px); }
+  5.1% { opacity: 1.0; transform: translate(6.31px,-0.99px); }
+  6.12% { opacity: 1.0; transform: translate(6.31px,-0.09px); }
+  9.18% { opacity: 1.0; transform: translate(6.31px,-0.09px); }
+  14.29% { opacity: 1.0; transform: translate(8.31px,-1.09px); }
+  19.39% { opacity: 1.0; transform: translate(10.31px,-0.09px); }
+  24.49% { opacity: 1.0; transform: translate(12.31px,-1.09px); }
+  29.59% { opacity: 1.0; transform: translate(14.31px,-0.09px); }
+  30.61% { opacity: 1.0; transform: translate(14.31px,-0.09px); }
+  32.65% { opacity: 1.0; transform: translate(9.71px,-6.03px); }
+  34.69% { opacity: 1.0; transform: translate(8.44px,-0.09px); }
+  36.73% { opacity: 1.0; transform: translate(7.16px,-0.09px); }
+  47.96% { opacity: 1.0; transform: translate(7.16px,-0.09px); }
+  50.0% { opacity: 1.0; transform: translate(7.16px,-2.12px); }
+  52.04% { opacity: 1.0; transform: translate(7.16px,-0.09px); }
+  100.0% { opacity: 1.0; transform: translate(7.16px,-0.09px); }
+}
+.u-trans_coop [data-u="60"] { animation-name: u-trans_coop-3; }
+@keyframes u-trans_coop-4 {
+  0.0% { opacity: 1.0; transform: translate(2.84px,-1.07px); }
+  31.63% { opacity: 1.0; transform: translate(2.84px,-1.07px); }
+  33.67% { opacity: 1.0; transform: translate(-1.36px,-0.74px); }
+  35.71% { opacity: 1.0; transform: translate(-8.76px,1.33px); }
+  38.78% { opacity: 0.0; transform: translate(-14.76px,9.93px); }
+  100.0% { opacity: 0.0; transform: translate(-14.76px,9.93px); }
+}
+.u-trans_coop [data-u="61"] { animation-name: u-trans_coop-4; }
+@keyframes u-trans_coop-5 {
+  0.0% { opacity: 1.0; transform: translate(53.2px,-0.0px); }
+  30.61% { opacity: 1.0; transform: translate(-14.97px,-0.0px); }
+  32.65% { opacity: 1.0; transform: translate(-3.78px,-0.0px); }
+  36.73% { opacity: 1.0; transform: translate(-0.7px,-0.0px); }
+  100.0% { opacity: 1.0; transform: translate(-0.7px,-0.0px); }
+}
+.u-trans_coop [data-u="65"] { animation-name: u-trans_coop-5; }
+@keyframes u-trans_coop-6 {
+  0.0% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+  45.92% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  86.73% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  93.88% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+}
+.u-trans_coop [data-u="66"] { animation-name: u-trans_coop-6; }
+@keyframes u-trans_coop-7 {
+  0.0% { opacity: 1.0; transform: translate(42.5px,-0.0px); }
+  62.24% { opacity: 1.0; transform: translate(42.5px,-0.0px); }
+  68.37% { opacity: 1.0; transform: translate(9.18px,-0.0px); }
+  83.67% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+}
+.u-trans_coop [data-u="67"] { animation-name: u-trans_coop-7; }
+@keyframes u-trans_coop-8 {
+  0.0% { opacity: 0.0; transform: translate(-30.0px,-0.0px); }
+  62.24% { opacity: 0.0; transform: translate(-30.0px,-0.0px); }
+  66.33% { opacity: 0.6; transform: translate(-14.32px,-0.0px); }
+  68.37% { opacity: 0.6; transform: translate(-6.48px,-0.0px); }
+  83.67% { opacity: 0.6; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 0.6; transform: translate(0.0px,-0.0px); }
+}
+.u-trans_coop [data-u="68"] { animation-name: u-trans_coop-8; }
+@keyframes u-trans_coop-9 {
+  0.0% { opacity: 0.0; transform: translate(-30.0px,-0.0px); }
+  62.24% { opacity: 0.0; transform: translate(-30.0px,-0.0px); }
+  66.33% { opacity: 1.0; transform: translate(-14.32px,-0.0px); }
+  68.37% { opacity: 1.0; transform: translate(-6.48px,-0.0px); }
+  83.67% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+}
+.u-trans_coop [data-u="69"] { animation-name: u-trans_coop-9; }
+@keyframes u-trans_coop-10 {
+  0.0% { opacity: 0.0; transform: translate(0.0px,32.01px); }
+  89.8% { opacity: 0.0; transform: translate(0.0px,32.01px); }
+  92.86% { opacity: 1.0; transform: translate(0.0px,5.13px); }
+  100.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+}
+.u-trans_coop [data-u="70"] { animation-name: u-trans_coop-10; }
+@keyframes u-trans_coop-11 {
+  0.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  31.63% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+}
+.u-trans_coop [data-u="63"] { animation-name: u-trans_coop-11; }
+@keyframes u-trans_coop-12 {
+  0.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  31.63% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+}
+.u-trans_coop [data-u="62"] { animation-name: u-trans_coop-12; }
+@keyframes u-trans_coop-13 {
+  0.0% { opacity: 0.0; transform: translate(0.0px,42.93px); }
+  45.92% { opacity: 0.0; transform: translate(0.0px,42.93px); }
+  46.94% { opacity: 1.0; transform: translate(0.0px,31.72px); }
+  48.98% { opacity: 1.0; transform: translate(0.0px,9.27px); }
+  51.02% { opacity: 1.0; transform: translate(0.0px,12.24px); }
+  100.0% { opacity: 1.0; transform: translate(0.0px,12.24px); }
+}
+.u-trans_coop [data-u="64"] { animation-name: u-trans_coop-13; }
+@keyframes u-trans_coop-14 {
+  0.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+}
+.u-trans_coop [data-u="2"] { animation-name: u-trans_coop-14; }
+@keyframes u-trans_coop-15 {
+  0.0% { opacity: 0.0; transform: translate(150.63px,-0.0px); }
+  100.0% { opacity: 0.0; transform: translate(150.63px,-0.0px); }
+}
+.u-trans_coop [data-u="3"] { animation-name: u-trans_coop-15; }
+@keyframes u-trans_coop-16 {
+  0.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+}
+.u-trans_coop [data-u="9"] { animation-name: u-trans_coop-16; }
+@keyframes u-trans_coop-17 {
+  0.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+}
+.u-trans_coop [data-u="5"] { animation-name: u-trans_coop-17; }
+
+/* trans_rest · group_hud · 4.23s · 11 节点 */
+.u-trans_rest [data-u] { animation-duration: 4.233s; animation-timing-function: linear; animation-fill-mode: both; animation-iteration-count: 1; }
+@keyframes u-trans_rest-0 {
+  0.0% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+  59.84% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+}
+.u-trans_rest [data-u="21"] { animation-name: u-trans_rest-0; }
+@keyframes u-trans_rest-1 {
+  0.0% { opacity: 1.0; transform: translate(40.0px,43.2px); }
+  59.84% { opacity: 1.0; transform: translate(40.0px,43.2px); }
+  62.2% { opacity: 1.0; transform: translate(40.0px,9.33px); }
+  67.72% { opacity: 1.0; transform: translate(40.0px,-0.0px); }
+  69.29% { opacity: 1.0; transform: translate(40.0px,-0.0px); }
+  74.02% { opacity: 1.0; transform: translate(6.68px,-0.0px); }
+  85.83% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+}
+.u-trans_rest [data-u="22"] { animation-name: u-trans_rest-1; }
+@keyframes u-trans_rest-2 {
+  0.0% { opacity: 0.0; transform: translate(-20.0px,-0.0px); }
+  70.08% { opacity: 0.0; transform: translate(-20.0px,-0.0px); }
+  71.65% { opacity: 1.0; transform: translate(-12.16px,-0.0px); }
+  73.23% { opacity: 1.0; transform: translate(-4.32px,-0.0px); }
+  81.1% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+}
+.u-trans_rest [data-u="24"] { animation-name: u-trans_rest-2; }
+@keyframes u-trans_rest-3 {
+  0.0% { opacity: 0.0; transform: translate(0.0px,33.7px); }
+  1.57% { opacity: 1.0; transform: translate(0.0px,20.58px); }
+  4.72% { opacity: 1.0; transform: translate(0.0px,-5.66px); }
+  9.45% { opacity: 1.0; transform: translate(0.0px,1.56px); }
+  15.75% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  22.83% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  29.13% { opacity: 1.0; transform: translate(0.0px,-5.47px); }
+  35.43% { opacity: 1.0; transform: translate(0.0px,3.07px); }
+  41.73% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  48.82% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  59.84% { opacity: 1.0; transform: translate(0.0px,-23.9px); }
+  61.42% { opacity: 0.0; transform: translate(0.0px,-27.32px); }
+  100.0% { opacity: 0.0; transform: translate(0.0px,-27.32px); }
+}
+.u-trans_rest [data-u="26"] { animation-name: u-trans_rest-3; }
+@keyframes u-trans_rest-4 {
+  0.0% { opacity: 0.0; transform: translate(0.0px,33.7px); }
+  1.57% { opacity: 0.0; transform: translate(0.0px,33.7px); }
+  3.15% { opacity: 1.0; transform: translate(0.0px,20.58px); }
+  6.3% { opacity: 1.0; transform: translate(0.0px,-5.66px); }
+  11.02% { opacity: 1.0; transform: translate(0.0px,1.56px); }
+  17.32% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  19.69% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  25.98% { opacity: 1.0; transform: translate(0.0px,-5.47px); }
+  32.28% { opacity: 1.0; transform: translate(0.0px,3.07px); }
+  38.58% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  48.03% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  58.27% { opacity: 1.0; transform: translate(0.0px,-26.22px); }
+  59.84% { opacity: 0.0; transform: translate(0.0px,-30.25px); }
+  60.63% { opacity: 0.0; transform: translate(0.0px,-32.27px); }
+  100.0% { opacity: 0.0; transform: translate(0.0px,-32.27px); }
+}
+.u-trans_rest [data-u="27"] { animation-name: u-trans_rest-4; }
+@keyframes u-trans_rest-5 {
+  0.0% { opacity: 0.0; transform: translate(0.0px,33.7px); }
+  3.15% { opacity: 0.0; transform: translate(0.0px,33.7px); }
+  4.72% { opacity: 1.0; transform: translate(0.0px,20.58px); }
+  7.87% { opacity: 1.0; transform: translate(0.0px,-5.66px); }
+  12.6% { opacity: 1.0; transform: translate(0.0px,1.56px); }
+  18.9% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  25.98% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  32.28% { opacity: 1.0; transform: translate(0.0px,-5.47px); }
+  38.58% { opacity: 1.0; transform: translate(0.0px,3.07px); }
+  44.88% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  50.39% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  61.42% { opacity: 1.0; transform: translate(0.0px,-23.9px); }
+  62.99% { opacity: 0.0; transform: translate(0.0px,-27.32px); }
+  100.0% { opacity: 0.0; transform: translate(0.0px,-27.32px); }
+}
+.u-trans_rest [data-u="28"] { animation-name: u-trans_rest-5; }
+@keyframes u-trans_rest-6 {
+  0.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  59.84% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+}
+.u-trans_rest [data-u="23"] { animation-name: u-trans_rest-6; }
+@keyframes u-trans_rest-7 {
+  0.0% { opacity: 0.0; transform: translate(150.63px,-0.0px); }
+  100.0% { opacity: 0.0; transform: translate(150.63px,-0.0px); }
+}
+.u-trans_rest [data-u="3"] { animation-name: u-trans_rest-7; }
+@keyframes u-trans_rest-8 {
+  0.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+}
+.u-trans_rest [data-u="2"] { animation-name: u-trans_rest-8; }
+@keyframes u-trans_rest-9 {
+  0.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+}
+.u-trans_rest [data-u="9"] { animation-name: u-trans_rest-9; }
+@keyframes u-trans_rest-10 {
+  0.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+}
+.u-trans_rest [data-u="5"] { animation-name: u-trans_rest-10; }
+
+/* whole_card_refresh_normal · panel_shop_main · 0.10s · 3 节点 */
+.u-whole_card_refresh_normal [data-u] { animation-duration: 0.100s; animation-timing-function: linear; animation-fill-mode: both; animation-iteration-count: 1; }
+@keyframes u-whole_card_refresh_normal-0 {
+  0.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+}
+.u-whole_card_refresh_normal [data-u="103"] { animation-name: u-whole_card_refresh_normal-0; }
+@keyframes u-whole_card_refresh_normal-1 {
+  0.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+}
+.u-whole_card_refresh_normal [data-u="104"] { animation-name: u-whole_card_refresh_normal-1; }
+@keyframes u-whole_card_refresh_normal-2 {
+  0.0% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+}
+.u-whole_card_refresh_normal [data-u="101"] { animation-name: u-whole_card_refresh_normal-2; }
+
+/* whole_card_refresh_special · panel_shop_main · 1.33s · 4 节点 */
+.u-whole_card_refresh_special [data-u] { animation-duration: 1.333s; animation-timing-function: linear; animation-fill-mode: both; animation-iteration-count: 1; }
+@keyframes u-whole_card_refresh_special-0 {
+  0.0% { opacity: 1.0; transform: translate(0.0px,370.0px); }
+  2.5% { opacity: 1.0; transform: translate(0.0px,260.21px); }
+  5.0% { opacity: 1.0; transform: translate(0.0px,150.41px); }
+  7.5% { opacity: 1.0; transform: translate(0.0px,40.61px); }
+  15.0% { opacity: 1.0; transform: translate(0.0px,-179.67px); }
+  42.5% { opacity: 1.0; transform: translate(0.0px,-560.5px); }
+  100.0% { opacity: 1.0; transform: translate(0.0px,-560.5px); }
+}
+.u-whole_card_refresh_special [data-u="103"] { animation-name: u-whole_card_refresh_special-0; }
+@keyframes u-whole_card_refresh_special-1 {
+  0.0% { opacity: 1.0; transform: translate(0.0px,148.35px); }
+  1.25% { opacity: 1.0; transform: translate(0.0px,148.35px); }
+  6.25% { opacity: 1.0; transform: translate(0.0px,13.35px); }
+  100.0% { opacity: 1.0; transform: translate(0.0px,13.35px); }
+}
+.u-whole_card_refresh_special [data-u="31"] { animation-name: u-whole_card_refresh_special-1; }
+@keyframes u-whole_card_refresh_special-2 {
+  0.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  1.25% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+}
+.u-whole_card_refresh_special [data-u="104"] { animation-name: u-whole_card_refresh_special-2; }
+@keyframes u-whole_card_refresh_special-3 {
+  0.0% { opacity: 0.0; transform: translate(0.0px,-0.0px); }
+  7.5% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+  100.0% { opacity: 1.0; transform: translate(0.0px,-0.0px); }
+}
+.u-whole_card_refresh_special [data-u="101"] { animation-name: u-whole_card_refresh_special-3; }
+
+/* prefers-reduced-motion：系统要求减少动效时不播放入场/切换动画 */
+@media (prefers-reduced-motion: reduce) {
+  .u-btn_double_check [data-u],
+  .u-btn_ready_switch [data-u],
+  .u-btn_upgrade_doublecheck_in [data-u],
+  .u-btn_upgrade_doublecheck_out [data-u],
+  .u-btn_upgrade_level_up [data-u],
+  .u-card_frozen [data-u],
+  .u-countdown_arrow_loop [data-u],
+  .u-countdown_color_switch [data-u],
+  .u-countdown_continue_switch [data-u],
+  .u-countdown_mode_switch [data-u],
+  .u-hud_lose_hp [data-u],
+  .u-iron_game_start_dialog_show [data-u],
+  .u-iron_help_battle [data-u],
+  .u-iron_panel_your_turn_show [data-u],
+  .u-iron_round_end_done [data-u],
+  .u-iron_round_end_miss [data-u],
+  .u-iron_round_end_perfect [data-u],
+  .u-iron_round_start_in [data-u],
+  .u-iron_round_start_out [data-u],
+  .u-loop_btn_refresh_sweep [data-u],
+  .u-loop_triple [data-u],
+  .u-shop_disable [data-u],
+  .u-shop_fold [data-u],
+  .u-shop_unfold [data-u],
+  .u-trans_battle [data-u],
+  .u-trans_boss [data-u],
+  .u-trans_coop [data-u],
+  .u-trans_rest [data-u],
+  .u-whole_card_refresh_normal [data-u],
+  .u-whole_card_refresh_special [data-u] { animation: none !important; }
+}

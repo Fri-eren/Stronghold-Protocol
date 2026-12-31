@@ -1,0 +1,88 @@
+{
+  "v": 1,
+  "version": "act3autochess@V3_1_1",
+  "season": "act3autochess",
+  "saved": "2026-12-10",
+  "note": "Third-period combat values verified against the supplied report and its companion data (act3autochess@V3_1_1).",
+  "files": {
+    "backups.json": {
+      "sha256": "dbaf566259305231a763b1cac0412caa9c11c47851b2a6a6fa2cd551cc553818",
+      "bytes": 3066506
+    },
+    "bands.json": {
+      "sha256": "eb4c6ef411763cfd13202394cef35f9b7cd169861921aee959a42171e877cdfa",
+      "bytes": 100832
+    },
+    "bonds.json": {
+      "sha256": "c5996c0ee87420bdf4bf42fe2c4bff524a12834176253bd64df5c026bf611d38",
+      "bytes": 115276
+    },
+    "bosses.json": {
+      "sha256": "3c0138e0add5bf0fa94009b4bf3ff575065efed05891dc0fe6b0aa840f1e76e7",
+      "bytes": 85153
+    },
+    "chess.json": {
+      "sha256": "da58ec4767c387667081283cdb9ec03c13d1a06c390302809d503974576c5010",
+      "bytes": 2825074
+    },
+    "choices.json": {
+      "sha256": "054cca8af8e84025913f7db37e158d8777855d8b09cc05beaad9a981c4718ff3",
+      "bytes": 120023
+    },
+    "config.json": {
+      "sha256": "3c3b81ebe821cfd9cee040d432ceb372eb72f5dd4ea2bf21925665afee50476f",
+      "bytes": 317740
+    },
+    "effects.json": {
+      "sha256": "7471bcaae2ecc114c70be6d7038a507a39a27d784d6c92c9e99591090c1fed22",
+      "bytes": 508298
+    },
+    "enemies.json": {
+      "sha256": "6ffa9060a0db443ae4a4c3c05b9b5de6286e5176649ed8882930ab3c4f400ff1",
+      "bytes": 837548
+    },
+    "factions.json": {
+      "sha256": "dc2352bb8226e11eaad2e1a4bb7d193a1eb857521b5a6694ac9925d4500043ed",
+      "bytes": 56622
+    },
+    "garrisons.json": {
+      "sha256": "79488fd7404a1a91499e3ed299afc2e5ba785512f8aa5045c076f73ece8c5194",
+      "bytes": 281416
+    },
+    "items.json": {
+      "sha256": "fa3a9e7db645b0718c1c44eb671bbf6db9b2fab06e6c4fcbcfebbc166f77927b",
+      "bytes": 193895
+    },
+    "stages.json": {
+      "sha256": "13d22cebc01c3cd7bf7bd187378515a9394c7705cde8fbb0077c79f91d67433a",
+      "bytes": 432393
+    },
+    "tokens.json": {
+      "sha256": "9c0d4ccfd7d1664300c9faaa72d4b93d5bb0458ca3a2ca082ae4367ca675916c",
+      "bytes": 603817
+    },
+    "tuning.json": {
+      "sha256": "931253292844e51327e5273197dc03fb425bc966b65cb496f1f55f26832da3fd",
+      "bytes": 621
+    },
+    "waves.json": {
+      "sha256": "1f086bc3ff613bc9297de081146869a438db68e53d8beaa86d28c3e5a18be2d0",
+      "bytes": 1759306
+    }
+  },
+  "inputs": {
+    "gamedata/client/excel/activity_table071163": {
+      "sha256": "7f4d25730bd8cafb8806423eaf588adb1f015080ae359c3ae522b283130e8e13",
+      "bytes": 6026312
+    },
+    "gamedata/client/levels (act3autochess .bin)": {
+      "sha256": "6129bd7955abdfee56f0ac0ec8179cfd90c1b7b2525807f6ccfd21de6ac83f76",
+      "files": 99
+    },
+    "干员数据 (*.json)": {
+      "sha256": "30fc8e3dc681b72f9f8f43b7ce6eae38aa60cad657b35ac24328b782f0e890cd",
+      "files": 13
+    }
+  },
+  "tools": []
+}

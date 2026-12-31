@@ -1,0 +1,42 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { makeMatch, give, giveItem, chessOfTier, DATA } from './harness.js';
+import { benchLayout, benchDropSlot } from '../../public/js/render/benchLayout.js';
+import { dropSlot, standsOnDrop } from '../../public/js/render/app/pendingDrop.js';
+
+test('manual operator and equipment slots survive server updates, swaps and new purchases', () => {
+  const h = makeMatch({ mode: 'solo', fake: true, seed: 61 }).start().toPrep();
+  const ps = h.ps('p_0');
+  ps.board.clear(); ps.hand.fill(null); ps.temp.fill(null); ps.recompute();
+  const op = chessOfTier(1)[0];
+  const itemId = Object.keys(DATA.items).find(id => DATA.items[id].itemType === 'EQUIP');
+  const a = give(h.m, ps, op), item = giveItem(h.m, ps, itemId);
+  ps.recompute();
+  assert.equal(a.benchSlot, 9); assert.equal(item.benchSlot, 4);
+  const move = (piece, slot) => {
+    const loc = ps.find(piece.uid);
+    const target = { area: 'hand', idx: loc.idx, benchSlot: slot };
+    assert.deepEqual(h.m.handle(ps.playerId, { t: 'g.move', uid: piece.uid, to: target }), { ok: true });
+    ps.recompute();
+    const view = ps.privateView().hand[loc.idx];
+    assert.equal(view.benchSlot, slot);
+    assert.ok(standsOnDrop({ area: 'hand', idx: loc.idx, piece: view }, dropSlot(target)));
+    return loc.idx;
+  };
+  const aIdx = move(a, 8), itemIdx = move(item, 4);
+  let layout = benchLayout(ps.privateView().hand);
+  assert.deepEqual(layout.get(`hand:${aIdx}`), { row: 7, col: 8 });
+  assert.deepEqual(layout.get(`hand:${itemIdx}`), { row: 8, col: 8 });
+  const b = give(h.m, ps, op); ps.recompute();
+  assert.equal(b.benchSlot, 9, 'new operator fills the rightmost empty pad');
+  assert.equal(a.benchSlot, 8, 'purchase must not compact manual positions');
+  move(a, 9);
+  assert.equal(b.benchSlot, 8, 'dropping onto an occupied pad swaps its two occupants');
+  const secondId = Object.keys(DATA.items).find(id => id !== itemId && DATA.items[id].itemType === 'EQUIP');
+  const secondItem = giveItem(h.m, ps, secondId); ps.recompute();
+  assert.equal(secondItem.benchSlot, 3, 'equipment has an independent rightmost free slot');
+  layout = benchLayout(ps.privateView().hand);
+  assert.deepEqual(benchDropSlot(layout, ps.privateView().hand, 2, 7, 'chess', a.uid), { area: 'hand', idx: aIdx, benchSlot: 2 });
+  assert.equal(benchDropSlot(layout, ps.privateView().hand, 4, 8, 'chess', a.uid), null);
+  h.invariants();
+});

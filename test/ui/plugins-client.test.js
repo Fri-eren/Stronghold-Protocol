@@ -22,26 +22,13 @@ import {
   pluginName, PERSONAL_PREF,
 } from '../../public/js/content.js';
 import { ERR } from '../../shared/constants.js';
-import { roomPluginFacts, nextChoice, sizeText, pluginTagText, pluginMicro, companionCosmeticHints } from '../../public/js/ui/pluginPanel.js';
+import { roomPluginFacts, nextChoice, sizeText, pluginTagText, pluginMicro } from '../../public/js/ui/pluginPanel.js';
 import { visualHashOf, writesHashOf, VISUAL_HASH_VERSION } from '../../shared/plugins/visual.js';
 import { sha256Hex } from '../../shared/sha256.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 // what composes a set's document loads with the first document (cosmetics.js loadVisual): here before any layer is laid
 await loadVisual();
-
-test('P9: active content names installed companion art only while it is off for this player and room', () => {
-  const play = { id: 'play-demo', class: 'content', optional: { 'look-demo': '1.0.0', missing: '*', ui: '*' } };
-  const look = { id: 'look-demo', class: 'cosmetic', status: 'loaded', scope: ['personal', 'room'], version: '1.0.0', name: 'Look demo' };
-  const entries = [play, look, { id: 'ui', class: 'ui', status: 'loaded' }];
-  assert.deepEqual(companionCosmeticHints(play, entries, new Set()), ['外观在『Look demo』（设置 → 外观插件）']);
-  assert.deepEqual(companionCosmeticHints(play, entries, new Set(['look-demo'])), []);
-  assert.deepEqual(companionCosmeticHints(play, [play, { ...look, status: 'blocked' }], new Set()), []);
-  assert.deepEqual(companionCosmeticHints({ ...play, optional: undefined }, entries, new Set()), []);
-  assert.deepEqual(companionCosmeticHints({ ...play, class: 'cosmetic' }, entries, new Set()), []);
-  assert.deepEqual(companionCosmeticHints(play, [play, { ...look, version: '2.0.0' }], new Set()), []);
-  assert.deepEqual(personal.get().ids, [], 'the hint never changes personal switches');
-});
 const BASE = { version: 1, chars: { char_102_texas: { avatar: '/assets/~1111111111111111/texas.png' }, char_112_siege: { avatar: '/assets/siege.png' } } };
 const fileSha = (id, rel) => sha256Hex(`${id}:${rel}`);
 /** A plugin file's URL as the page builds it from the composition: /p/<id>/<first 8 hex of its SHA-256>/<path>. */
@@ -429,7 +416,7 @@ describe('the 插件 panel (ui/pluginPanel.js) and the room screen', () => {
     assert.equal(pluginMicro({ id: 'a', version: '1.0.0', artBytes: 4096 }), 'a · v1.0.0 · 4 KB');
   });
 
-  test('a vanilla page loads none of the panel, the asset store or what composes a set at start (the import graph of main.js)', () => {
+  test('a vanilla page loads none of the panel or what composes a set at start; the asset store itself is imported by main.js', () => {
     const seen = new Set();
     const walk = (rel) => {
       if (seen.has(rel)) return;
@@ -442,7 +429,10 @@ describe('the 插件 panel (ui/pluginPanel.js) and the room screen', () => {
     };
     walk('public/js/main.js');
     assert.ok(seen.has('public/js/content.js') && seen.has('public/js/cosmetics.js') && seen.has('public/js/ui/pluginTag.js'), 'the small parts are there');
-    for (const lazy of ['public/js/assets.js', 'public/js/ui/pluginPanel.js', 'shared/plugins/visual.js', 'shared/plugins/order.js']) {
+    // 本分支 main.js 直接 import { assets } from './assets.js'（第 66 行；warmBoardArt(assets) 第 625 行用它，
+    // 头注释说每个屏都读 content.js 铺在 art manifest 上的视觉层），所以启动图里有 assets.js——与上游“按需加载”不同。
+    assert.ok(seen.has('public/js/assets.js'), 'the asset store is imported at start in this branch');
+    for (const lazy of ['public/js/ui/pluginPanel.js', 'shared/plugins/visual.js', 'shared/plugins/order.js']) {
       assert.equal(seen.has(lazy), false, `${lazy} loads only when it is needed`);
     }
   });

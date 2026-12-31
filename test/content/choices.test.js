@@ -424,9 +424,9 @@ test('机密商店 E2E (co-op): two identical cards are two cards — both can b
     const pid = m.spTurn();
     if (pid !== 'p_0' && pid !== 'p_1') { h.sched.runNext(); continue; }
     // a taken card is refused even though an identical one is still free
-    const taken = Object.keys(m.sp.taken).map(Number);
+    const taken = Object.keys(sp.taken).map(Number);
     if (taken.length) assert.deepEqual(m.handle(pid, { t: 'g.choice', idx: taken[0] }), { error: 'SOLD_OUT' }, 'a taken index stays taken');
-    const idx = m.sp.cards.find((c) => m.sp.taken[c.idx] == null).idx;
+    const idx = sp.cards.find((c) => sp.taken[c.idx] == null).idx;
     assert.deepEqual(m.handle(pid, { t: 'g.choice', idx }), { ok: true });
     picked[pid] = idx;
   }
@@ -468,8 +468,8 @@ test('战术决策 E2E (co-op): identical cards are separate cards — one pick 
     const idx = m.sp.cards.find((c) => m.sp.taken[c.idx] == null).idx;
     assert.deepEqual(m.handle(pid, { t: 'g.choice', idx }), { ok: true });
     picked[pid] = idx;
-    assert.deepEqual(m.sp.taken[idx], pid, 'that index alone is taken');
-    assert.equal(Object.values(m.sp.taken).filter((x) => x === pid).length, 1, 'one card per pick');
+    assert.deepEqual(sp.taken[idx], pid, 'that index alone is taken');
+    assert.equal(Object.values(sp.taken).filter((x) => x === pid).length, 1, 'one card per pick');
     // 补给 is a team card: +2 free refreshes for every alive player, once — not once per identical card
     assert.deepEqual(freeNow().map((x, i) => x - before[i]), all.map(() => 2), `${pid}: one 补给 applied once`);
   }
@@ -534,7 +534,9 @@ test('战术决策 E2E (co-op 3): team cards reach every teammate (AI included),
   for (const ps of all) {
     const had = before.get(ps.playerId).items;
     const now = new Set(itemsOf(ps).map((p) => p.uid));
-    const fresh = itemsOf(ps).filter((p) => !had.has(p.uid));
+    // a strategy's 「进入休整期时」 item (昆图斯's R3 突变细胞 …) now comes at the prep start, after the draft (GitHub #851)
+    const bandItems = new Set((DATA.bands[ps.bandId]?.buffs || []).filter((x) => /^prep(aration)?_start_/.test(x.key)).map((x) => x.bbStr?.chess).filter(Boolean));
+    const fresh = itemsOf(ps).filter((p) => !had.has(p.uid) && !bandItems.has(p.id));
     // an identical normal pair merges into the 进阶 item (counts 2); an owned copy consumed by a merge counts −1
     const n = fresh.reduce((k, p) => k + (DATA.items[p.id].isGolden ? 2 : 1), 0) - [...had].filter((u) => !now.has(u)).length;
     assert.equal(n, 2, `${ps.playerId}: 列装 gives 2 items`);

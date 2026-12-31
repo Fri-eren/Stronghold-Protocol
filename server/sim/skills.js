@@ -328,7 +328,7 @@ export class SkillRuntime {
   gainSp(amount, reason = 'time', silent = false, { ignoreLock = false } = {}) {
     if (this.noSkill || this.kind === 'passive' || !(amount > 0)) return 0;
     if (this.active && this.isTimed && reason !== 'init' && !ignoreLock) return 0;
-    // 阻回 (the operators' 凋亡 burst, damage.js): "停止并阻止任意形式的技力回复" — no SP of any kind (time, attack, hurt, gifts)
+    // 阻回 (the operators' 凋亡 burst, attack/element.js): "停止并阻止任意形式的技力回复" — no SP of any kind (time, attack, hurt, gifts)
     if (reason !== 'init' && !ignoreLock && this.unit.s.flags.noSp) return 0;
     let cost = this.spCost;
     if (this.charges >= this.maxCharges && this.sp >= cost) return 0;
@@ -391,6 +391,15 @@ export class SkillRuntime {
       if (rate > 0) this.gainSp(rate * dt, 'time');
     }
     if (!u.canAct) return;
+    // PRTS 卫戍协议/帮助, removed 2026-03-14: 斩业星熊 S3 closes after half its duration
+    // when an enemy is in its running range. Use the manual close so the kit enters 临死模式.
+    if (this.rule === 'AUTO_STOP' && this.active && this.timeLeft < this.duration / 2 && !this._opCooling() && !u.s.flags.silence) {
+      if (this.battle.rangeChanged(u)) this.battle._refreshRange(u);
+      if (this.battle.anyEnemyInKeys(u.rangeKeys, u)) {
+        this.opReadyAt = this.battle.time + AUTO_OP_COOLDOWN;
+        this.end('manual');
+      }
+    }
     // a DEFAULT cast bound to an ally condition (塞雷娅 S1) replaces the attack about to be made: should the condition
     // have failed before that attack (the ally healed meanwhile), the cast is withdrawn — no heal mode stays behind
     if (this.pending && this.triggerAllies && this.rule !== 'SKILL_RANGE' && !this._allyTriggerSatisfied()) {
@@ -432,7 +441,8 @@ export class SkillRuntime {
     const tile = u.tileR * COLS + u.tileC;
     const ext = this.rule === 'ACTIVE_RANGE' && !this.spec.targeting?.noRangeExtend ? (u.s.baseRangeExtend || 0) : 0;
     if (!this._trigKeys || this._trigTile !== tile || this._trigDir !== u.dir || this._trigExt !== ext) {
-      this._trigKeys = absoluteRangeKeys(this.triggerGrid, u.tileR, u.tileC, u.dir, ext);
+      const grid = typeof this.triggerGrid === 'function' ? this.triggerGrid(this.battle, u) : this.triggerGrid;
+      this._trigKeys = absoluteRangeKeys(grid, u.tileR, u.tileC, u.dir, ext);
       this._trigSet = new Set(this._trigKeys);
       this._trigTile = tile;
       this._trigDir = u.dir;
@@ -489,6 +499,8 @@ export class SkillRuntime {
     const b = this.battle;
     const u = this.unit;
     if (b.rangeChanged(u)) b._refreshRange(u);
+    if (!range && !this.healSkill && u.profile?.attackRangeRadius > 0
+      && b.foesInColliderRadius(u.x, u.y, u.profile.attackRangeRadius).some(e => canTargetEnemy(u, e, u.profile))) return true;
     const keys = range || u.baseRangeKeys || u.rangeKeys;
     if (keys) {
       if (this.healSkill) return b.injuredAlliesInKeys(keys, u, !!u.profile?.heal?.elementHealRatio).length > 0

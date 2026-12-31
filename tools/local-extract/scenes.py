@@ -58,8 +58,8 @@ TEX_SUB = 'scene/tex'
 SCENE_VERSION = 1
 # Manifest `scene` record (kind Scene) of each scene/<stageId> group. scene.json `version` stays SCENE_VERSION so a
 # scene extracted before this still loads. setup / doctor compare this with expected.mjs and ask once when an
-# existing record is older (DESIGN §34.12). 3: emission maps are lossless too, so a version-2 extract (normal and
-# gloss only) is stale and that same prompt asks again. 4: remove exact redundant renderers (#684, §34.24).
+# existing record is older (DESIGN §54.12). 3: emission maps are lossless too, so a version-2 extract (normal and
+# gloss only) is stale and that same prompt asks again. 4: remove exact redundant renderers (#684, §54.24).
 SCENE_EXTRACT_VERSION = 4
 # display-space light value that a lightmap page's 1.0 stands for (decode_rgbm; scene.json lightRange, with
 # lightEncoding 'gamma'). The pages of the eleven scenes stay below 2.8.
@@ -80,7 +80,7 @@ ENV_RGBM = 5.0
 ENV_BLOCK_BYTES = {'ETC2_RGBA8': 16}
 HIDDEN_NAME = re.compile(r'^[A-Z_]+@\d+$')
 WATER_SHADERS = ('StylizedWater', 'StandardWater', 'DynamicWaterTile')
-# [ASSUMED] Maintainer decision, 2026-10-17 (#684, DESIGN §34.24): correct exact source-scene duplicates,
+# [ASSUMED] Maintainer decision, 2026-10-17 (#684, DESIGN §54.24): correct exact source-scene duplicates,
 # keeping the normal bake. This is an art correction, not an official visibility rule. In the official Android
 # 26-04-13-12-31-42_e9b560 m03 scene, renderers 2048 / 2193 are the same rock, one statically batched and one loose;
 # their world matrices are equal and baked/loose positions differ by at most 5.61e-7 tile. 1e-6 absolute (no relative
@@ -176,6 +176,11 @@ def drop_duplicate_renderers(renderers, log):
 
 def scene_bundle(stage_id):
     """Bundle path of a stage's scene, relative to an AB root (act1autochess_m01 → scenes/activities/act1autochess/…)."""
+    variant = re.fullmatch(r'(act\d+autochess_m\d+)_sub_\d+', stage_id)
+    if variant:
+        base = variant.group(1)
+        season = base.rsplit('_', 1)[0]
+        return f'battle/prefabs/levelprefabs/activities/{season}/level_{base}/level_{stage_id}/level_{stage_id}.ab'
     season = stage_id.rsplit('_', 1)[0]
     return f'scenes/activities/{season}/level_{stage_id}/level_{stage_id}.ab'
 
@@ -381,6 +386,20 @@ def export_scene(stage_id, deps, scene_path, ab_root, out_root, manifest, log, m
         return 0
     objects = {o.path_id: o for o in env.objects}
     scene_objs = list(objects.values())
+    # Level prefabs restore their baked renderer UV transforms at runtime through
+    # LightmapPrefab's m_RendererInfo rather than MeshRenderer's default fields.
+    prefab_lightmaps = {}
+    for obj in scene_objs:
+        if obj.type.name != 'MonoBehaviour':
+            continue
+        try:
+            tree = obj.read_typetree()
+        except Exception:
+            continue
+        for info in tree.get('m_RendererInfo', []):
+            ref = info.get('renderer', {})
+            if not ref.get('m_FileID') and ref.get('m_PathID') in objects:
+                prefab_lightmaps[ref['m_PathID']] = info
     light_bundle = scene_path.with_suffix('') / 'lightingdata.ab'
     extra = [light_bundle] if light_bundle.is_file() else []
     for dep in [*(Path(ab_root) / d for d in [*deps, *COMMON_DEPS]), *shader_deps]:
@@ -549,6 +568,11 @@ def export_scene(stage_id, deps, scene_path, ab_root, out_root, manifest, log, m
         so = r.m_LightmapTilingOffset
         st = (1.0, 1.0, 0.0, 0.0) if static else (so.x, so.y, so.z, so.w)
         lm = r.m_LightmapIndex if r.m_LightmapIndex < 65534 else -1
+        baked = prefab_lightmaps.get(o.path_id)
+        if baked is not None:
+            lm = baked.get('lightmapIndex', lm)
+            scale = baked.get('lightmapOffsetScale', {})
+            st = tuple(scale.get(k, default) for k, default in zip('xyzw', (1.0, 1.0, 0.0, 0.0)))
         luv = uv1 if uv1 else uv0
         try:
             draw_state = renderer_state(o.read_typetree(), go_layers[gid])

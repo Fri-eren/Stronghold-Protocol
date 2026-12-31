@@ -7,10 +7,11 @@
 import { hasTraitFor } from '../operatorTraits.js';
 import { ERR } from '../../../shared/constants.js';
 import { msg, dn } from '../../../shared/i18n.js';
-import { tileKey, parseKey, inField, canPlace, placeClass, freeSlot, pieceDir, parseDir, ownerRangeKeys } from '../board.js';
+import { tileKey, parseKey, inField, canPlace, placeClass, pieceDir, parseDir, ownerRangeKeys } from '../board.js';
 import { attackRangeGrid, loadoutRecord, resolveRecordLoadout } from '../../../shared/loadoutRecord.js';
 import { summonPlacementGrid } from '../../../shared/summonPlacement.js';
 import { OK, fail } from './common.js';
+import { assignBenchSlots, benchKind, benchCapacity, freeBenchIndex, separateBench } from '../../../shared/benchSlots.js';
 
 export class PlayerPlacement {
   /**
@@ -32,6 +33,25 @@ export class PlayerPlacement {
     }
     if (to.area === 'hand') {
       if (!Number.isInteger(to.idx) || to.idx < 0 || to.idx >= this.hand.length) return fail(ERR.BAD_TARGET);
+      if (to.benchSlot !== undefined) {
+        if (!Number.isInteger(to.benchSlot) || to.benchSlot < 0 || to.benchSlot >= benchCapacity(piece.kind)) return fail(ERR.BAD_TARGET);
+        assignBenchSlots(this.hand);
+        const sameRegion = this.hand.filter(p => p && benchKind(p) === benchKind(piece));
+        const occupant = sameRegion.find(p => p !== piece && p.benchSlot === to.benchSlot);
+        if (loc.area === 'hand') {
+          if (occupant) occupant.benchSlot = piece.benchSlot;
+          piece.benchSlot = to.benchSlot;
+          this.recompute();
+          return OK;
+        }
+        const result = this._moveToHand(loc, to.idx);
+        if (result.ok) {
+          if (occupant && this.hand.includes(occupant)) delete occupant.benchSlot;
+          piece.benchSlot = to.benchSlot;
+          this.recompute();
+        }
+        return result;
+      }
       return this._moveToHand(loc, to.idx);
     }
     return fail(ERR.BAD_TARGET);
@@ -181,7 +201,7 @@ export class PlayerPlacement {
       this.recompute();
       return OK;
     }
-    // hand/temp → board
+    // hand/temp → board: a chess swap reuses the source slot, even with a full bench (round53).
     if (!occ || occ.kind !== 'chess') {
       if (this.deployCount >= this.deployCap) return fail(ERR.BOARD_FULL);
     }
@@ -189,12 +209,15 @@ export class PlayerPlacement {
     if (occ) {
       this.board.delete(key);
       if (occ.kind === 'chess') {
+        // the displaced operator goes back to the bench: its summons are removed, not parked for it — only a
+        // deployment sends them (user feedback 2026-11-18)
         this.removeTokensOf(occ.uid);
         this._putBack(loc, occ);
       } else {
         this._returnToken(occ, loc);
       }
     }
+    delete piece.benchSlot;
     piece.dir = dir;
     this.board.set(key, piece);
     this.grantTokensFor(piece);
@@ -275,6 +298,7 @@ export class PlayerPlacement {
       this.board.set(key, one);
     } else {
       this._detach(loc);
+      delete piece.benchSlot;
       piece.count = 1;
       piece.dir = dir;
       this.board.set(key, piece);
@@ -286,6 +310,8 @@ export class PlayerPlacement {
   _moveToHand(loc, idx) {
     const piece = loc.piece;
     const occ = this.hand[idx];
+    if (separateBench(this.gd.raw) && loc.area !== 'hand' && (!occ || benchKind(occ) !== benchKind(piece))
+      && freeBenchIndex(this.hand, piece.kind) < 0 && !(loc.area === 'board' && this.hand.some(p => p?.kind === 'token' && p.ownerUid === piece.uid))) return fail(ERR.HAND_FULL);
     if (occ === piece) return OK;
     if (piece.kind === 'token') {
       if (loc.area !== 'board') {
@@ -318,13 +344,14 @@ export class PlayerPlacement {
         this.removeTokensOf(piece.uid);
         this.grantTokensFor(occ);
       } else {
-        let j = freeSlot(this.hand);
+        let j = freeBenchIndex(this.hand, piece.kind);
         if (j < 0) j = this.hand.findIndex(ownStack);
         if (j < 0) return fail(ERR.HAND_FULL);
         this.board.delete(loc.key);
         this.removeTokensOf(piece.uid);
         this.hand[j] = piece;
       }
+      // the withdrawn operator takes no summon card with it: only a deployment sends one (user feedback 2026-11-18)
       this.recompute();
       return OK;
     }

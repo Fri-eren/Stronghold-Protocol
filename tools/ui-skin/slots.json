@@ -1,0 +1,67 @@
+{
+ "hub.bg": {
+  "sel": ".lobby-hub",
+  "prop": "background-image",
+  "fit": "cover"
+ },
+ "hub.glow": {
+  "sel": ".hub-bg__glow",
+  "prop": "background-image",
+  "fit": "contain"
+ },
+ "hub.ship": {
+  "sel": ".hub-bg__ship",
+  "prop": "background-image",
+  "fit": "contain"
+ },
+ "hub.grid": {
+  "sel": ".hub-bg__grid",
+  "prop": "background-image",
+  "fit": "cover"
+ },
+ "hub.mark": {
+  "sel": ".hub-center__mark",
+  "prop": "background-image",
+  "fit": "contain"
+ },
+ "hub.logo": {
+  "sel": ".hub-center__logo",
+  "prop": "background-image",
+  "fit": "contain"
+ },
+ "hub.entry": {
+  "sel": ".hub-entry",
+  "prop": "background-image",
+  "fit": "cover"
+ },
+ "hub.entry.icon": {
+  "sel": ".hub-entry__icon",
+  "prop": "background-image",
+  "fit": "contain"
+ },
+ "hub.plate": {
+  "sel": ".hub-plate",
+  "prop": "background-image",
+  "fit": "cover"
+ },
+ "hub.ach": {
+  "sel": ".hub-ach",
+  "prop": "background-image",
+  "fit": "cover"
+ },
+ "hub.tile": {
+  "sel": ".hub-tile",
+  "prop": "background-image",
+  "fit": "cover"
+ },
+ "pcard": {
+  "sel": ".pcard",
+  "prop": "background-image",
+  "fit": "cover"
+ },
+ "tips": {
+  "sel": ".tips",
+  "prop": "background-image",
+  "fit": "cover"
+ }
+}

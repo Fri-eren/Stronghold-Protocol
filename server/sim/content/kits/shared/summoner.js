@@ -18,9 +18,12 @@
 // - the battle start deploys every placed piece for free without touching the holding (the engine's initial deployment);
 // - a piece that leaves the field — knocked out, recalled, absorbed, withdrawn with its owner — comes back on its own tile
 //   once "满足条件": its owner on the field [ASSUMED: as in the base game, a summon is deployed only while its owner
-//   stands], its redeploy time (the token's respawnTime) passed since it left, one held (used up), fewer than
-//   `maxDeployed` of the owner's pieces standing ("最多同时部署3个") and its DP cost paid [ASSUMED: "满足条件" = what a manual
-//   deployment needs; the pieces of 夜莺 / 鸿雪 / 凯尔希 pay too];
+//   stands], one held (used up), fewer than `maxDeployed` of the owner's pieces standing ("最多同时部署3个") and its DP
+//   cost paid [ASSUMED: "满足条件" = what a manual deployment needs; the pieces of 夜莺 / 鸿雪 / 凯尔希 pay too]. 立即 is the
+//   mode's own word: a piece that left ON ITS OWN (killed, or withdrawn with its owner) redeploys as soon as those conditions
+//   hold, without waiting the token's redeploy time (data respawnTime; 2026-10-28, the same reading as op-ironmn.js
+//   deviceReturn — a 45–115 s battle would otherwise keep a 10–20 s piece off the field). A piece a KIT consumed (令's
+//   弦惊 absorb, 回收, 吸收) keeps its redeploy time: that window belongs to the kit's own mechanic;
 // - the owner leaving (knocked out or withdrawn) takes its standing pieces off the field with it (KillTokens — withdrawn
 //   here, no knock-down: 'retreat' [ASSUMED]); they wait for its next deployment like any piece that left.
 // `onLeave(piece, kind, ctx)` tells the kit why a piece left: 'killed', 'recall', 'absorb' (令's 弦惊 merge), 'owner' (with
@@ -155,7 +158,13 @@ export function summonDeck(battle, owner, { tokenIds, charge, start = 0, cap, ma
       const kind = t.mem.deckLeave ?? (ctx.reason === 'killed' ? 'killed' : ctx.reason);
       t.mem.deckLeave = null;
       t.removed = false;
-      t.mem.deckReadyAt = battle.time + Math.max(0, num(t.base.respawnTime));
+      // 立即: 卫戍协议's summon rule (PRTS 卫戍协议/帮助 §作战阶段 "若战场区初始部署有召唤物，若召唤物在战斗期间退场，
+      // 将在满足条件后立即原地再部署1个") redeploys a piece that left the field on its own — killed, or withdrawn with its
+      // owner — as soon as the other conditions hold, without waiting its data redeploy time (respawnTime; same reading as
+      // op-ironmn.js deviceReturn, 2026-10-28). A piece a KIT consumed (令's 弦惊 absorb, 回收) keeps its redeploy time:
+      // that window is the kit's own mechanic (the absorbed piece must not pop straight back onto the survivor's range).
+      const immediate = kind === 'killed' || kind === 'owner';
+      t.mem.deckReadyAt = battle.time + (immediate ? 0 : Math.max(0, num(t.base.respawnTime)));
       if (onLeave) battle._safe(() => onLeave(t, kind, ctx), 'summonDeck.onLeave', t);
       waitAndReturn(t);
     }, { owner: t, priority: -10 });

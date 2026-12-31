@@ -15,7 +15,7 @@ function py(code) {
   return JSON.parse(r.stdout);
 }
 
-test('operator plan names only exact base/E2 sprites and default battle Front/Back groups', () => {
+test('operator plan names only exact base/E2 sprites and default battle Front/Back groups', { skip: !PY && 'needs Python' }, () => {
   const [job] = py(`print(json.dumps(op.plan(['char_9001_test', '../char_9002_bad', 'char_x_custom', 'char_9001_test'])))`);
   assert.equal(job.bundle, 'chararts/char_9001_test.ab');
   assert.equal(job.prefab, '/char_9001_test/defaultskin.prefab');
@@ -26,21 +26,23 @@ test('operator plan names only exact base/E2 sprites and default battle Front/Ba
   assert.deepEqual(selected, [true, false, ['char_9001_test']]);
 });
 
-test('operator planner independently caps distinct operators, rather than duplicate requests', () => {
+test('operator planner independently caps distinct operators, rather than duplicate requests', { skip: !PY && 'needs Python' }, () => {
   const got = py(`ids=[f'char_{10000+i}_test' for i in range(600)]
 print(json.dumps([j['id'] for j in op.plan(list(reversed(ids))+ids)]))`);
   assert.deepEqual(got, Array.from({ length: 256 }, (_, i) => `char_${10000 + i}_test`));
 });
 
-test('full extraction needs --plugin-art; explicit --only plugin-art also authorizes the local art job', t => {
+test('full extraction needs --plugin-art; explicit --only plugin-art also authorizes the local art job', { skip: !PY && 'needs Python' }, t => {
   const f = fxFixture(t);
   const got = py(`from pathlib import Path
 import contextlib,io
 root=Path(${JSON.stringify(f.root)})
+(root/'ui'/'autochess').mkdir(parents=True)
 ex.export_bundle=lambda *a: 0
 ex.export_enemy_spines=lambda *a: 0
 ex.export_token_spines=lambda *a: 0
 ex.export_scenes=lambda *a: 0
+ex.versions.export=lambda *a: 0
 ex.fx.export_fx=lambda *a,**k: 0
 calls=[]
 op.references=lambda *a: ['char_9001_test']
@@ -57,7 +59,7 @@ print(json.dumps(results))`);
   assert.deepEqual(got, [[], [['char_9001_test']], [['char_9001_test']], []]);
 });
 
-test('sprite read, decode and save failures do not skip later requested operators in a bundle', t => {
+test('sprite read, decode and save failures do not skip later requested operators in a bundle', { skip: !PY && 'needs Python' }, t => {
   const f = fxFixture(t);
   const got = py(`from pathlib import Path
 from types import SimpleNamespace as NS
@@ -96,7 +98,7 @@ print(json.dumps(results))`);
   assert.deepEqual(got, Array.from({ length: 6 }, () => ({ files: 1, good: true, bad: false, warnings: 1 })));
 });
 
-test('partial manifest merge preserves other operators, old pictures, and unextracted battle directions', () => {
+test('partial manifest merge preserves other operators, old pictures, and unextracted battle directions', { skip: !PY && 'needs Python' }, () => {
   const got = py(`old={'char_9001_test': {'avatar':'old', 'portrait':'keep', 'spine': {'front': {'skel':'old'}, 'back': {'skel':'keep'}}}, 'char_9002_test': {'avatar':'keep'}}
 new={'char_9001_test': {'avatar':'new', 'spine': {'front': {'skel':'new'}}}}
 print(json.dumps({'merged':op.merge_chars(old,new),'old':old,'groups':ex.merge_manifest({'other':{'a':1},'char/avatar/char_9002_test':{'b':2}},{'char/avatar/char_9001_test':{'c':3}}, {'char/avatar/char_9001_test'})}))`);
@@ -108,7 +110,7 @@ print(json.dumps({'merged':op.merge_chars(old,new),'old':old,'groups':ex.merge_m
   assert.equal(Object.keys(got.groups).length, 3);
 });
 
-test('exporter writes only requested sprites and passes both complete model groups through the existing exporter', t => {
+test('exporter writes only requested sprites and passes both complete model groups through the existing exporter', { skip: !PY && 'needs Python' }, t => {
   const f = fxFixture(t);
   const got = py(`from pathlib import Path
 from types import SimpleNamespace as NS
@@ -151,13 +153,16 @@ print(json.dumps({'chars':chars,'count':n,'calls':calls,'files':sorted(str(p.rel
   assert.ok(got.files.every(p => !p.includes('skin') && !p.includes('other')));
 });
 
-test('Spine metadata bridge parses original synthetic skeletons with existing animation roles', t => {
+test('Spine metadata bridge reads animation roles and the atlas alpha mode', t => {
   const f = fxFixture(t);
   f.put('unit.skel', skel({ animations: { Idle: [], Attack: [['OnAttack', 0.5]] } }));
-  const r = spawnSync(process.execPath, ['tools/local-extract/plugin-art.mjs', '--spine', path.join(f.root, 'unit.skel')], { encoding: 'utf8' });
-  assert.equal(r.status, 0, r.stderr);
-  const meta = JSON.parse(r.stdout);
-  assert.equal(meta.pma, true);
-  assert.equal(meta.anims.idle, 'Idle');
-  assert.equal(meta.anims.attack.loop, 'Attack');
+  for (const pma of [false, true]) {
+    f.put('unit.atlas', 'page.png\nsize: 1,1\n' + (pma ? 'pma: true\n' : ''));
+    const r = spawnSync(process.execPath, ['tools/local-extract/plugin-art.mjs', '--spine', path.join(f.root, 'unit.skel')], { encoding: 'utf8' });
+    assert.equal(r.status, 0, r.stderr);
+    const meta = JSON.parse(r.stdout);
+    assert.equal(meta.pma, pma);
+    assert.equal(meta.anims.idle, 'Idle');
+    assert.equal(meta.anims.attack.loop, 'Attack');
+  }
 });

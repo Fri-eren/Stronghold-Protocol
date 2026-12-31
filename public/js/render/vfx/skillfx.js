@@ -22,6 +22,8 @@
 //   s.auraHit(v, claimed)        b.ev 'dmg' (HP) no attack owns: a hit of an enemy aura's tick of this frame (true: drawn)
 //   s.bindsReached(src, proj)    a skill binding of the shooter's places the projectile's reached effects (FxWiring._arrive)
 //   s.keys(views)                every key to preload; s.clear()
+//   s.warmFlight(skillId)        warm a skill's flying prefab before its first flight (when the unit's record resolves
+//                                and at its skill's start: the first wave comes in the cast's own frame)
 //
 // What plays when (skills.js header for the roles and signals):
 //   * ['skill', id, 1]: `start` and `range` play on the owner, `loop` starts (hold 'skill': it stops on ['skill', id, 0],
@@ -75,7 +77,10 @@
 //       (4) a cast-flash fx tagged with the skill on the owner while its official skill loops play;
 //       (5) FX_COVER (skills.js): a kind the skill's official effects stand for, while the skill lasts (_lasts: on, its
 //           activation frame, COVER_AFTER_S after its end, or a binding of the owner still held) and its plan's
-//           effects are installed — the client shows the skill's own effects there and no such cue (audit R11);
+//           effects are installed — the client shows the skill's own effects there and no such cue (audit R11); for an
+//           enemy, ENEMY_FX_COVER by unit and prefabKey while that skill's window is open and shows its effects
+//           (_ewinDraws; 盐风主教昆图斯's 【大潮】: its attack's cast / range rows are the wave, no generic 'tide' zone over
+//           them; 0.3.2);
 //       (6) a summon's arrival ('summon' archetypes; a token's arrival burst) on a unit whose official birth effect
 //           FxWiring.deploy drew in that frame (the burst only with the unit's own birth effect): it would repeat it.
 //     FX_BINDINGS entries marked `during` bind only while the skill lasts; an entry with owner 'skill' (the fx names no
@@ -87,9 +92,10 @@
 
 import {
   planFor, skillPlan, attackFx as planAttack, slotKey, planKeys, chargeKeys, chargeStep, skillProjectile, targetsOf, buffDuration,
-  eventNum, FX_BINDINGS, bindingEffects, bindingKeys, lifeOf, COND_BUFFS, condState, BOUND_BY_SKILL, coverOf,
+  eventNum, FX_BINDINGS, bindingEffects, bindingKeys, lifeOf, COND_BUFFS, condState, BOUND_BY_SKILL, coverOf, enemyCoverOf,
   ENEMY_FX_BINDINGS, ENEMY_FX_KINDS, OWNER_NEAR, auraTargets, enemyBindingKeys, modeLoopKeys,
 } from './skills.js';
+import { projectileParts } from './flight.js';
 import { fxSpec } from '../fx/kinds.js';
 import { UF, ANIM } from '../../../../shared/constants.js';
 
@@ -97,8 +103,9 @@ import { UF, ANIM } from '../../../../shared/constants.js';
 export const SKILL_CAST_S = 0.6;
 /**
  * Battle seconds after a skill's end in which a kit fx still belongs to it (FX_COVER, FX_BINDINGS `during`): an instant
- * skill's kit lands its blast or shells a moment after the 0 (蕾缪安 S3's last shells 0.3–0.7 s, 溯光星源 S2's link
- * 0.1 s in the audit) [ASSUMED].
+ * skill's kit lands its blast or shells a moment after the 0 (溯光星源 S2's link 0.1 s in the audit) [ASSUMED]. 蕾缪安
+ * S3's shells land up to 0.3 s × the locks (1.5 s with 5, 9.9 s with all 33) after the end — its `bombard` binding
+ * carries its own `after` (skills.js), so the 1 s here is never what ends her bombardment's official explosion.
  */
 export const COVER_AFTER_S = 1;
 /** Kit fx kinds of a token's arrival (server/sim/content/tokens.js burst(), 沙之碑): its own birth effect is that look. */
@@ -119,6 +126,12 @@ const DIRS = ['UP', 'RIGHT', 'DOWN', 'LEFT'];
 const CAST_START = new Set([0, 2]);
 /** Battle seconds an enemy's skill window outlasts its start before the snapshot's anim may end it (the sim's 0.5 s). */
 const ENEMY_GRACE = 0.3;
+/**
+ * 蕾缪安 S3 lock crosshairs (FX_BINDINGS hold 'lock', as render/fx/locks.js draws its reticles): how long (game s) one
+ * outlives its shooter's skill and her last lock / shell / bombard, how near a shell's spot is to its lock (fx
+ * 'bombardShell'), and the most kept at once.
+ */
+const LOCK_T = 5, LOCK_SHELL_NEAR = 3, MAX_LOCKS = 48;
 /**
  * Battle seconds an aura's looping buff effect stays on a unit after the last tick that hurt it (鼎沸's
  * enemy_cjhot_debuff: the client keeps it while the unit is in the aura — its ticks come every second) [ASSUMED].
@@ -203,6 +216,9 @@ export class SkillFx {
     this.units = new Map();    // battle id → unit record | null (nothing official to play)
     this.tloops = new Map();   // `${target id}|${key}` → { h, until, U, tgt, bySkill } (skills.js targetsOf `hit`)
     this.marks = [];           // FX_BINDINGS reached effects: { owner, r, c, until, h, cover }
+    this.locks = [];           // FX_BINDINGS hold 'lock' crosshairs: { src, tv, x, y, shell, idle, hs }
+    this.flights = [];         // FX_BINDINGS `fly` projectiles in the air: { U, view, h, x0, y0, x1, y1, dur, t, keys, holdS }
+    this.flightNow = 0;        // ofx.time of the last flight step (_lockOn)
     this.born = new Map();     // unit id → { frame, own } of its official birth effect (deployed: FxWiring.deploy's key)
     this.frame = 0;            // FxWiring.tick counts frames: events of one frame share a value
     this.sweep = 0;
@@ -239,6 +255,8 @@ export class SkillFx {
         if (r && (r.plan || r.charge || r.enemy.length)) U = this._record(id, r, rec);
       }
       this.units.set(id, U);
+      // its view just appeared: warm the flying prefab of its skill now, seconds before that skill can be cast
+      if (U) this.warmFlight(U.skillId);
     }
     if (U) U.v = v;
     return U;
@@ -379,6 +397,8 @@ export class SkillFx {
   /** b.ev ['skill', id, on] (module header). Returns true when the official layer shows this skill. */
   skill(v, on) {
     const U = this.of(v);
+    // the latest point that is still before the wave: its first flight comes in this very cast's frame (warmFlight)
+    if (on) this.warmFlight(U?.skillId);
     if (!U || !U.plan) return false;
     const live = this.active();
     if (U.plan.kind === 'passive') {
@@ -567,11 +587,14 @@ export class SkillFx {
     return U.planOk;
   }
 
-  /** A kit fx of the unit belongs to its skill (rule 5, `during` bindings): on, its activation frame, just ended, or held. */
-  _lasts(U) {
+  /**
+   * A kit fx of the unit belongs to its skill (rule 5, `during` bindings): on, its activation frame, just ended, or held.
+   * `after` (a binding's own window) replaces COVER_AFTER_S — 蕾缪安 S3's shells keep landing for up to 10 s after the end.
+   */
+  _lasts(U, after = COVER_AFTER_S) {
     if (!U || !U.plan) return false;
     const now = this.w.ofx.time;
-    return this._on(U) || U.startFrame === this.frame || now - U.offAt <= COVER_AFTER_S || this.marks.some((m) => m.owner === U.id && m.until > now);
+    return this._on(U) || U.startFrame === this.frame || now - U.offAt <= after || this.marks.some((m) => m.owner === U.id && m.until > now);
   }
 
   /**
@@ -865,6 +888,7 @@ export class SkillFx {
 
   /** Once per frame, after the views took the frame's sample (module header). */
   sync(views) {
+    this._flights();
     const active = this.active();
     const tier = this.w.ofx.tier;
     if (this.tier === null) { this.tier = tier; this.wasActive = active; }   // the first frame: nothing was cleared
@@ -881,6 +905,9 @@ export class SkillFx {
       this.tloops.clear();
       for (const t of this.aloops.values()) t.h.stop();
       this.aloops.clear();
+      // the held crosshairs too (PR #862 review): their handles died with the effects, a later lock starts afresh
+      for (const L of this.locks) this._endLock(L);
+      this.locks.length = 0;
       this.tier = tier;
       this.wasActive = active;
     }
@@ -958,6 +985,7 @@ export class SkillFx {
       if (!tv || tv.destroyed || tv.alive === false || now >= t.until || !t.h.alive) { t.h.stop(); this.aloops.delete(slot); }
     }
     if (this.marks.length) this.marks = this.marks.filter((m) => m.until > now);
+    if (this.locks.length) this._syncLocks(now);
   }
 
   /**
@@ -992,10 +1020,14 @@ export class SkillFx {
   simFx(kind, x, y, extra) {
     if (!this.active() || !extra || typeof extra !== 'object' || typeof kind !== 'string') return false;
     const now = this.w.ofx.time;
+    // a flown projectile's end (a FX_BINDINGS `fly` binding's kit: the bolt burst or left the map)
+    if (kind === 'flightEnd') return this._endFlights(extra.key);
     // a skill start cast with every charge stored (the kit's `charged`: 卡涅利安) — the `[eff_cond]` state (_cond)
     if (extra.charged === true && extra.id != null) { const C = this.units.get(extra.id); if (C) C.charged = true; }
     // (0) an enemy's area: its zone's official prefabs at the fx's point, an aura tick its talent loops stand for
     if (this._enemyFx(kind, x, y, extra)) return true;
+    // a shell of a lock binding's shooter takes its lock; its landing ends it (the kit's fx, drawn as before)
+    if ((kind === 'bombardShell' || kind === 'bombard') && this.locks.length) this._lockShell(kind, x, y, extra);
     // (1) explicit bindings and what they cover
     for (const m of this.marks) {
       if (m.until > now && m.cover.includes(kind) && extra.id === m.owner && Math.round(y) === m.r && Math.round(x) === m.c) return true;
@@ -1003,7 +1035,7 @@ export class SkillFx {
     for (const field of ['src', 'id']) {
       const U = extra[field] != null ? this.units.get(extra[field]) : null;
       const bind = U ? FX_BINDINGS[U.skillId]?.[kind] : null;
-      if (bind && bind.owner === field && (!bind.during || this._lasts(U))) return bind.attack ? this._boundAttack(U, bind) : this._bound(U, bind, x, y, extra);
+      if (bind && bind.owner === field && (!bind.during || this._lasts(U, bind.after))) return bind.attack ? this._boundAttack(U, bind) : this._bound(U, bind, x, y, extra);
     }
     // a binding whose fx names no owner: the unit whose skill of that id lasts
     for (const sid of BOUND_BY_SKILL[kind] || []) {
@@ -1049,21 +1081,40 @@ export class SkillFx {
     return drew;
   }
 
-  /** (5) FX_COVER: the fx's owner (`src`, else `id`) has a skill that covers this kind, lasting, with its effects installed. */
+  /**
+   * (5) FX_COVER: the fx's owner (`src`, else `id`) has a skill that covers this kind, lasting, with its effects installed
+   * — or, an enemy, a skill window open that shows its effects (_ewinDraws) and covers it (ENEMY_FX_COVER).
+   */
   _covered(kind, extra) {
     for (const field of ['src', 'id']) {
       const U = extra[field] != null ? this.units.get(extra[field]) : null;
       if (U && U.v && coverOf(U.skillId, kind) && this._lasts(U) && this._planDrawn(U)) return true;
+      if (U && U.v && U.ewin && enemyCoverOf(U.key, U.ewin.plan?.skillId, kind) && this._ewinDraws(U.ewin)) return true;
     }
     return false;
   }
 
   /**
+   * An enemy's skill window shows the skill's official effects: its start / range / loop rows drew, or — an
+   * attack-rooted skill (盐风主教昆图斯's 【大潮】 / 【崩坍】) — its attack's cast / range rows are installed: they play at the
+   * next sync (sync: `win.shown`), or with the enemy's attack in the window.
+   */
+  _ewinDraws(win) {
+    if (win.draws) return true;
+    const a = win.plan?.attacks?.[0];
+    return !!a && [...a.cast, ...a.range].some((e) => this.w.ofx.lib.has(e.key));
+  }
+
+  /**
    * An FX_BINDINGS entry: the projectile's reached effects (or its keys) where the fx happens, held as the binding
-   * says; a binding's own `keys` at 'target' once on the unit the fx names.
+   * says; a binding's own `keys` at 'target' once on the unit the fx names. `loaded` bindings need the prefab itself
+   * (not just its file): one still loading is placed by index.json's summary and draws nothing until it arrives, so an
+   * instant fx bound to it would show its damage with no look at all (蕾缪安 S3's bombard) — the procedural one stays
+   * until the prefab is there.
    */
   _bound(U, bind, x, y, extra) {
-    const keys = bindingEffects(this.w.idx, bind).filter((k) => this.w.ofx.lib.has(k));
+    if (bind.fly && bind.projectile) return this._flightBinding(U, bind, x, y, extra);
+    const keys = bindingEffects(this.w.idx, bind).filter((k) => this.w.ofx.lib.has(k) && (!bind.loaded || this.w.ofx.lib.def(k)));
     if (!keys.length) return false;
     if (bind.at === 'target') {
       // once on the unit the fx names (泡泡's attacker, 归溟幽灵鲨 S1's ally), else where it happens; turned by the owner's side
@@ -1079,6 +1130,7 @@ export class SkillFx {
       for (const k of keys) if (this.w.playOn(k, at, { important: true })) drew = true;
       return drew;
     }
+    if (bind.hold === 'lock') return this._lockOn(U, keys, at, tv, x, y);
     const bb = U.srec?.bb || {};
     const fxS = Number(extra.duration ?? extra.dur ?? extra.hold);
     const holdS = bind.hold === 'fx' ? (fxS > 0 ? fxS : bind.holdS || SKILL_CAST_S)
@@ -1093,6 +1145,189 @@ export class SkillFx {
     }
     return drew;
   }
+
+  /** The flying effect of a `fly` binding's projectile (`projectileParts(proj).main`, flight.js), or null. */
+  _flightMain(bind) {
+    const proj = bind?.projectile ? this.w.idx?.projectiles?.[lc(bind.projectile)] : null;
+    return proj ? projectileParts(proj).main : null;
+  }
+
+  /**
+   * Warm a skill's flying prefab before its first flight: a wave starts in the same frame as the cast (塔露拉 S3's first
+   * 簇火 comes out of the skill's onStart), so a load started by that first flight event can never be in time — the
+   * prefab has to be compiled while the unit is merely standing there. Called when a unit's record resolves (its view
+   * appeared: a deploy, a reconnect, the battle's start) and again at its skill's start; a prefab already compiled or
+   * not installed costs nothing. Returns the keys warmed.
+   */
+  warmFlight(skillId) {
+    const binds = FX_BINDINGS[lc(skillId)];
+    const lib = this.w.ofx?.lib;
+    if (!binds || typeof lib?.preload !== 'function') return 0;
+    const keys = [];
+    for (const bind of Object.values(binds)) {
+      if (!bind?.fly || !bind.projectile) continue;
+      const main = this._flightMain(bind);
+      if (main && lib.has(main) && !lib.def(main)) keys.push(main);
+    }
+    if (!keys.length) return 0;
+    lib.preload(keys, { half: this.w.ofx.lite }).then(() => this.w.ofx.warm?.(keys), () => {});
+    return keys.length;
+  }
+
+  /**
+   * The board height under a flying effect: the same tile height a kit fx's point uses (_ground), so the official
+   * 簇火 trail rides over high ground instead of sinking into it at z = 0.
+   */
+  _flightHeight(x, y) {
+    const hAt = this.w.ofx.ctx?.heightAt;
+    const h = typeof hAt === 'function' && Number.isFinite(x) && Number.isFinite(y) ? Number(hAt(Math.round(y), Math.round(x))) : NaN;
+    return Number.isFinite(h) ? Math.max(0, h) : 0;
+  }
+
+  /**
+   * A binding that flies its projectile (`fly` + `projectile`): the projectile's flying effect
+   * (`projectileParts(proj).main`) follows a synthetic view from the fx's start point (`extra.fx0` / `extra.fy0`) to
+   * where it happens, stepped by `_flights` every frame — a real flight instead of a row of stills. Its `keys` (if the
+   * binding names any) play where it lands; a binding with none only flies (its explosion is another fx's binding).
+   * A prefab that is not compiled yet starts pending (below), so the official trail is never dropped for a load.
+   */
+  _flightBinding(U, bind, x, y, extra) {
+    const main = this._flightMain(bind);
+    // not installed at all (no extraction, a missing prefab file in the list): the procedural bolt stands in, one per
+    // flight event (render/fx/simfx.js _oxiBolt) — the fallback the kit always keeps when 官方特效 is off
+    if (!main || !this.w.ofx.lib.has(main)) return false;
+    // A listed prefab whose descriptor is not compiled yet is *loading*, not missing: the flight starts pending
+    // (FxWiring.playOn -> OfficialFx.spawn places it by index.json's summary and starts it the moment the load lands —
+    // an `important` spawn never times out) instead of handing the whole wave to the procedural bolt. The old guard
+    // returned false here and only warmed the next flight, so the wave a skill fires in its cast's own frame (塔露拉
+    // S3's onStart) always fell back — the 2026-11-18 report. The flight runs for up to ~17 s (39 tiles at the kit's
+    // 2.3 tiles/s), so the trail takes over mid-line at worst; warmFlight has usually compiled it long before.
+    // A prefab whose load already failed is missing (`defs` holds null): the bolt stays.
+    if (!this.w.ofx.lib.def(main)) {
+      if (this.w.ofx.lib.defs?.has(main)) return false;
+      // the load started here still helps when something skipped the battle's own preload (a unit deployed before the
+      // effect files were listed); preload, not load: the trail's textures are what make it visible
+      this.w.ofx.lib.preload([main], { half: this.w.ofx.lite }).then(() => this.w.ofx.warm?.([main]), () => {});
+    }
+    const x0 = Number(extra?.fx0), y0 = Number(extra?.fy0);
+    const view = { id: 'fx:flight', x: Number.isFinite(x0) ? x0 : x, y: Number.isFinite(y0) ? y0 : y, z: 0 };
+    view.z = this._flightHeight(view.x, view.y);
+    // The trail must face its travel vector in field coordinates, including on the mirrored half.
+    const yaw = Math.atan2(y - view.y, x - view.x);
+    const h = this.w.playOn(main, view, { yaw, loop: true, stick: true, important: true });
+    if (!h) return false;
+    const dur = Math.max(0.05, Number(extra?.dur) > 0 ? Number(extra.dur) : Math.hypot(x - view.x, y - view.y) / 2.3);
+    this.flights.push({
+      U, view, h, x0: view.x, y0: view.y, x1: x, y1: y, dur, t: 0, key: extra?.key ?? null,
+      keys: bindingEffects(this.w.idx, bind), holdS: bind.holdS || SKILL_CAST_S, cover: bind.cover || [],
+    });
+    return true;
+  }
+
+  /** The flights of `_flightBinding`: each frame the view moves along its line; on arrival the flying effect stops. */
+  _flights() {
+    if (!this.flights.length) return;
+    const now = this.w.ofx.time;
+    const dt = Math.max(0, Math.min(0.1, now - this.flightNow));
+    this.flightNow = now;
+    if (!this.active()) { this.clearFlights(); return; }
+    for (let i = this.flights.length - 1; i >= 0; i--) {
+      const f = this.flights[i];
+      f.t += dt;
+      const k = Math.min(1, f.t / f.dur);
+      f.view.x = f.x0 + (f.x1 - f.x0) * k;
+      f.view.y = f.y0 + (f.y1 - f.y0) * k;
+      f.view.z = this._flightHeight(f.view.x, f.view.y);
+      if (k < 1) continue;
+      this.flights.splice(i, 1);
+      try { f.h.stop(); } catch { /* already gone */ }
+      for (const key of f.keys) {
+        const hh = this.w.playOn(key, { id: 'fx:point', x: f.x1, y: f.y1, z: 0 }, { important: true });
+        if (hh) this.marks.push({ owner: f.U?.id ?? null, r: Math.round(f.y1), c: Math.round(f.x1), until: now + f.holdS, h: hh, cover: f.cover });
+      }
+    }
+  }
+
+  /** A kit's `flightEnd` (the bolt burst or left the map): stop that flight where it is. */
+  _endFlights(key) {
+    if (!key) return false;
+    let hit = false;
+    for (let i = this.flights.length - 1; i >= 0; i--) {
+      const f = this.flights[i];
+      if (f.key !== key) continue;
+      this.flights.splice(i, 1);
+      try { f.h.stop(); } catch { /* already gone */ }
+      hit = true;
+    }
+    return hit;
+  }
+
+  /** Stop every flight in the air (a tier switch, a clear). */
+  clearFlights() {
+    for (const f of this.flights) { try { f.h.stop(); } catch { /* already gone */ } }
+    this.flights = [];
+  }
+
+  /**
+   * A lock mark's crosshair (hold 'lock': 蕾缪安 S3): it keeps to the locked enemy while it stands and stays
+   * at its last spot once it is gone (the kit's markOf: the shell falls there), until the shell fired at it lands
+   * (_lockShell), else LOCK_T s after her skill and her last lock / shell; her knock-out takes the locks no shell took.
+   */
+  _lockOn(U, keys, at, tv, x, y) {
+    const hs = [];
+    for (const k of keys) {
+      const h = this.w.playOn(k, at, { loop: true, important: true, stick: !!tv });
+      if (h) hs.push(h);
+    }
+    if (!hs.length) return false;
+    const now = this.w.ofx.time;
+    for (const L of this.locks) if (L.src === U.id) L.idle = now;
+    this.locks.push({ src: U.id, tv, x, y, shell: null, idle: now, hs });
+    if (this.locks.length > MAX_LOCKS) this._endLock(this.locks.shift());
+    return true;
+  }
+
+  /**
+   * fx 'bombardShell' / 'bombard' (id = the shooter): a shell takes her free lock nearest its spot (the sim's spot is
+   * the mark ± emit_offset); its landing ends the lock that shell took — the one nearest the spot, else a lock no shell
+   * took within its blast (render/fx/projectiles.js _landed).
+   */
+  _lockShell(kind, x, y, extra) {
+    const src = extra.id ?? extra.src;
+    if (src == null || !Number.isFinite(x) || !Number.isFinite(y)) return;
+    const now = this.w.ofx.time;
+    let best = -1, bd = Infinity;
+    for (let i = 0; i < this.locks.length; i++) {
+      const L = this.locks[i];
+      if (L.src !== src) continue;
+      L.idle = now;
+      if (kind === 'bombardShell' && L.shell) continue;
+      const d = L.shell ? Math.hypot(L.shell.x - x, L.shell.y - y) : Math.hypot(L.x - x, L.y - y) + (kind === 'bombard' ? 0.5 : 0);
+      if (d < bd) { bd = d; best = i; }
+    }
+    if (best < 0) return;
+    if (kind === 'bombardShell') { if (bd <= LOCK_SHELL_NEAR) this.locks[best].shell = { x, y }; return; }
+    const r = Number(extra.r ?? extra.radius);
+    if (bd <= (r > 0 ? r : 1) + 1.5) this._endLock(this.locks.splice(best, 1)[0]);
+  }
+
+  /** Once per frame: the crosshairs follow their standing enemies; those whose shell will not come go. */
+  _syncLocks(now) {
+    let w = 0;
+    for (const L of this.locks) {
+      const tv = L.tv;
+      if (tv && !tv.destroyed && tv.alive !== false) { L.x = tv.x; L.y = tv.y; }
+      const U = this.units.get(L.src);
+      const sv = U?.v;
+      if (U && this._on(U)) L.idle = now;
+      const gone = !L.shell && (!sv || sv.destroyed || sv.alive === false);
+      if (gone || now - L.idle >= LOCK_T || !L.hs.some((h) => h.alive)) { this._endLock(L); continue; }
+      this.locks[w++] = L;
+    }
+    this.locks.length = w;
+  }
+
+  _endLock(L) { for (const h of L.hs) h.stop(); }
 
   /**
    * Whether a skill binding of the shooter's places projectile `proj`'s reached effects (FX_BINDINGS `projectile` at
@@ -1335,7 +1570,10 @@ export class SkillFx {
   clear() {
     this.units.clear();
     this.tloops.clear();
+    this.clearFlights();
     this.marks = [];
+    for (const L of this.locks) this._endLock(L);
+    this.locks = [];
     this.hitLog = [];
     this.windows = [];
     this.born.clear();

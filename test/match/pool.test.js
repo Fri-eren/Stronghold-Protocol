@@ -2,11 +2,29 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { GameData } from '../../server/match/gamedata.js';
-import { SharedPool, drawDisabledBonds } from '../../server/match/pool.js';
+import { SharedPool, createPoolGroups, drawDisabledBonds } from '../../server/match/pool.js';
+import { getVersionData } from '../../server/data.js';
 import { createRng } from '../../server/sim/rng.js';
 import { DATA, makeMatch, give, checkInvariants, chessOfTier } from './harness.js';
 
 const gdOf = (modeId = 'mode_multi_normal') => new GameData(DATA, modeId);
+
+test('third-season operator stock uses the measured caps for all six tiers and each co-op group', () => {
+  const soloCaps = [0, 12, 14, 18, 16, 8, 5];
+  for (const version of ['act3autochess@V3_1', 'act3autochess@V3_1_1']) {
+    const data = getVersionData(version);
+    for (const count of [1, 2, 4, 5, 9, 20]) {
+      const gd = new GameData(data, count === 1 ? 'mode_single_funny' : 'mode_multi_normal');
+      const players = Array.from({ length: count }, (_, seat) => ({ seat, playerId: `p${seat}` }));
+      for (const { pool } of createPoolGroups(gd, players)) {
+        assert.deepEqual([...new Set([...pool.entries.values()].map(e => e.tier))].sort(), [1, 2, 3, 4, 5, 6]);
+        for (const [id, entry] of pool.entries) {
+          assert.equal(entry.cap, soloCaps[entry.tier] * (count === 1 ? 1 : 2), `${version}, ${count} seats, ${id}`);
+        }
+      }
+    }
+  }
+});
 
 test('co-op pool doubles the measured single-player capacities; only visible, unbanned chess enter', () => {
   const gd = gdOf();

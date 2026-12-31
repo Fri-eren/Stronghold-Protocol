@@ -1,0 +1,284 @@
+@media (orientation: landscape) and (max-height: 600px) and (max-width: 1400px) {
+  .solo-opening {
+    --opening-gap: clamp(6px, 1.2vw, 18px);
+    --opening-text: clamp(11px, 1.35vw, 18px);
+    --opening-action: clamp(36px, 9.5vh, 58px);
+  }
+
+  .solo-opening .stephead {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    gap: var(--opening-gap);
+    height: auto;
+    min-height: clamp(52px, 13vh, 82px);
+    flex: none;
+    padding: 4px var(--opening-gap) 8px;
+  }
+  .solo-opening .stephead__left,
+  .solo-opening .stephead__center,
+  .solo-opening .stephead__right { position: relative; inset: auto; gap: 6px; }
+  .solo-opening .stephead__left { height: auto; }
+  .solo-opening .stephead__left > .btn {
+    width: clamp(28px, 7vh, 48px);
+    height: clamp(28px, 7vh, 48px);
+    min-height: 0;
+    padding: 0;
+  }
+  .solo-opening .stephead__left > .btn .icon { width: 72%; height: 72%; }
+  .solo-opening .stephead__meta { flex-direction: row; align-items: center; }
+  .solo-opening .stephead__meta .ping { top: calc(100% - 1px); font-size: 9px; line-height: 1; }
+  .solo-opening .stephead__meta .dtag,
+  .solo-opening .solo-fast-tag { font-size: var(--opening-text); }
+  .solo-opening .stephead__meta .dtag__icon,
+  .solo-opening .solo-fast-tag .icon { width: 1.15em; height: 1.15em; }
+  .solo-opening .stephead__mode.has-extra { height: auto; margin: 0; padding: 0; background: none; box-shadow: none; }
+  .solo-opening .stephead__mode > .btn,
+  .solo-opening .alliance-turn-block > .btn {
+    min-height: 24px;
+    height: auto;
+    padding: 3px 6px;
+    gap: 3px;
+    font-size: var(--opening-text);
+    letter-spacing: 0;
+  }
+  .solo-opening .stephead__mode .icon,
+  .solo-opening .alliance-turn-block .icon { width: 1em; height: 1em; }
+  .solo-opening .stephead__center {
+    flex-direction: row;
+    min-width: 0;
+    padding-inline-start: clamp(0px, calc(20vw - 115px), 84px);
+  }
+  .solo-opening .stephead__assistant { position: static; width: clamp(28px, 5.6vw, 76px); }
+  .solo-opening .stephead__title {
+    padding: 4px 7px;
+    border-radius: 7px 7px 7px 0;
+    gap: 3px;
+    font-size: clamp(13px, 1.65vw, 23px);
+    letter-spacing: 0;
+    white-space: normal;
+  }
+  .solo-opening .stephead__title::after { display: none; }
+  .solo-opening .stephead__title > b { font-size: 1.55em; }
+  .solo-opening .stephead__of { margin-right: 1px; font-size: 1em; }
+  .solo-opening .stephead__right { display: flex; }
+  .solo-opening .stephead__right .countdown { --cd-h: clamp(23px, 7vh, 44px); gap: 4px; }
+  .solo-opening .countdown__label { font-size: 7px; }
+  .solo-opening .alliance-turn { font-size: var(--opening-text); white-space: normal; text-align: center; }
+  .solo-opening .alliance-turn-block { gap: 2px; }
+  .solo-opening .solo-untimed { font-size: clamp(28px, 9vh, 54px); }
+  .solo-opening .solo-untimed small { font-size: 7px; }
+  .solo-opening.screen .btn--primary {
+    height: auto;
+    min-width: 0;
+    min-height: var(--opening-action);
+    padding: 4px 6px;
+    gap: 4px;
+  }
+  .solo-opening.screen .btn--primary .btn__label {
+    font-size: clamp(12px, 1.65vw, 22px);
+    line-height: 1.2;
+    letter-spacing: 0;
+    white-space: normal;
+  }
+  .solo-opening.screen .btn--primary .icon { width: 1.2em; height: 1.2em; flex: none; }
+
+  /* Briefing has two independently scrolling columns and a reserved action row. */
+  .solo-opening .solo-opening__info {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 27%);
+    grid-template-rows: minmax(0, 1fr) auto;
+    column-gap: var(--opening-gap);
+    row-gap: 6px;
+    padding: 0 5vw var(--opening-gap);
+  }
+  .solo-opening__info > .solo-opening__scroll { grid-area: 1 / 1 / 3 / 2; padding-right: 5px; }
+  .solo-opening__info > .solo-opening__enemy { grid-area: 1 / 2; gap: 6px; }
+  .solo-opening__info > .solo-info-footer { grid-area: 2 / 2; gap: 5px; }
+  .solo-opening__info > .alliance-info-footer { margin-inline-end: -2vw; }
+  .solo-opening__info :is(.solo-opening__scroll, .solo-opening__enemy),
+  .solo-opening__draft :is(.solo-band-list, .draft-grid, .alliance-players__list, .solo-diy-tier) {
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+    scrollbar-color: #83938b #232827;
+  }
+  .solo-opening__info .solo-section { min-height: 0; margin-top: 4px; padding: 4px 5px; gap: 5px; }
+  .solo-opening__info .solo-section > img { width: 1.2em; height: 1.2em; flex: none; font-size: var(--opening-text); }
+  .solo-opening__info .solo-section > span { font-size: calc(1.13 * var(--opening-text)); }
+  .solo-opening__info .solo-section > small { padding: 2px 4px; gap: 3px; font-size: max(9px, calc(.8 * var(--opening-text))); }
+  .solo-opening__info .solo-section > small > .icon { width: 1em; height: 1em; flex: none; }
+  .solo-opening__scroll { --brief-bond-width: clamp(31px, 5vw, 64px); font-size: var(--opening-text); }
+  .solo-opening__scroll :is(.alliance-bonds, .solo-addon-list) {
+    --brief-bond-gap: 3px;
+    padding: 6px 2px 8px;
+    row-gap: 8px;
+  }
+  .solo-opening__scroll .solo-bond { gap: 3px; text-align: center; }
+  .solo-opening__scroll .solo-bond__disc {
+    width: min(82%, clamp(32px, 4.8vw, 66px));
+    height: auto;
+    aspect-ratio: 1;
+    border-width: 2px;
+  }
+  .solo-opening__scroll .solo-bond b,
+  .solo-opening__scroll :is(.alliance-bonds, .solo-addon-list, .solo-bond-group__list) .solo-bond b {
+    font-size: clamp(9px, 1.15vw, 14px);
+    line-height: 1.15;
+    overflow-wrap: anywhere;
+  }
+  .solo-opening__scroll .solo-bond-group { min-height: 0; padding: 4px 4px 7px; }
+  .solo-opening__scroll .solo-instruction { font-size: var(--opening-text); padding: 4px; }
+  .solo-opening__scroll .solo-ban-row { grid-template-columns: 14% minmax(0, 1fr); padding: 9px 4px; gap: 8px; }
+  .solo-opening__scroll .solo-ban-row > .solo-bond { width: 100%; }
+  .solo-opening__scroll .solo-ban-row__units { display: flex; gap: 6px; }
+  .solo-opening__scroll :is(.solo-banned-unit, .solo-banned-unit .uthumb) {
+    width: clamp(29px, 5.1vw, 65px);
+    height: clamp(29px, 5.1vw, 65px);
+  }
+  .solo-opening__enemy .solo-map { border-width: 1px; }
+  .solo-opening__enemy .solo-map > .solo-scene,
+  .solo-opening__enemy .solo-map > .solo-scene .brief-map__view { height: auto; aspect-ratio: 16 / 9; }
+  .solo-opening__enemy .solo-map__zoom { width: 24px; height: 24px; right: 2px; bottom: 2px; padding: 3px; }
+  .solo-opening__enemy .solo-map__zoom .icon { width: 100%; height: 100%; }
+  .solo-opening__enemy .solo-encounter { gap: 5px; overflow: visible; }
+  .solo-opening__enemy .solo-leader { grid-template-columns: 31% minmax(0, 1fr); gap: 4px; }
+  .solo-opening__enemy .solo-leader__portrait { width: 100%; height: auto; aspect-ratio: 1; padding: 2px; border-width: 2px; }
+  .solo-opening__enemy .solo-leader__body { gap: 3px; }
+  .solo-opening__enemy .solo-leader__body b,
+  .solo-opening__enemy .solo-enemy-type span { font-size: var(--opening-text); }
+  .solo-opening__enemy .solo-leader__tag { padding: 1px 4px; font-size: max(9px, calc(.85 * var(--opening-text))); }
+  .solo-opening__enemy .solo-enemy-types { gap: 3px; }
+  .solo-opening__enemy .solo-enemy-type { min-height: 25px; padding: 2px 4px; gap: 5px; }
+  .solo-opening__enemy .solo-enemy-type img { width: clamp(19px, 2.4vw, 32px); height: auto; aspect-ratio: 1; padding: 2px; }
+  .solo-opening .brief-reroll-menu { margin: 0; }
+  .solo-opening .brief-reroll-menu summary { padding: 4px; }
+  .solo-opening .alliance-ready { gap: 2px; }
+  .solo-opening .alliance-ready > b { padding: 1px 3px; font-size: max(9px, calc(.8 * var(--opening-text))); }
+  .solo-opening .alliance-ready .icon { width: clamp(12px, 1.65vw, 22px); height: auto; aspect-ratio: 4 / 5; }
+
+  /* Opening the detail keeps the list in view and keeps its six-column rhythm. */
+  .solo-opening .solo-opening__draft {
+    grid-template-columns: minmax(0, 22%) minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
+    min-width: 0;
+    gap: var(--opening-gap);
+    padding: 0 var(--opening-gap) var(--opening-gap);
+    overflow: hidden;
+  }
+  .solo-opening--step2:not(.has-band-detail) .solo-opening__draft { grid-template-columns: minmax(0, 37%) minmax(0, 1fr); }
+  .solo-opening--step2.has-band-detail .solo-opening__draft {
+    grid-template-columns: minmax(0, 21%) minmax(0, 1fr) minmax(0, 21%);
+    gap: var(--opening-gap);
+  }
+  .alliance-opening.solo-opening--step3 .solo-opening__draft { grid-template-rows: minmax(0, 1fr); }
+  .solo-opening__draft .solo-player,
+  .solo-opening__draft .alliance-players,
+  .solo-opening__draft .draft-order { display: flex; min-height: 0; min-width: 0; }
+  .solo-opening__draft .solo-player::before { top: 10px; left: 8px; font-size: 8px; letter-spacing: .5px; }
+  .solo-opening__draft .alliance-players__list { flex-direction: column; max-height: 85%; gap: 5px; padding: 5px; }
+  .solo-opening__draft .solo-player__plate { min-height: 0; padding: 4px; gap: 4px; }
+  .solo-opening__draft .alliance-player { width: 100%; }
+  .solo-opening .solo-opening__draft :is(.alliance-player .avatar, .solo-player__avatar, .solo-player__plate > .bandicon) {
+    width: clamp(22px, 3.6vw, 48px);
+    height: auto;
+    aspect-ratio: 1;
+    flex: none;
+  }
+  .solo-opening__draft .solo-player__avatar .icon { width: 75%; height: 75%; }
+  .solo-opening__draft .solo-player__identity b { font-size: var(--opening-text); }
+  .solo-opening__draft .solo-player__identity small { display: none; }
+  .solo-opening__draft .solo-player__waiting { min-width: 0; padding: 1px 2px; gap: 1px; font-size: 9px; }
+  .solo-opening__draft .solo-player__waiting .icon { width: 1.35em; height: 1.35em; }
+  .solo-opening__draft .draft-order__tip { margin: 4px 0 0; padding: 3px; max-height: 15%; font-size: 10px; }
+  .solo-opening__draft :is(.solo-band-list, .draft-grid) {
+    min-width: 0;
+    min-height: 0;
+    padding: clamp(5px, 1.3vw, 16px);
+    overflow-y: auto;
+  }
+  .solo-opening__draft :is(.draft-grid, .solo-band-grid) { grid-template-columns: repeat(6, minmax(0, 1fr)); gap: clamp(3px, .7vw, 9px); }
+  .solo-opening__draft .solo-band-grid { margin-bottom: 12px; }
+  .solo-opening__draft :is(.alliance-strategy-heading, .solo-band-list h2 > span) {
+    margin: 0 0 4px;
+    padding: 0 5px;
+    font-size: var(--opening-text);
+  }
+  .solo-opening__draft .solo-band-list h2 { gap: 4px; margin: 0 0 6px; }
+  .solo-opening__draft .solo-band-list h2 > img { width: 20px; height: 20px; flex-basis: 20px; }
+  .solo-opening__draft .solo-band { min-width: 0; min-height: 0; padding: clamp(2px, .4vw, 5px); border-width: 1px; }
+  .solo-opening__draft .solo-band.is-selected { outline: 2px solid var(--solo-mint); outline-offset: -2px; background-image: none; }
+  .solo-opening__draft .solo-band.is-selected::before,
+  .solo-opening__draft .solo-band.is-selected::after { content: none; }
+  .solo-opening__draft :is(.dband__off, .dband__taken) { font-size: 8px; }
+  .solo-opening__draft .solo-band-detail {
+    min-width: 0;
+    min-height: 0;
+    padding: 6px 4px 0;
+    gap: 4px;
+    overflow: auto;
+    font-size: var(--opening-text);
+  }
+  .solo-opening__draft .draft-detail__art { align-self: center; }
+  .solo-opening__draft :is(.draft-detail__art > .bandicon, .solo-band-detail > .bandicon) {
+    width: min(16vw, 23vh);
+    height: auto;
+    margin: 0;
+    flex: none;
+  }
+  .solo-opening__draft :is(.draft-detail__hp, .solo-band-detail__hp) { margin: 0; font-size: var(--opening-text); }
+  .solo-opening__draft :is(.draft-detail__name, .solo-band-detail h2) {
+    margin: 0;
+    font-size: calc(1.15 * var(--opening-text));
+    letter-spacing: 0;
+    overflow-wrap: anywhere;
+  }
+  .solo-opening__draft :is(.draft-detail__eff, .solo-band-detail > .rt) {
+    overflow: auto;
+    flex: 1 1 auto;
+    min-height: 0;
+    margin: 0;
+    padding: 3px;
+  }
+  .solo-opening__draft .draft-detail__eff b,
+  .solo-opening__draft :is(.draft-detail__desc, .solo-band-detail > .rt) { font-size: var(--opening-text); line-height: 1.35; }
+  .solo-opening__draft .draft-detail__actions { flex: none; }
+  .solo-opening__draft .draft-detail__status { font-size: var(--opening-text); }
+
+  /* Keep both tiers visible and reserve their own scrolling space for candidates. */
+  .solo-opening.solo-opening--step3 .solo-diy {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 46%);
+    grid-template-rows: repeat(2, minmax(0, 1fr)) auto;
+    gap: 3px 6px;
+  }
+  .solo-opening.solo-opening--step3 .solo-diy-tier {
+    grid-column: 1 / -1;
+    padding: 6px clamp(50px, 7vw, 90px) 6px 6px;
+  }
+  .solo-opening--step3 .solo-diy-tier > header {
+    width: clamp(40px, 5.5vw, 72px);
+    height: auto;
+    right: 3px;
+    top: 4px;
+    gap: 2px;
+    flex-direction: column;
+  }
+  .solo-opening--step3 .solo-diy-level { position: static; width: 80%; height: auto; aspect-ratio: 1; }
+  .solo-opening--step3 .solo-diy-tier > header b { padding: 1px 5px; font-size: calc(1.25 * var(--opening-text)); }
+  .solo-opening--step3 .solo-empty { right: clamp(50px, 7vw, 90px); font-size: var(--opening-text); }
+  .solo-opening--step3 .solo-empty > svg { width: clamp(34px, 6vw, 72px); height: auto; }
+  .solo-opening--step3 .solo-diy__toolbar { grid-area: 3 / 1; max-width: none; margin: 0; padding: 3px; font-size: var(--opening-text); }
+  .solo-opening--step3 .solo-diy > .solo-instruction { grid-area: 4 / 1 / 5 / -1; font-size: var(--opening-text); padding: 2px; }
+  .solo-opening.solo-opening--step3 .solo-diy__footer { grid-area: 3 / 2; width: 100%; margin: 0; gap: 5px; }
+  .solo-opening--step3 .alliance-squad { flex-wrap: wrap; gap: 6px; }
+  .solo-opening--step3 .solo-candidates {
+    display: flex;
+    gap: 4px;
+    padding-bottom: 3px;
+    overflow-x: auto;
+    overflow-y: hidden;
+    overscroll-behavior-x: contain;
+    scrollbar-width: thin;
+    scrollbar-color: #83938b #232827;
+  }
+  .solo-opening--step3 .solo-candidate { flex: 0 0 max(44px, calc((100% - 20px) / 6)); min-width: 0; }
+  .solo-opening--step3 .solo-candidate > button:first-child { padding: 3px; overflow-wrap: anywhere; }
+  .solo-opening--step3 .solo-candidate :is(b, small) { font-size: max(9px, calc(.85 * var(--opening-text))); }
+}

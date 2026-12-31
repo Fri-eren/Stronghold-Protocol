@@ -65,6 +65,36 @@ describe('parseRichText', () => {
 });
 
 describe('placeholders', () => {
+  test('third-season descriptions resolve every official placeholder at live layer counts', () => {
+    const bonds = load('versions/act3autochess-v3_1/bonds.json');
+    for (const bond of Object.values(bonds)) {
+      assert.ok(bond.effectDescRaw, bond.bondId);
+      for (const layers of [0, 1, 20, 100, 999]) {
+        const text = richTextPlain(formatBondEffect(bond, layers));
+        assert.ok(text.length > 0, bond.bondId);
+        assert.ok(!/\{\d+(?::[^}]*)?\}|NaN|undefined/.test(text), `${bond.bondId}@${layers}: ${text}`);
+      }
+      if (bond.effectDescParams.some(p => p.perStack && bond.bb[p.perStack] !== 0)) {
+        assert.notEqual(formatBondEffect(bond, 0), formatBondEffect(bond, 100), bond.bondId);
+      }
+    }
+    const yan = bonds.yanShip;
+    assert.match(richTextPlain(formatBondEffect(yan, 0)), /攻击力\+23%/);
+    assert.match(richTextPlain(formatBondEffect(yan, 20)), /攻击力\+41%/);
+    assert.match(richTextPlain(formatBondEffect(bonds.docShip, 20)), /18\.4%/);
+    assert.match(richTextPlain(formatBondEffect(bonds.arcaneShip, 20)), /至多-31/);
+    assert.match(richTextPlain(formatBondEffect(bonds.sargonShip, 2000)), /60%/);
+    for (const id of ['swiftShip', 'indomShip', 'miraShip', 'lethaniaShip']) {
+      assert.match(richTextPlain(formatBondEffect(bonds[id], 999)), /100%/, id);
+    }
+  });
+  test('description parameter bounds clamp scaled values before formatting', () => {
+    const bond = { effectDescRaw: '{0:0%} / {1:0}', bb: { a: 0.2, b: 0.1, c: -30, d: -1 },
+      effectDescParams: [{ index: 0, format: '0%', base: 'a', perStack: 'b', max: 0.6 },
+        { index: 1, format: '0', base: 'c', perStack: 'd', min: -100 }] };
+    assert.equal(formatBondEffect(bond, 100), '60% / -100');
+    assert.equal(formatBondEffect(bond, 0), '20% / -30');
+  });
   test('formatPlaceholder', () => {
     assert.equal(formatPlaceholder(0.15, '0%'), '15%');
     assert.equal(formatPlaceholder(0.1234, '0.0%'), '12.3%');

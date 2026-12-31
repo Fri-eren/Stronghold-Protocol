@@ -1,0 +1,134 @@
+{
+  "modeId": "mode_multi_abyss",
+  "name": "终极模拟",
+  "code": "AC-MP-4",
+  "difficultyTier": 4,
+  "coef": 1.5,
+  "difficultyLabel": "高",
+  "reward": "+20",
+  "iconId": "mode_abyss_icon",
+  "color": "ff0024",
+  "unlockText": "通关3次【绝境模拟】后解锁",
+  "roundCount": 15,
+  "rounds": [
+    {
+      "round": 1,
+      "prepTime": 65,
+      "levels": [
+        "level_act3autochess_01"
+      ]
+    },
+    {
+      "round": 2,
+      "prepTime": 65,
+      "levels": [
+        "level_act3autochess_02"
+      ]
+    },
+    {
+      "round": 3,
+      "prepTime": 65,
+      "levels": [
+        "level_act3autochess_03"
+      ]
+    },
+    {
+      "round": 4,
+      "prepTime": 95,
+      "levels": [
+        "level_act3autochess_04"
+      ]
+    },
+    {
+      "round": 5,
+      "prepTime": 95,
+      "levels": [
+        "level_act3autochess_05"
+      ]
+    },
+    {
+      "round": 6,
+      "prepTime": 100,
+      "levels": [
+        "level_act3autochess_06"
+      ]
+    },
+    {
+      "round": 7,
+      "prepTime": 105,
+      "levels": [
+        "level_act3autochess_07"
+      ]
+    },
+    {
+      "round": 8,
+      "prepTime": 105,
+      "levels": [
+        "level_act3autochess_h01"
+      ]
+    },
+    {
+      "round": 9,
+      "prepTime": 125,
+      "levels": [
+        "level_act3autochess_h02"
+      ]
+    },
+    {
+      "round": 10,
+      "prepTime": 125,
+      "levels": [
+        "level_act3autochess_h03"
+      ]
+    },
+    {
+      "round": 11,
+      "prepTime": 125,
+      "levels": [
+        "level_act3autochess_h04"
+      ]
+    },
+    {
+      "round": 12,
+      "prepTime": 125,
+      "levels": [
+        "level_act3autochess_h05"
+      ]
+    },
+    {
+      "round": 13,
+      "prepTime": 150,
+      "levels": [
+        "level_act3autochess_h06"
+      ]
+    },
+    {
+      "round": 14,
+      "prepTime": 195,
+      "levels": [
+        "level_act3autochess_h07_01",
+        "level_act3autochess_h07_02",
+        "level_act3autochess_h07_03",
+        "level_act3autochess_h07_04",
+        "level_act3autochess_h07_06",
+        "level_act3autochess_h07_07",
+        "level_act3autochess_h07_08",
+        "level_act3autochess_h07_09",
+        "level_act3autochess_h07_10",
+        "level_act3autochess_h07_11"
+      ]
+    },
+    {
+      "round": 15,
+      "prepTime": 215,
+      "levels": [
+        "level_act3autochess_h08_01",
+        "level_act3autochess_h08_02",
+        "level_act3autochess_h08_03",
+        "level_act3autochess_h08_04",
+        "level_act3autochess_h08_05",
+        "level_act3autochess_h08_06"
+      ]
+    }
+  ]
+}

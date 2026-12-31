@@ -35,7 +35,7 @@
 //   deploy.js        deploy, kill, retreat, removal bookkeeping, redeploys, leaks
 //   blocking.js      contact blocking, block release, the 隐匿 switch-off after a block
 //   status.js        buffs, catalogue statuses (抵抗, 寒冷 → 冻结, 诱导, 恐惧 …), "同名效果取最高", the buff tick
-//   combat.js        damage / heal / HP loss (damage.js pipeline), projectiles, forced attacks
+//   combat.js        damage / heal / HP loss (the attack.js pipeline), projectiles, forced attacks
 //   queries.js       enemy tile index, unit queries (tiles, grid, radius, selectability), players, range rebuilds
 //   summons.js       tokens (summons), devices, stage devices
 //   tiles.js         obstacles, relocation / 【移动】, knocked-out bodies, reserved tiles, tactical points, ground paths
@@ -46,6 +46,7 @@
 
 import { TICK, ROWS, COLS, DP_DEFAULTS, MAX_HOOK_DEPTH, AUTO_OP_COOLDOWN } from './constants.js';
 import { GEO } from '../../shared/constants.js';
+import { stageForKind } from '../../shared/stageVariant.js';
 import { createRng } from './rng.js';
 import { Grid } from './grid.js';
 import { ProjectileSystem } from './projectiles.js';
@@ -86,6 +87,11 @@ export class Battle {
     this.autoFinish = opts.autoFinish !== false;
     this.data = toDataSource(opts.data);
     let stage = opts.stage ?? (opts.stageId ? this.data.getStage(opts.stageId) : null);
+    // A normalised stage already flattened its rows and devices: switch the next arena on the authored record it keeps
+    // (`.raw`) before normalising, so a third-season battle deploys its own arena's scene devices (stageVariant
+    // devicesByKind / mapCharsByKind) instead of the ordinary arena's.
+    if (stage && stage._norm && stage.raw) stage = stage.raw;
+    stage = stageForKind(stage, this.kind);
     if (stage && !stage._norm) stage = normalizeStage(stage.id ?? opts.stageId, stage);
     this.stage = stage || { id: 'empty', rows: [], devices: [] };
     this.stageId = this.stage.id ?? opts.stageId ?? null;
@@ -160,6 +166,7 @@ export class Battle {
     this.errorCount = 0;
     this._errKeys = new Set();
     this._result = null;
+    this._startUnitStats = null;
     this._skills = { onDamaged: (u) => { if (u.skill) u.skill.onDamaged(); } };
     this.remainingDistance = (e) => remainingDistance(this, e);
 

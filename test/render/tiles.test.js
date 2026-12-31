@@ -6,9 +6,10 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { parseStage, mixColor } from '../../public/js/render/tiles.js';
+import { parseStage, mixColor, cannonParts } from '../../public/js/render/tiles.js';
 import { GLYPH, TILE_H, dmgStyleKey, STATUS_ICON, PROJ } from '../../public/js/render/style.js';
 import { STATUS_KEYS } from '../../public/js/render/textures.js';
+import { stageForKind } from '../../shared/stageVariant.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const stages = JSON.parse(readFileSync(path.join(ROOT, 'data/stages.json'), 'utf8'));
@@ -98,6 +99,29 @@ describe('style helpers', () => {
   });
 });
 
+describe('cannon prop (2D)', () => {
+  test('cannonParts: a plinth, the carriage on it, and a barrel riding above the carriage along the facing', () => {
+    for (const [dir, dr, dc] of [['DOWN', -1, 0], ['UP', 1, 0], ['LEFT', 0, -1], ['RIGHT', 0, 1]]) {
+      const p = cannonParts(6, 13, 0.3, dir);
+      assert.equal(p.plinth.z1, p.carriage.z0, `${dir}: the carriage sits on the plinth`);
+      assert.ok(p.plinth.size > p.carriage.size, `${dir}: the carriage is narrower than its plinth`);
+      // the barrel rides just above the carriage top (it used to float 0.17 tile over a bare box)
+      assert.ok(p.barrel.z > p.carriage.z1 && p.barrel.z < p.carriage.z1 + 0.1, `${dir}: barrel on the carriage`);
+      // breech 0.09 behind the tile centre, muzzle 0.44 ahead (along `dir`): 0.53 tiles
+      assert.ok(Math.abs(p.barrel.x1 - p.barrel.x0 - dc * 0.53) < 1e-9, `${dir}: barrel x`);
+      assert.ok(Math.abs(p.barrel.y1 - p.barrel.y0 - dr * 0.53) < 1e-9, `${dir}: barrel y`);
+      // the muzzle ring sits 0.04 past the barrel end and is wider than the barrel
+      assert.ok(Math.abs(p.muzzle.x - p.barrel.x1 - dc * 0.04) < 1e-9, `${dir}: muzzle x`);
+      assert.ok(Math.abs(p.muzzle.y - p.barrel.y1 - dr * 0.04) < 1e-9, `${dir}: muzzle y`);
+      assert.ok(p.muzzle.size > p.barrel.width, `${dir}: the muzzle ring is wider than the barrel`);
+      // only a barrel pointing away from the camera (+y) is painted before the mount
+      assert.equal(p.behind, dir === 'UP', `${dir}: draw order`);
+    }
+    // an unknown facing falls back to DOWN, the direction of the stage data's own value
+    assert.deepEqual(cannonParts(6, 13, 0.3, 'sideways'), cannonParts(6, 13, 0.3, 'DOWN'));
+  });
+});
+
 describe('TileField external board (the 3D board layer draws the tiles)', () => {
   test('external mode builds no Pixi board, keeps heights / levels / highlights; switching back rebuilds the 2D board', async () => {
     const { installFakePixi } = await import('./fakepixi.js');
@@ -119,7 +143,8 @@ describe('TileField external board (the 3D board layer draws the tiles)', () => 
       f.setStage(stages.act2autochess_m01);
       assert.equal(f.meshes.length, 0, 'no board meshes');
       assert.equal(f.rowMeshes.size, 0);
-      assert.equal(f.animSprites.length, 0);
+      assert.ok(f.animSprites.length > 0, 'missing portal/Originium cues remain over the 3D scene');
+      assert.ok(f.animSprites.every(a => ['tel','infect','speed'].includes(a.kind)), '3D water, mire and gates are not duplicated');
       assert.equal(f.boxes.length, 0);
       assert.equal(f.surfaceLayer(10), null, 'units on raised tops use their ground layer');
       assert.equal(f.heightAt(10, 4), TILE_H.wall, 'high ground height still known (units / picking)');
@@ -132,6 +157,23 @@ describe('TileField external board (the 3D board layer draws the tiles)', () => 
       assert.ok(f.boxes.length > 0, 'gate boxes back');
       f.setExternal(true);
       assert.equal(f.meshes.length, 0);
+
+      const third = JSON.parse(readFileSync(path.join(ROOT, 'data/versions/act3autochess-v3_1/stages.json'), 'utf8'));
+      for (const external of [true, false]) {
+        f.setExternal(external);
+        for (const [kind, band, targets] of [
+          ['normal', [6, 13], [[9, 6]]],
+          ['unite', [6, 13], [[9, 6], [9, 14]]],
+          ['boss', [0, 6], [[2, 6], [2, 14]]],
+        ]) {
+          f.setView(band, null, band);
+          f.setStage(stageForKind(third.act3autochess_m09, kind));
+          assert.ok(f.animSprites.some(a => a.kind === 'smog'), `${kind}: concealment particles`);
+          f.setStage(stageForKind(third.act3autochess_m10, kind));
+          assert.deepEqual(f.animSprites.filter(a => a.kind === 'cannonTarget').map(a => [a.r, a.c]), targets);
+          assert.equal(f.devices.filter(d => d.role === 'cannon').length, external ? 0 : targets.length);
+        }
+      }
       f.destroy();
     } finally {
       fake.restore();

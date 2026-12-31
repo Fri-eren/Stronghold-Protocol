@@ -8,7 +8,8 @@
 //   operator's own-language dub; settings 语音语言 and the per-operator override; see voiceLine / VOICE_TREES),
 //   sfx.ui { click, buy, sell, refresh, freeze, levelup, merge, equip, ready, timer, yourTurn, … },
 //   sfx.battle { deploy, tokenDeploy, charDie, tokenDie?, enemyDie, enemyHit, heal, killCoin, … },
-//   sfx.units { [charId|tokenId|enemyId]: { attack?, hit?, skill?, die?, born?, mix?: { [role]: { p?, vol? } } } }.
+//   sfx.units { [charId|tokenId|enemyId]: { attack?, hit?, skill?, die?, born?, mix?: { [role]: { p?, vol? } },
+//     skillFx?: { [skillIndex]: { [event]: url } } } }.
 //
 // - The AudioContext is created on the first user gesture (pointerdown/keydown/touchend), so browsers
 //   never block or warn; everything requested before that is remembered (BGM) or dropped (SFX).
@@ -33,11 +34,9 @@
 //   한국어 `audio.voiceKr` and the operator's own-language dub `audio.voiceNative` (settings 语音语言, the 本土语言
 //   switch and the per-operator override; not tied to the interface language). A line the chosen tree or the host
 //   lacks falls back to the Chinese file of the same name (voiceLine).
-// - Battle SFX from `b.ev` tuples (`handleBattleEvents`): attack / hit use their official bank's maxSoundAllowed,
-//   popOldest, and the played file's minPitch / maxPitch / delay (audio_data.json, #680). Aliases share a pool; distinct
-//   banks sharing a file do not. [ASSUMED] The remake's MAX_VOICES ceiling, 160 ms per-unit cooldown and 45 ms per-URL
-//   gap remain on top to guard high game speeds; sounds without pool metadata keep the legacy two-copy cap.
-//   A `['skill', id, 1]` that arrives before its
+// - Battle SFX from `b.ev` tuples (`handleBattleEvents`): at most MAX_VOICES concurrent unit sounds, at most
+//   MAX_PER_URL overlapping copies of one sound (the official banks' maxSoundAllowed 2), a per-unit cooldown and a
+//   per-URL minimum gap (SfxLimiter), so a 60-unit fight stays listenable. A `['skill', id, 1]` that arrives before its
 //   unit is known is held and played once the unit is tracked (`pendingSkill`): a unit that casts inside its own deploy
 //   tick emits that first cue before its `['spawn', unitInfo]`, and dropping it left the one cast silent while every
 //   later one played (GitHub PR #292 by @LimitlessHPPK).
@@ -76,25 +75,25 @@
 //   of the same slot, the same UI / battle / unit sound, the bond cue (`fellBack`). When the manifest changes under the music (a room's
 //   set arriving, a personal plugin switched — main.js), the screen's track plays again if its URLs changed
 //   (`refreshBgm`; the same loop keeps playing).
+//   Transient fetch failures can retry on the next use after 5 s; missing files and invalid audio stay suppressed.
 //
 // `bgmKeyFor(route, pub)` picks the track for the current screen/phase (main.js calls `audio.install()`,
 // which follows the store).
 
-import { sanitizeVoiceOverrides, voiceLangFor, VOICE_LANGS, VOICE_TREES, VOICE_PICKS } from './voicePrefs.js';
+import { sanitizeVoiceOverrides, voiceLangFor, dubTree, VOICE_TREES, VOICE_PICKS } from './voicePrefs.js';
 export { VOICE_TREES } from './voicePrefs.js';
 import { PHASE } from '../../shared/constants.js';
 import { mediaUrl } from './media.js';
-import { unhashedUrl } from '../../shared/assetPaths.js';
+import { normalizeVoiceLanguage } from './voiceLanguage.js';
+import { resourceUrl } from './resourceUrl.js';
+import { AC_THEME, acThemeId, URSUS_VOICE } from './ui/acTheme.js';
 
 const MAX_VOICES = 8;
-// [ASSUMED] Remake anti-spam intervals, retained at high game speeds; not official audio pool parameters (#680).
+const URSUS_VOICE_PREEMPT = new Set(['start', 'perfect', 'imperfect', 'bossRound', 'hiddenRound', 'countdown']);
+const URSUS_FIELD_ANNOUNCEMENTS = new Set(['start', 'perfect', 'imperfect', 'bossRound', 'hiddenRound']);
 const UNIT_COOLDOWN_MS = 160;
 const URL_GAP_MS = 45;
 const MAX_PER_URL = 2;
-// [ASSUMED] Bound decoding/delayed attack requests independently of playing voices (#680 review). Stalled URLs
-// keep one decode subscriber across field changes; only the latest request per bank/unit waits for that decode.
-const POOL_PENDING_MAX = 64;
-const POOL_DECODE_MAX_MS = 2500; // [ASSUMED] Older undecoded attacks are obsolete, like the impact attribution window.
 /**
  * 漏怪: the original Arknights exit alarm (`sfx.battle.leak`, `battle/b_ui/b_ui_alarmenter`) runs **1.44 s**, and the
  * official bank is a one-shot: `battle.ON_ENEMY_REACHED_EXIT` carries `maxSoundAllowed: 1` with `popOldest: true` on the
@@ -107,6 +106,18 @@ const LEAK_SFX_GAP_MS = 1500;
 const BUFFER_CACHE = 180;
 /** Decoded-PCM budget of the buffer cache beside its entry count: a voice line decodes to 0.4–1.3 MB (see _buffer). */
 const BUFFER_BYTES = 64 * 1024 * 1024;
+/** Retry transient network failures on a later use, never on every repeated sound event. */
+const BUFFER_RETRY_MS = 5000;
+/**
+ * An idle buffer above this much PCM is a music track (≈ 44 s of 48 kHz stereo; a voice line is 0.4–1.3 MB): when the
+ * budget is over, such tracks leave first, before the LRU walk would flush the small sounds older than them (_trimBuffers).
+ * [ASSUMED] The line (a quarter of the budget) is a remake choice, no official counterpart.
+ */
+const BIG_BUFFER = BUFFER_BYTES / 4;
+/** Decoded PCM bytes of an AudioBuffer (float32 per channel). */
+const pcmBytes = (buf) => (buf?.length || 0) * (buf?.numberOfChannels || 1) * 4;
+/** The URL scheme of the player's own lobby track (setLobbyTrack): never fetched, the bytes come from this browser. */
+export const LOCAL_BGM = 'local-bgm:';
 const XFADE_S = 1;
 const FADE_S = 0.8;
 /** Voice: shortest gap between two lines, and the crossfade of a higher-priority line taking the channel (official 0.1 s). */
@@ -227,13 +238,20 @@ export function unitSoundClass(info) {
 }
 
 /**
- * URL of the generic token death sound (b_char_tokendead): sfx.battle.tokenDie, else next to charDie — without charDie's
- * content-hash segment, which names charDie's bytes, not this file's (the plain URL is cached for a day).
+ * URL of the generic token death sound (b_char_tokendead): the manifest's own `sfx.battle.tokenDie` entry first; else
+ * derived from `charDie` beside it. The derivation takes charDie's *path* only — its cache-busting names charDie's
+ * bytes, not this file's — and then resolves the target file as any other asset (its own CDN `?v=<hash>`, or this
+ * fork's release prefix), never charDie's hash.
  */
 function tokenDieUrl(manifest) {
   const b = manifest?.audio?.sfx?.battle;
   if (typeof b?.tokenDie === 'string') return b.tokenDie;
-  return typeof b?.charDie === 'string' && /b_char_dead\.mp3$/.test(b.charDie) ? unhashedUrl(b.charDie).replace(/b_char_dead\.mp3$/, 'b_char_tokendead.mp3') : null;
+  const charDie = b?.charDie;
+  if (typeof charDie !== 'string') return null;
+  // `([^?#]*\/)` keeps the origin and the /_v/<tag>/ release prefix, and drops the query and fragment with the name.
+  const m = /^([^?#]*\/)b_char_dead\.mp3(?:[?#].*)?$/.exec(charDie);
+  if (!m) return null;
+  return resourceUrl(`${m[1]}b_char_tokendead.mp3`);
 }
 
 /**
@@ -359,8 +377,7 @@ export function voiceLine(audio, charId, slot, lang = 'cn', random = Math.random
   const lines = (line) => (Array.isArray(line) ? line : [line]).filter((u) => typeof u === 'string' && u);
   const draw = (list) => (list.length ? list[Math.min(list.length - 1, Math.floor(random() * list.length))] : null);
   const cn = lines(audio?.voice?.[charId]?.[slot]);
-  const tree = VOICE_TREES[lang];
-  const dub = tree ? draw(lines(audio?.[tree]?.[charId]?.[slot])) : null;
+  const dub = VOICE_TREES[lang] ? draw(lines(dubTree(audio, lang)?.[charId]?.[slot])) : null;
   if (dub) {
     const file = (u) => u.slice(u.lastIndexOf('/') + 1);
     return { url: dub, fallback: cn.find((u) => file(u) === file(dub)) ?? draw(cn) };
@@ -424,7 +441,8 @@ export class SfxLimiter {
     this.maxVoices = o.maxVoices ?? MAX_VOICES;
     this.unitCooldownMs = o.unitCooldownMs ?? UNIT_COOLDOWN_MS;
     this.urlGapMs = o.urlGapMs ?? URL_GAP_MS;
-    // [ASSUMED] Legacy fallback for sounds without official pool metadata (and prep landing voices).
+    // the official battle banks (attack, impact, heal, born, dead…) allow at most 2 overlapping copies of a sound
+    // (audio_data maxSoundAllowed 2): a heal / impact heard on every tick of a crowd never piles up
     this.maxPerUrl = o.maxPerUrl ?? MAX_PER_URL;
     this.active = 0;
     this.lastByUnit = new Map();
@@ -438,27 +456,21 @@ export class SfxLimiter {
    * @param {string|number|null} unitKey e.g. `${unitId}:atk`
    * @param {string} url
    */
-  tryAcquire(now, unitKey, url, maxPerUrl = this.maxPerUrl) {
+  tryAcquire(now, unitKey, url) {
     if (this.active >= this.maxVoices) return false;
-    if ((this.activeByUrl.get(url) || 0) >= maxPerUrl) return false;
-    if (!this.gapsAllow(now, unitKey, url)) return false;
-    if (unitKey != null) this.lastByUnit.set(unitKey, now);
-    this.lastByUrl.set(url, now);
-    if (this.lastByUnit.size > 600) this.lastByUnit.clear();
-    if (this.lastByUrl.size > 400) this.lastByUrl.clear();
-    this.active += 1;
-    this.activeByUrl.set(url, (this.activeByUrl.get(url) || 0) + 1);
-    return true;
-  }
-
-  /** Read-only gap check before a pool takes over its oldest instance. */
-  gapsAllow(now, unitKey, url) {
+    if ((this.activeByUrl.get(url) || 0) >= this.maxPerUrl) return false;
     if (unitKey != null) {
       const t = this.lastByUnit.get(unitKey);
       if (t != null && now - t < this.unitCooldownMs) return false;
     }
     const u = this.lastByUrl.get(url);
     if (u != null && now - u < this.urlGapMs) return false;
+    if (unitKey != null) this.lastByUnit.set(unitKey, now);
+    this.lastByUrl.set(url, now);
+    if (this.lastByUnit.size > 600) this.lastByUnit.clear();
+    if (this.lastByUrl.size > 400) this.lastByUrl.clear();
+    this.active += 1;
+    this.activeByUrl.set(url, (this.activeByUrl.get(url) || 0) + 1);
     return true;
   }
 
@@ -562,7 +574,7 @@ function isAudioResponse(res) {
 }
 export class AudioManager {
   /**
-   * @param {{ getManifest?: () => any, win?: any, onFailed?: (url: string) => boolean }} [opts]
+   * @param {{ getManifest?: () => any, win?: any, random?: () => number, now?: () => number, onFailed?: (url: string) => boolean }} [opts]
    *   onFailed: a sound did not load — whether that made the manifest fall back (a cosmetic plugin's file: see the header)
    */
   constructor(opts = {}) {
@@ -572,20 +584,19 @@ export class AudioManager {
     this.fellBack = new Set();
     this.random = typeof opts.random === 'function' ? opts.random : Math.random;   // a unit sound's chance (mix.p)
     this.win = opts.win ?? (typeof window !== 'undefined' ? window : null);
+    this.now = typeof opts.now === 'function' ? opts.now : () => Date.now();
     this.ctx = null;
     this.master = null;
     this.bgmGain = null;
+    this.stageMusicGain = null;
     this.sfxGain = null;
     this.voiceGain = null;
     this.volumes = { bgm: 0.6, sfx: 0.8, voice: 0.8, muted: false };
     this.buffers = new Map(); // url → Promise<AudioBuffer|null> (insertion order = LRU)
     this.bufBytes = new Map(); // url → decoded PCM bytes (the byte budget of the LRU, see _buffer)
+    this.bufRetryAfter = new Map(); // failed URL → next allowed retry (Infinity for definite missing/bad audio)
     this.warned = new Set();
     this.limiter = new SfxLimiter();
-    this.poolVoices = new Map(); // official bank id → playing instances in start order
-    this.poolRequests = new Set(); // decoding / delayed requests; no playing slots reserved
-    this.poolLoads = new Map(); // url → coalesced decode requests (one subscriber per URL, even across fields)
-    this.poolFieldToken = 0;
     // prep landings (deployCue): their own voices — a full pool hands the oldest one's voice to the newest (_playLanding);
     // no per-file gap (one landing per piece, the cap bounds the overlap), the per-piece cooldown of the battle sounds
     this.landLimiter = new SfxLimiter({ maxVoices: LAND_VOICES, maxPerUrl: LAND_VOICES, urlGapMs: 0 });
@@ -594,12 +605,16 @@ export class AudioManager {
     this.landWarm = false;     // the field view asked for the landing sounds ahead while they could not be fetched (warmLandings)
     this.voiceGate = new VoiceGate();
     this.voiceNode = null;    // { src, gain, url, token } of the line on air
+    this.lastUrsusVoice = null;
+    this.ursusFieldVoiceToken = null;
+    this.ursusVoicePlaying = null;
+    this.ursusVoiceUntil = new Map();
     this.voiceToken = 0;
     this.bondCueNode = null;
     this.bondCueToken = 0;
     this.bondCueScope = null;
     this.voiceOverrides = {};
-    this.voiceLang = 'cn';    // settings 语音语言: cn | jp | en | kr (VOICE_TREES; a missing line falls back to audio.voice)
+    this.voiceLanguage = 'cn'; // the listener's 语音语言: cn | jp | en | kr (VOICE_TREES; a missing line falls back to audio.voice)
     this.voiceNative = false; // settings 本土语言: an operator with an own-language dub speaks it unless their own pick wins
     this.startVoiceDone = false; // 行动出发 of this field (the first operator deployed says it)
     this.uiVoices = 0;
@@ -607,6 +622,12 @@ export class AudioManager {
     this.lastBgmKey = null;   // the key the screen asked for last (refreshBgm)
     this.bgm = null;          // { key, loopUrl, nodes: [{src, gain}], gain }
     this.bgmToken = 0;
+    this.bgmStarting = null;  // { url, token } of the loop _startBgm is loading (kept by _trimBuffers while the token holds)
+    this.feverCues = new Map(); // owner → active Fever music window on the displayed field
+    this.feverRequest = null;
+    this.feverNode = null;
+    this.lobbyTrack = null;   // 自定义大厅音乐: { id, read } of the player's own file (setLobbyTrack), else null
+    this.onLobbyTrackFailed = null; // called when that file would not decode (the official track plays instead)
     this.units = new Map();   // battle unit id → defId
     this.pendingSkill = new Map(); // unit id → the 'skill' tuple that arrived before the unit was known (see _track)
     this.lastAttacker = new Map(); // target id → { def, at, skillIndex, skillActive } of the hostile attack aimed at it (its impact sound,
@@ -656,9 +677,11 @@ export class AudioManager {
       this.ctx = new AC();
       this.master = this.ctx.createGain();
       this.bgmGain = this.ctx.createGain();
+      this.stageMusicGain = this.ctx.createGain();
       this.sfxGain = this.ctx.createGain();
       this.voiceGain = this.ctx.createGain();
       this.bgmGain.connect(this.master);
+      this.stageMusicGain.connect(this.bgmGain);
       this.sfxGain.connect(this.master);
       this.voiceGain.connect(this.master);
       this.master.connect(this.ctx.destination);
@@ -679,6 +702,7 @@ export class AudioManager {
         if (p && typeof p.then === 'function') p.then(() => { if (this.ctx?.state === 'running') this._dropUnlock(); }, () => {});
       }
       if (this.wantBgm) { const k = this.wantBgm; this.wantBgm = null; this.playBgm(k); }
+      this._syncFeverMusic();
     } catch (err) {
       this._warn('ctx', err);
       this.ctx = null;
@@ -746,6 +770,7 @@ export class AudioManager {
     if (this.volumes.muted || this.volumes.sfx <= 0) this.stopBondCue();
     // the music became audible again: download and start the track the screen wants now (none was fetched meanwhile)
     if (wasSilent && !this.bgmSilent && this.ctx && this.wantBgm) { const k = this.wantBgm; this.wantBgm = null; this.playBgm(k); }
+    if (wasSilent !== this.bgmSilent) this._syncFeverMusic();
     if (this.landWarm && this.ctx && !this.volumes.muted && this.volumes.sfx > 0) this.warmLandings();
   }
 
@@ -761,9 +786,26 @@ export class AudioManager {
    * @param {Record<string, string>} [overrides]
    */
   setVoiceLang(lang, overrides = this.voiceOverrides) {
-    this.voiceLang = VOICE_LANGS.includes(lang) ? lang : 'cn';
+    this.setVoiceLanguage(lang);
     this.voiceOverrides = sanitizeVoiceOverrides(overrides);
   }
+
+  /**
+   * Change only the listener's voice channel (ui/voiceLanguage.js calls this; 界面语言 is a separate preference).
+   * A line already on air finishes in its own dub; a decode that started under the old language must not start.
+   * @param {string} language
+   * @returns {boolean} whether it changed
+   */
+  setVoiceLanguage(language) {
+    const next = normalizeVoiceLanguage(language);
+    if (next === this.voiceLanguage) return false;
+    this.voiceLanguage = next;
+    this._stopVoice();
+    return true;
+  }
+
+  /** The key the 语音语言 setting is stored under, and the name older callers use. */
+  get voiceLang() { return this.voiceLanguage; }
 
   /**
    * The settings' 本土语言 switch: an operator with an own-language dub (`audio.voiceNative`) speaks it instead of
@@ -776,7 +818,7 @@ export class AudioManager {
 
   /** The dub `charId` speaks now (voiceLangFor), given the manifest this manager reads. */
   _voiceLangOf(charId) {
-    return voiceLangFor(charId, this.voiceLang, this.voiceOverrides, { native: this.voiceNative, audio: this.getManifest()?.audio });
+    return voiceLangFor(charId, this.voiceLanguage, this.voiceOverrides, { native: this.voiceNative, audio: this.getManifest()?.audio });
   }
 
   _applyVolumes() {
@@ -802,42 +844,63 @@ export class AudioManager {
   _buffer(url) {
     if (!this.ctx || typeof url !== 'string' || !url) return Promise.resolve(null);
     const hit = this.buffers.get(url);
-    if (hit) {
+    if (hit && this.now() < (this.bufRetryAfter.get(url) ?? Infinity)) {
       this.buffers.delete(url);
       this.buffers.set(url, hit);
       return hit;
     }
+    if (hit) {
+      this.buffers.delete(url);
+      this.bufBytes.delete(url);
+      this.bufRetryAfter.delete(url);
+    }
+    let retryable = false;
     const p = (async () => {
       try {
-        // Extension-less URL first so download managers leave the BGM alone; a host without /media/ still works.
-        const media = mediaUrl(url);
-        let res = await fetch(media);
-        if (media !== url && !isAudioResponse(res)) {
-          // Drop the unusable response (404, or a 200 that is really index.html) before trying the original URL.
-          try { await res.body?.cancel?.(); } catch { /* the fallback request matters more than draining this one */ }
-          res = await fetch(url);
+        let ab;
+        if (url.startsWith(LOCAL_BGM)) {
+          // 自定义大厅音乐: the bytes of the player's own file (setLobbyTrack), never a request
+          const own = this.lobbyTrack;
+          if (!own || url !== LOCAL_BGM + own.id) return null;
+          ab = await own.read();
+        } else {
+          // Extension-less URL first so download managers leave the BGM alone; a host without /media/ still works.
+          const media = mediaUrl(url);
+          let res = await fetch(media);
+          if (media !== url && !isAudioResponse(res)) {
+            // Drop the unusable response (404, or a 200 that is really index.html) before trying the original URL.
+            try { await res.body?.cancel?.(); } catch { /* the fallback request matters more than draining this one */ }
+            res = await fetch(url);
+          }
+          if (!res.ok) throw Object.assign(new Error(`HTTP ${res.status}`), { status: res.status });
+          ab = await res.arrayBuffer();
         }
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const ab = await res.arrayBuffer();
-        const buf = await new Promise((resolve) => {
-          try {
-            const r = this.ctx.decodeAudioData(ab, resolve, () => resolve(null));
-            if (r && typeof r.then === 'function') r.then(resolve, () => resolve(null));
-          } catch { resolve(null); }
-        });
-        if (!buf) this._failed(url);
+        const buf = await this.decodeBytes(ab);
+        if (!buf && !url.startsWith(LOCAL_BGM)) this._failed(url);
         return buf;
       } catch (err) {
+        const status = Number(err?.status);
+        retryable = !(status >= 400 && status < 500 && status !== 408 && status !== 429);
         this._warn(url, err);
-        this._failed(url);
+        if (!url.startsWith(LOCAL_BGM)) this._failed(url);
         return null;
       }
     })();
     this.buffers.set(url, p);
     p.then((buf) => {
-      if (!buf) return;
+      // A pending entry may have been evicted/replaced. Its late completion cannot
+      // create orphan byte accounting or overwrite the replacement's failure state.
+      // A decode that finishes after its entry left the cache (evicted while loading, or the player's own track
+      // replaced or switched off meanwhile — setLobbyTrack) records nothing: bufBytes only ever counts entries of
+      // `buffers`, so the budget of _trimBuffers can never keep a size it has no entry to evict (#814 review)
+      if (this.buffers.get(url) !== p) return;
+      if (!buf) {
+        this.bufRetryAfter.set(url, retryable ? this.now() + BUFFER_RETRY_MS : Infinity);
+        return;
+      }
+      this.bufRetryAfter.delete(url);
       try {
-        this.bufBytes.set(url, (buf.length || 0) * (buf.numberOfChannels || 1) * 4);
+        this.bufBytes.set(url, pcmBytes(buf));
         this._trimBuffers();
       } catch { /* ignore */ }
     }, () => {});
@@ -846,20 +909,64 @@ export class AudioManager {
   }
 
   /**
+   * Decode audio bytes in this manager's context (null before the first gesture, or when the bytes do not decode).
+   * ui/lobbyMedia.js checks the player's own music with it, and hands the result to setLobbyTrack (no second decode).
+   * @param {ArrayBuffer} ab @returns {Promise<AudioBuffer|null>}
+   */
+  decodeBytes(ab) {
+    const ctx = this.ctx;
+    if (!ctx) return Promise.resolve(null);
+    return new Promise((resolve) => {
+      try {
+        const r = ctx.decodeAudioData(ab, resolve, () => resolve(null));
+        if (r && typeof r.then === 'function') r.then(resolve, () => resolve(null));
+      } catch { resolve(null); }
+    });
+  }
+
+  /** The loops the music needs now: the playing one, and the one being started (the latest playBgm's). */
+  _bgmInUse() {
+    const urls = new Set();
+    if (this.bgm?.loopUrl) urls.add(this.bgm.loopUrl);
+    if (this.bgmStarting && this.bgmStarting.token === this.bgmToken) urls.add(this.bgmStarting.url);
+    return urls;
+  }
+
+  /**
    * Evict least-recently-used buffers until both the entry count and the decoded-PCM budget hold. The count alone is
    * not enough once voice lines are in the cache: 180 of them are ~100 MB of PCM (a voice decodes to 0.4–1.3 MB).
+   * The loop that plays or is being started is never evicted. It counts, but the other sounds always keep at least half
+   * the budget: one track alone can be past it (the official 190.9 s m_bat_kazimierz2_2_loop is ~73 MB of PCM at
+   * 48 kHz stereo, the player's own lobby music up to ~140 MB), and before, such a track flushed every sound and then
+   * itself on each start, as `bgm` is still null while it loads (#814 review) [ASSUMED: the half]. Over the budget,
+   * idle tracks (BIG_BUFFER) leave first, then the LRU walk.
    */
   _trimBuffers() {
+    const keep = this._bgmInUse();
     let bytes = 0;
-    for (const n of this.bufBytes.values()) bytes += n;
-    if (this.buffers.size <= BUFFER_CACHE && bytes <= BUFFER_BYTES) return;
-    for (const url of [...this.buffers.keys()]) {
-      if (this.buffers.size <= BUFFER_CACHE && bytes <= BUFFER_BYTES) break;
-      // never evict the playing BGM (a voice keeps its own reference to its buffer)
-      if (this.bgm && url === this.bgm.loopUrl) continue;
+    let kept = 0;
+    for (const [url, n] of [...this.bufBytes]) {
+      if (!this.buffers.has(url)) { this.bufBytes.delete(url); continue; } // never a size without its entry (see _buffer)
+      if (keep.has(url)) kept += n; else bytes += n;
+    }
+    const limit = Math.max(BUFFER_BYTES - kept, BUFFER_BYTES / 2);
+    if (this.buffers.size <= BUFFER_CACHE && bytes <= limit) return;
+    const drop = (url) => {
       bytes -= this.bufBytes.get(url) || 0;
       this.buffers.delete(url);
       this.bufBytes.delete(url);
+      this.bufRetryAfter.delete(url);
+    };
+    if (bytes > limit) {
+      for (const url of [...this.buffers.keys()]) {
+        if (bytes <= limit) break;
+        if (!keep.has(url) && (this.bufBytes.get(url) || 0) > BIG_BUFFER) drop(url);
+      }
+    }
+    for (const url of [...this.buffers.keys()]) {
+      if (this.buffers.size <= BUFFER_CACHE && bytes <= limit) break;
+      // never evict the music in use (a voice keeps its own reference to its buffer)
+      if (!keep.has(url)) drop(url);
     }
   }
 
@@ -883,14 +990,14 @@ export class AudioManager {
       if (!this.ctx) { this.wantBgm = key; return; }
       if (this.bgmSilent) {
         this.wantBgm = key;
-        const silentTrack = resolveBgm(this.getManifest(), key);
+        const silentTrack = this._bgmTrack(key);
         if (this.bgm && silentTrack && this.bgm.loopUrl === silentTrack.loop) { this.bgm.key = key; return; }
         ++this.bgmToken; // a start still waiting for its download stays silent too
         this._fadeOutBgm();
         return;
       }
       this.wantBgm = null;
-      const track = resolveBgm(this.getManifest(), key);
+      const track = this._bgmTrack(key);
       if (this.bgm && track && this.bgm.loopUrl === track.loop) { this.bgm.key = key; return; }
       if (!track && !this.bgm) return;
       const token = ++this.bgmToken;
@@ -908,19 +1015,59 @@ export class AudioManager {
     if (this.lastBgmKey != null) this.playBgm(this.lastBgmKey);
   }
 
+  /**
+   * 自定义大厅音乐 (ui/lobbyMedia.js): the player's own file in place of the lobby's track, wherever bgmKeyFor answers
+   * 'lobby' (title, lobby, room, briefing, draft, 协议启动, result) — through the same BGM gain, fades and volume. `own` = { id, read }
+   * (`read` resolves the file's bytes, decoded here: nothing is fetched), or null for the manifest's track again. The
+   * screen's track changes at once. `decoded`: the AudioBuffer the file's check already made in this context
+   * (decodeBytes), cached as the track instead of a second decode; like any idle track it leaves the cache first when
+   * no lobby screen plays it (_trimBuffers).
+   * @param {{ id: string, read: () => Promise<ArrayBuffer>, decoded?: AudioBuffer | null } | null} own
+   */
+  setLobbyTrack(own) {
+    const prev = this.lobbyTrack;
+    this.lobbyTrack = own && typeof own.read === 'function' && own.id ? { id: String(own.id), read: own.read } : null;
+    if (prev && prev.id !== this.lobbyTrack?.id) { this.buffers.delete(LOCAL_BGM + prev.id); this.bufBytes.delete(LOCAL_BGM + prev.id); }
+    const url = this.lobbyTrack ? LOCAL_BGM + this.lobbyTrack.id : null;
+    if (url && own.decoded && this.ctx && !this.buffers.has(url) && pcmBytes(own.decoded) > 0) {
+      this.buffers.set(url, Promise.resolve(own.decoded));
+      this.bufBytes.set(url, pcmBytes(own.decoded));
+    }
+    this.refreshBgm();
+    this._trimBuffers();
+  }
+
+  /** The track of a BGM key: the player's own lobby music (setLobbyTrack), else the manifest's (resolveBgm). */
+  _bgmTrack(key) {
+    if (key === 'lobby' && this.lobbyTrack) return { intro: null, loop: LOCAL_BGM + this.lobbyTrack.id };
+    return resolveBgm(this.getManifest(), key);
+  }
+
   async _startBgm(key, track, token) {
+    // kept by _trimBuffers while it loads (before the first await: a cache miss below trims at once)
+    this.bgmStarting = { url: track.loop, token };
     const [intro, loop] = await Promise.all([track.intro ? this._buffer(track.intro) : null, this._buffer(track.loop)]);
     if (token !== this.bgmToken || !this.ctx) return;
+    // the player's own lobby track that would not load (its file gone or no longer decodable): the official track, and
+    // ui/lobbyMedia.js is told (onLobbyTrackFailed) so the switch shows it off
+    if (!loop && this.lobbyTrack && track.loop === LOCAL_BGM + this.lobbyTrack.id) {
+      this.buffers.delete(track.loop);
+      this.lobbyTrack = null;
+      try { this.onLobbyTrackFailed?.(); } catch { /* ignore */ }
+      const official = this._bgmTrack(key);
+      if (official) this._startBgm(key, official, token);
+      return;
+    }
     // a cosmetic plugin's track that would not load: the track the manifest names now (its entry fell back)
     if ((!loop && this.fellBack.has(track.loop)) || (track.intro && !intro && this.fellBack.has(track.intro))) {
-      const again = resolveBgm(this.getManifest(), key);
+      const again = this._bgmTrack(key);
       if (again && (again.loop !== track.loop || again.intro !== track.intro)) { this._startBgm(key, again, token); return; }
     }
     if (!loop) return;
     try {
       const ctx = this.ctx;
       const gain = ctx.createGain();
-      gain.connect(this.bgmGain);
+      gain.connect(this.stageMusicGain ?? this.bgmGain);
       const t0 = ctx.currentTime + 0.05;
       gain.gain.setValueAtTime(0, t0);
       gain.gain.linearRampToValueAtTime(1, t0 + FADE_S);
@@ -966,6 +1113,98 @@ export class AudioManager {
       for (const n of cur.nodes) { try { n.src.stop(t + FADE_S + 0.05); } catch { /* ignore */ } }
       setTimeout(() => { try { cur.gain.disconnect(); } catch { /* ignore */ } }, (FADE_S + 0.3) * 1000);
     } catch { /* ignore */ }
+  }
+
+  /** Keep the regular stage loop running underneath the single Fever clip, so it resumes at the same position. */
+  _rampMusic(gain, value, seconds) {
+    if (!gain || !this.ctx) return;
+    const at = this.ctx.currentTime;
+    gain.gain.cancelScheduledValues(at);
+    gain.gain.setValueAtTime(gain.gain.value, at);
+    gain.gain.linearRampToValueAtTime(value, at + seconds);
+  }
+
+  _stopFeverNode(restore = true) {
+    const current = this.feverNode;
+    this.feverNode = null;
+    if (current && this.ctx) {
+      try {
+        this._rampMusic(current.gain, 0, 0.2);
+        current.src.stop(this.ctx.currentTime + 0.21);
+      } catch { /* the clip already ended */ }
+    }
+    if (restore) this._rampMusic(this.stageMusicGain, 1, 0.3);
+  }
+
+  clearFeverMusic() {
+    if (!this.feverCues.size && !this.feverRequest && !this.feverNode) return;
+    this.feverCues.clear();
+    this.feverRequest = null;
+    this._stopFeverNode();
+  }
+
+  _feverEvent(kind, event) {
+    if (!event || typeof event.owner !== 'string' || !Number.isFinite(event.window)) return;
+    const { owner, window, elapsed, remaining, vocal } = event;
+    const previous = this.feverCues.get(owner);
+    if (previous && previous.window > window) return;
+    if (kind === 'mujicaMusicEnd') {
+      if (previous?.window !== window) return;
+      this.feverCues.delete(owner);
+    } else {
+      if (!Number.isFinite(elapsed) || elapsed < 0 || !Number.isFinite(remaining) || remaining <= 0) return;
+      const cue = previous?.window === window ? previous : { window, order: this.now(), ended: false };
+      Object.assign(cue, { elapsed, remaining, received: this.now(), vocal: vocal === true });
+      this.feverCues.set(owner, cue);
+    }
+    this._syncFeverMusic();
+  }
+
+  _syncFeverMusic() {
+    const cue = [...this.feverCues.values()].filter(c => !c.ended && this.now() - c.received < c.remaining * 1000)
+      .reduce((latest, c) => !latest || c.order > latest.order ? c : latest, null);
+    if (!cue || !this.ctx || this.bgmSilent) {
+      this.feverRequest = null;
+      if (this.feverNode) this._stopFeverNode();
+      return;
+    }
+    const tracks = this.getManifest()?.audio?.bgm?.fever;
+    const url = (cue.vocal ? tracks?.vocal : null) || tracks?.instrumental;
+    if (typeof url !== 'string' || (this.feverNode?.cue === cue && this.feverNode.url === url)
+        || (this.feverRequest?.cue === cue && this.feverRequest.url === url)) return;
+    const request = { cue, url };
+    this.feverRequest = request;
+    this._buffer(url).then(buf => {
+      if (this.feverRequest !== request) return;
+      this.feverRequest = null;
+      if (!buf || !this.ctx || this.bgmSilent) return;
+      const late = (this.now() - cue.received) / 1000;
+      if (late >= cue.remaining) return;
+      const old = this.feverNode;
+      const at = this.ctx.currentTime;
+      const offset = old?.cue === cue ? old.offset + at - old.started : cue.elapsed + late;
+      if (offset >= buf.duration) { cue.ended = true; return; }
+      const src = this.ctx.createBufferSource();
+      const gain = this.ctx.createGain();
+      gain.gain.value = 0;
+      src.buffer = buf;
+      src.connect(gain);
+      gain.connect(this.bgmGain);
+      const node = { cue, url, src, gain, offset, started: at };
+      src.onended = () => {
+        gain.disconnect();
+        if (this.feverNode !== node) return;
+        this.feverNode = null;
+        cue.ended = true;
+        this._syncFeverMusic();
+        if (!this.feverNode) this._rampMusic(this.stageMusicGain, 1, 0.3);
+      };
+      src.start(at, offset);
+      this._stopFeverNode(false);
+      this.feverNode = node;
+      this._rampMusic(this.stageMusicGain, 0, 0.2);
+      this._rampMusic(gain, 1, 0.2);
+    }).catch(err => this._warn('fever-music', err));
   }
 
   // ---- SFX ------------------------------------------------------------------------------------------------
@@ -1029,18 +1268,19 @@ export class AudioManager {
 
   /** One cue per real gain, including several layers at once or an inactive bond. */
   layerGain(bondId, add, scope = 'prep') {
-    if (typeof bondId === 'string' && bondId && Number.isFinite(add) && add > 0) this.sfx('bondUp', { volume: 0.7, scope });
+    if (typeof bondId !== 'string' || !bondId || !Number.isFinite(add) || add <= 0) return;
+    this.sfx('bondUp', { volume: 0.7, scope });
+    this.ursusVoice('bond');
   }
 
   /**
    * @param {string} url
-   * @param {{ volume?: number, rate?: number, limited?: boolean, unitKey?: string | null, again?: (() => unknown) | null, pool?: any }} [o]
+   * @param {{ volume?: number, rate?: number, limited?: boolean, unitKey?: string | null, again?: (() => unknown) | null }} [o]
    *   again: the sound's URL picked from the manifest again — played instead once when this one was a cosmetic plugin's
    *   file that would not load (its entry fell back: see the header)
    */
-  _play(url, { volume = 1, rate = 1, limited = false, unitKey = null, again = null, pool = null } = {}) {
+  _play(url, { volume = 1, rate = 1, limited = false, unitKey = null, again = null } = {}) {
     if (!this.ctx || !url || this.volumes.muted || this.volumes.sfx <= 0) return;
-    if (limited && pool) { this._playPool(url, { volume, unitKey, again, pool }); return; }
     const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
     if (limited) { if (!this.limiter.tryAcquire(now, unitKey, url)) return; }
     else if (this.uiVoices >= 12) return;
@@ -1068,121 +1308,6 @@ export class AudioManager {
         s.start();
       } catch { release(); }
     }, release);
-  }
-
-  /**
-   * Official attack/hit pool (#680, audio_data.json soundFXBanks). Decode and delay are bounded separately from
-   * playing voices: admission/takeover happens only when playback is due, so a sustained stream cannot keep
-   * replacing sources before any start. [ASSUMED] Pending caps/coalescing/expiry, audio-clock due admission and
-   * field-owned cancellation are web-client scheduling guards (review #680).
-   */
-  _playPool(url, { volume, unitKey, again, pool }) {
-    const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
-    let load = this.poolLoads.get(url);
-    const key = `${pool.id}:${unitKey ?? ''}`;
-    const previous = load?.get(key);
-    if (previous) { this._dropPoolRequest(previous); load.delete(key); }
-    if (this.poolRequests.size >= POOL_PENDING_MAX || (!load && this.poolLoads.size >= POOL_PENDING_MAX)) return;
-    const req = { url, volume, unitKey, again, pool, ctx: this.ctx, token: this.poolFieldToken, at: now, timer: null };
-    this.poolRequests.add(req);
-    if (load) { load.set(key, req); return; }
-    load = new Map([[key, req]]);
-    this.poolLoads.set(url, load);
-    try {
-      this._buffer(url).then(buf => this._poolDecoded(url, load, buf), () => this._poolDecoded(url, load, null));
-    } catch { this._poolDecoded(url, load, null); }
-  }
-
-  _poolRequestCurrent(req) {
-    return this.poolRequests.has(req) && req.token === this.poolFieldToken && req.ctx === this.ctx
-      && !this.volumes.muted && this.volumes.sfx > 0;
-  }
-
-  _dropPoolRequest(req) {
-    clearTimeout(req.timer);
-    this.poolRequests.delete(req);
-  }
-
-  _poolDecoded(url, load, buf) {
-    this.poolLoads.delete(url);
-    const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
-    for (const req of load.values()) {
-      if (!this._poolRequestCurrent(req) || now - req.at > POOL_DECODE_MAX_MS) { this._dropPoolRequest(req); continue; }
-      if (!buf) {
-        this._dropPoolRequest(req);
-        const next = req.again && this.fellBack.has(url) ? req.again() : null;
-        if (typeof next === 'string' && next !== url) this._play(next, { volume: req.volume, limited: true, unitKey: req.unitKey, pool: req.pool });
-        continue;
-      }
-      const path = unhashedUrl(url).replace(/^\/assets\/audio\/sfx\//, '');
-      const sound = req.pool.sounds?.[path];
-      const delay = Math.max(0, sound?.delay || 0);
-      const due = req.ctx.currentTime + delay;
-      const ready = () => {
-        if (!this._poolRequestCurrent(req)) { this._dropPoolRequest(req); return; }
-        // Wall timers also run while AudioContext is suspended. Keep the file's delay on the audio clock.
-        const remaining = due - req.ctx.currentTime;
-        if (remaining > 1e-6) {
-          req.timer = setTimeout(ready, Math.max(10, remaining * 1000));
-          return;
-        }
-        this._dropPoolRequest(req);
-        this._startPool(req, buf, sound);
-      };
-      ready();
-    }
-    load.clear();
-  }
-
-  /** Admit only playing instances. A zero official cap is unlimited within the remake's global budget. */
-  _startPool({ ctx, url, volume, unitKey, pool }, buf, sound) {
-    const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
-    if (!this.limiter.gapsAllow(now, unitKey, url)) return;
-    const voices = this.poolVoices.get(pool.id) || [];
-    const limit = pool.maxSoundAllowed > 0 ? pool.maxSoundAllowed : Infinity;
-    const oldest = voices.length >= limit ? voices[0] : null;
-    if (oldest && !pool.popOldest) return;
-    if (!oldest && this.limiter.active >= this.limiter.maxVoices) return;
-    const lo = sound?.minPitch > 0 ? sound.minPitch : 1;
-    const hi = sound?.maxPitch >= lo ? sound.maxPitch : lo;
-    // [ASSUMED] Uniform draw within the played file's official range; absent cosmetic files use pitch 1 / delay 0.
-    const rate = lo + (hi - lo) * Math.max(0, Math.min(1, this.random()));
-    let src, gain, timer, acquired = false, done = false;
-    const end = () => {
-      if (done) return;
-      done = true;
-      clearTimeout(timer);
-      if (acquired) {
-        this.limiter.release(url);
-        const index = voices.indexOf(voice);
-        if (index >= 0) voices.splice(index, 1);
-        if (!voices.length) this.poolVoices.delete(pool.id);
-      }
-      try { src?.disconnect(); gain?.disconnect(); } catch { /* ignore */ }
-    };
-    const voice = { stop: () => { try { src?.stop(); } catch { /* already ended */ } end(); } };
-    try {
-      src = ctx.createBufferSource(); gain = ctx.createGain();
-      src.buffer = buf; src.playbackRate.value = rate;
-      gain.gain.value = Math.max(0, Math.min(1.5, volume));
-      src.connect(gain); gain.connect(this.sfxGain);
-      if (oldest) oldest.stop();
-      acquired = this.limiter.tryAcquire(now, unitKey, url, Infinity);
-      if (!acquired) { end(); return; }
-      voices.push(voice); this.poolVoices.set(pool.id, voices);
-      src.onended = end;
-      src.start(ctx.currentTime);
-      timer = setTimeout(end, buf.duration / rate * 1000 + 250);
-    } catch { end(); }
-  }
-
-  /** Field replacement, battle exit and screen cleanup invalidate downloads/delays and stop every playing pool source. */
-  stopPoolSounds() {
-    this.poolFieldToken++;
-    for (const req of this.poolRequests) this._dropPoolRequest(req);
-    // Keep empty loads subscribed: clearing this map would attach more handlers to the same stalled promise next field.
-    for (const load of this.poolLoads.values()) load.clear();
-    for (const voices of this.poolVoices.values()) for (const voice of [...voices]) voice.stop();
   }
 
   /**
@@ -1240,11 +1365,7 @@ export class AudioManager {
       const mix = kind === 'skill' ? null : typeof mode === 'string'
         ? (kind === 'attack' ? u?.attackMix : u?.hitMix)?.[skillIndex] : u?.mix?.[kind];
       if (!unitSoundPlays(mix, this.random())) return true;
-      const poolId = typeof mode === 'string'
-        ? (kind === 'attack' ? u?.attackPools : u?.hitPools)?.[skillIndex] : u?.pools?.[kind];
-      const params = this.getManifest()?.audio?.sfx?.pools?.[poolId];
-      const pool = params ? { ...params, id: poolId } : null;
-      this._play(url, { volume: unitGain(kind === 'attack' || kind === 'hit' ? 0.55 : 0.8, mix), limited: true, unitKey: `${unitId}:${kind}`, again: () => pick().url, pool });
+      this._play(url, { volume: unitGain(kind === 'attack' || kind === 'hit' ? 0.55 : 0.8, mix), limited: true, unitKey: `${unitId}:${kind}`, again: () => pick().url });
       return true;
     } catch { return false; }
   }
@@ -1295,12 +1416,13 @@ export class AudioManager {
     try {
       if (!this.ctx || !this.voiceGain || this.volumes.muted || this.volumes.voice <= 0) return false;
       if (typeof charId !== 'string') return false;
-      const slots = this.getManifest()?.audio?.voice?.[charId];
+      const audio = this.getManifest()?.audio;
+      const resolved = VOICE_PICKS.includes(lang) ? lang : this._voiceLangOf(charId);
+      const slots = dubTree(audio, resolved)?.[charId] ?? dubTree(audio, 'cn')?.[charId];
       if (!slots || typeof slots !== 'object') return false;
       const slot = ['select', 'place', 'start'].find((s) => slots[s]) || Object.keys(slots)[0];
       if (!slot) return false;
-      const resolved = VOICE_PICKS.includes(lang) ? lang : this._voiceLangOf(charId);
-      const line = voiceLine(this.getManifest()?.audio, charId, slot, resolved);
+      const line = voiceLine(audio, charId, slot, resolved);
       if (!line) return false;
       this._stopVoice();
       this.voiceGate.start(slot, null, typeof performance !== 'undefined' ? performance.now() : Date.now());
@@ -1308,6 +1430,38 @@ export class AudioManager {
       this._playVoice(line.url, token, 1, line.fallback);
       return true;
     } catch (err) { this._warn('voice-preview', err); return false; }
+  }
+
+  /** Play an Ursus announcement on the existing voice channel.
+   * @param {keyof typeof URSUS_VOICE} event
+   */
+  ursusVoice(event) {
+    if (acThemeId() !== AC_THEME.URSUS || !this.ctx || !this.voiceGain || this.volumes.muted || this.volumes.voice <= 0) return false;
+    const rule = URSUS_VOICE[event];
+    if (!rule) return false;
+    if (this.voiceGate.playing) {
+      const current = this.ursusVoicePlaying;
+      if (current?.token === this.voiceToken ? rule.priority >= current.priority : !URSUS_VOICE_PREEMPT.has(event)) return false;
+    }
+    const now = this.now();
+    if (now < (this.ursusVoiceUntil.get(event) ?? 0)) return false;
+    const voice = this.win?.__spUI?.manifest?.profiles?.ursus?.voice;
+    const urls = rule.clips.map(id => voice?.[id]).filter(url => typeof url === 'string');
+    if (!urls.length) return false;
+    if (rule.probability < 1 && this.random() >= rule.probability) return false;
+    if (event === 'start') this.ursusVoiceUntil.clear();
+    const alternatives = urls.length > 1 ? urls.filter(url => url !== this.lastUrsusVoice) : urls;
+    const url = alternatives[Math.floor(this.random() * alternatives.length)];
+    this.lastUrsusVoice = url;
+    this._stopVoice();
+    this.voiceGate.start('select', null, typeof performance !== 'undefined' ? performance.now() : Date.now());
+    const token = ++this.voiceToken;
+    this.ursusVoicePlaying = { token, priority: rule.priority };
+    // [ASSUMED] The activity table's cd is in seconds and a lower priority number plays first.
+    this.ursusVoiceUntil.set(event, now + rule.cd * 1000);
+    this.ursusFieldVoiceToken = URSUS_FIELD_ANNOUNCEMENTS.has(event) ? token : null;
+    this._playVoice(url, token, 1);
+    return true;
   }
 
   /**
@@ -1384,8 +1538,8 @@ export class AudioManager {
 
   /** Reset the unit map for a new field (m.field.units = UnitInfo[]). */
   setFieldUnits(units) {
-    this.stopPoolSounds();
     this.stopBondCue();
+    this.clearFeverMusic();
     this.units.clear();
     // unit ids belong to one battle: a cast still held for a unit of the field left must not sound for a unit of the new
     // one that happens to share its id
@@ -1394,7 +1548,13 @@ export class AudioManager {
     this.consumed.clear();
     // a new field is a new battle: the first operator deployed says 行动出发 again and no cooldown carries over
     this.startVoiceDone = false;
-    try { this.voiceGate.reset(); this._stopVoice(); } catch { /* ignore */ }
+    try {
+      // The new field may arrive just after the phase that started its theme announcement.
+      const announcement = this.ursusFieldVoiceToken === this.voiceToken ? this.voiceGate.playing : null;
+      this.voiceGate.reset();
+      if (announcement) this.voiceGate.playing = announcement;
+      else this._stopVoice();
+    } catch { /* ignore */ }
     for (const u of Array.isArray(units) ? units : []) this._track(u);
   }
 
@@ -1402,8 +1562,10 @@ export class AudioManager {
     if (!u || typeof u !== 'object' || u.id == null) return;
     // UnitInfo.spine is the model id (charId / tokenId / enemyId) — the key of sfx.units; kind/defId pick the
     // official class sounds (operator vs summon vs device). `skillActive` follows the ['skill', id, 1] / 0 events.
-    this.units.set(u.id, { def: u.spine || u.defId, voice: u.voice || u.spine || u.defId, defId: u.defId ?? null, kind: u.kind ?? null, side: u.side, boss: !!u.boss,
-      skillIndex: Number.isInteger(u.skillIndex) ? u.skillIndex : null, skillActive: !!u.skillActive });
+    const def = u.spine || u.defId;
+    this.units.set(u.id, { def, defId: u.defId ?? null, kind: u.kind ?? null, side: u.side, boss: !!u.boss,
+      skillIndex: Number.isInteger(u.skillIndex) ? u.skillIndex : null, skillActive: !!u.skillActive,
+      personaActive: def === 'char_4217_makoto' && /^Stand_S[123](?:_[12])?$/.test(u.form || '') });
     // a cast that arrived before this unit was known (handleBattleEvents): it sounds now, once
     const held = this.pendingSkill.get(u.id);
     if (held) {
@@ -1520,12 +1682,17 @@ export class AudioManager {
    * @param {any[]} ev
    */
   handleBattleEvents(ev) {
-    if (!this.ctx || !Array.isArray(ev)) return;
+    if (!Array.isArray(ev)) return;
     try {
       const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
       for (const e of ev) {
         if (!Array.isArray(e)) continue;
         const kind = e[0];
+        if (kind === 'fx' && (e[1] === 'mujicaMusic' || e[1] === 'mujicaMusicEnd')) {
+          this._feverEvent(e[1], e[4]);
+          continue;
+        }
+        if (!this.ctx) continue;
         if (kind === 'spawn') { this._track(e[1]); continue; }
         if (kind === 'layer') {
           this.layerGain(e[2], e[3], 'battle');
@@ -1534,10 +1701,11 @@ export class AudioManager {
           if (CHAIN_KINDS.has(e[3])) { this.lastAttacker.delete(e[2]); continue; }
           const src = this.units.get(e[1]);
           if (!src) continue;
+          const skillActive = src.skillActive || src.personaActive;
           // only a hostile attack authors the target's next impact (a heal — an ally aiming at an ally — never does)
           const tgt = this.units.get(e[2]);
-          if (tgt && tgt.side !== src.side) this.lastAttacker.set(e[2], { def: src.def, at: now, skillIndex: src.skillIndex ?? null, skillActive: !!src.skillActive });
-          if (!this.unit(src.def, 'attack', e[1], src.skillIndex ?? undefined, src.skillActive) && src.side === 'enemy') this.battle('enemyHit', { unitKey: `${e[1]}:atk`, volume: 0.35 });
+          if (tgt && tgt.side !== src.side) this.lastAttacker.set(e[2], { def: src.def, at: now, skillIndex: src.skillIndex ?? null, skillActive });
+          if (!this.unit(src.def, 'attack', e[1], src.skillIndex ?? undefined, skillActive) && src.side === 'enemy') this.battle('enemyHit', { unitKey: `${e[1]}:atk`, volume: 0.35 });
         } else if (kind === 'dmg') {
           const by = this.lastAttacker.get(e[1]);
           if (!by || !IMPACT_TYPES.has(e[3])) continue;
@@ -1554,7 +1722,7 @@ export class AudioManager {
             // 作战中N: the equipped skill's own slot (0-based; 作战中4 is the fallback of a 4th slot)
             if (unitSoundClass(u) === 'char') {
               const n = Number.isInteger(u.skillIndex) ? Math.min(4, u.skillIndex + 1) : 1;
-              this.voice(u.voice, `skill${n}`, { unitKey: e[1] });
+              this.voice(u.def, `skill${n}`, { unitKey: e[1] });
             }
           } else {
             // The unit is not tracked yet. The sim emits the cast of a deployment that fires inside its own first tick
@@ -1573,7 +1741,7 @@ export class AudioManager {
         } else if (kind === 'engage') {
           // 行动开始: the first attack a unit makes on an enemy (the sim's ENGAGE, official ENCOUNTER_ENEMY, 3 s apart)
           const u = this.units.get(e[1]);
-          if (u && unitSoundClass(u) === 'char') this.voice(u.voice, 'faceEnemy', { unitKey: e[1] });
+          if (u && unitSoundClass(u) === 'char') this.voice(u.def, 'faceEnemy', { unitKey: e[1] });
         } else if (kind === 'die') {
           const u = this.units.get(e[1]);
           if (!u) continue;
@@ -1606,8 +1774,8 @@ export class AudioManager {
           if (unitSoundClass(u) === 'char') {
             if (!this.startVoiceDone) {
               this.startVoiceDone = true;
-              if (!this.voice(u.voice, 'start')) this.voice(u.voice, 'place', { unitKey: e[1] });
-            } else this.voice(u.voice, 'place', { unitKey: e[1] });
+              if (!this.voice(u.def, 'start')) this.voice(u.def, 'place', { unitKey: e[1] });
+            } else this.voice(u.def, 'place', { unitKey: e[1] });
           }
           if (!url) continue;
           const own = url === m?.audio?.sfx?.units?.[u.def]?.born;
@@ -1615,11 +1783,19 @@ export class AudioManager {
           if (!unitSoundPlays(mix, this.random())) continue;
           this._playUnitUrl(url, own ? `${e[1]}:born` : 'deploy', own ? unitGain(0.8, mix) : 0.5);
         } else if (kind === 'fx') {
-          // a summon used up by its own effect (香槟炸弹 exploding: `consumed`): its impact sound now, no death sound
           const ex = e[4];
-          if (!ex || typeof ex !== 'object' || !ex.consumed || ex.id == null) continue;
-          const u = this.units.get(ex.id);
-          if (!u || u.side === 'enemy') continue;
+          const u = this.units.get(ex?.id);
+          if (!u) continue;
+          const event = e[1];
+          if (u.def === 'char_4217_makoto') {
+            // The instant skill ends before the Persona does. Switch attack banks with the actual form.
+            if (event === 'personaStart' || event === 'personaChange') u.personaActive = true;
+            else if (event === 'personaFinish') u.personaActive = false;
+          }
+          const cues = this.getManifest()?.audio?.sfx?.units?.[u.def]?.skillFx?.[u.skillIndex];
+          if (cues) this._playUnitUrl(cues[event], `${ex.id}:fx:${event}`);
+          // A summon used up by its own effect (香槟炸弹 exploding: `consumed`) plays its impact now.
+          if (!ex.consumed || u.side === 'enemy') continue;
           this.consumed.add(ex.id);
           if (this.consumed.size > 200) this.consumed.delete(this.consumed.values().next().value);
           this.unit(u.def, 'hit', `${ex.id}:boom`);
@@ -1646,15 +1822,24 @@ export function installAudio(deps) {
     manifestGetter = typeof deps?.getManifest === 'function' ? deps.getManifest : manifestGetter;
     if (typeof deps?.onFailed === 'function') audio.onFailed = deps.onFailed;
     audio.install();
-    if (deps?.settings) { audio.setVolumes(deps.settings); audio.setVoiceLang(deps.settings.voiceLang, deps.settings.voiceOverrides); audio.setVoiceNative(deps.settings.voiceNative); }
+    if (deps?.settings) {
+      audio.setVolumes(deps.settings);
+      // The listener's 语音语言 may live in its own store (ui/voiceLanguage.js) rather than in the settings document.
+      if (typeof deps.settings.voiceLang === 'string') audio.setVoiceLang(deps.settings.voiceLang, deps.settings.voiceOverrides);
+      audio.setVoiceNative(deps.settings.voiceNative);
+    }
     if (typeof deps?.subscribe === 'function' && typeof deps?.getState === 'function') {
       const sync = (s) => {
         try {
           const pub = s.match?.public ?? null;
-          if (deps.selectRoute(s) !== 'game') audio.stopBondCue();
+          if (deps.selectRoute(s) !== 'game') {
+            audio.stopBondCue();
+            audio.clearFeverMusic();
+          }
           else if (![PHASE.COMBAT, PHASE.UNITE, PHASE.FINAL_ASSAULT, PHASE.HIDDEN_CORE].includes(pub?.phase)) {
             // A new prep gain can precede its m.public phase update. Cancel only the previous battle's cue.
             audio.stopBondCue('battle');
+            audio.clearFeverMusic();
           }
           // 开战 BGM: the round's own track out of bgm.combatAlts (骑士之日 / 无畏者 are fixed per round, not drawn),
           // so every client of a room hears the same one, a mid-fight re-render (or a teammate view) never switches,
@@ -1664,7 +1849,8 @@ export function installAudio(deps) {
       };
       sync(deps.getState());
       return deps.subscribe((s, prev) => {
-        if (s.match?.public?.phase !== prev?.match?.public?.phase || s.room !== prev?.room || s.session !== prev?.session
+        if (!prev || deps.selectRoute(s) !== deps.selectRoute(prev)
+          || s.match?.public?.phase !== prev?.match?.public?.phase || s.room !== prev?.room || s.session !== prev?.session
           || s.match?.public?.bossId !== prev?.match?.public?.bossId) sync(s);
       });
     }

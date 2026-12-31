@@ -59,6 +59,25 @@ test('DP: starts at 10, +1/s, cap 99; dead operator redeploys after respawnTime 
   assert.equal(h.eventsOf('deploy').length, 2);
 });
 
+test('snapshot DP progress follows fractional recovery, spending and cap without changing DP', () => {
+  const h = makeBattle({ content: 'none', timeLimit: 200 });
+  const p = h.b.getPlayer('p1');
+  const start = p.dp;
+  h.step(8);
+  let snap = h.snapshot();
+  assert.equal(snap.dp, Math.floor(start));
+  approx(snap.dpProgress, 8 / 30);
+  h.step(24);
+  snap = h.snapshot();
+  assert.equal(snap.dp, Math.floor(start) + 1);
+  approx(snap.dpProgress, 2 / 30);
+  h.b.addDp('p1', -3);
+  approx(h.snapshot().dpProgress, snap.dpProgress);
+  h.b.addDp('p1', 1000);
+  assert.equal(h.snapshot().dp, 99);
+  assert.equal(h.snapshot().dpProgress, 1);
+});
+
 test('battle.redeploy(unit) is instant and free; retreat() keeps respawn timers', () => {
   const h = makeBattle({ defs: { chess: { t_guard: guard({ stats: { respawnTime: 50, cost: 50 } }) } }, units: [{ chessId: 't_guard', row: 9, col: 5 }], content: 'none' });
   h.step();
@@ -375,8 +394,9 @@ test('snapshot / event wire format (DESIGN §8.2)', () => {
   const kinds = new Set(Object.values(EV));
   for (const ev of allEv) assert.ok(kinds.has(ev[0]), `known event ${ev[0]}`);
   const spawn = allEv.find((e) => e[0] === 'spawn');
-  assert.deepEqual(Object.keys(spawn[1]).filter((k) => spawn[1][k] !== undefined).slice(0, 15).sort(),
-    ['avatar', 'defId', 'dir', 'facing', 'golden', 'id', 'kind', 'maxHp', 'name', 'ownerId', 'side', 'spine', 'tier', 'x', 'y'].sort());
+  // 16 keys: the attack interval the renderer paces the attack clip with (render/attackRate.js) joined the record
+  assert.deepEqual(Object.keys(spawn[1]).filter((k) => spawn[1][k] !== undefined).slice(0, 16).sort(),
+    ['atkInterval', 'avatar', 'defId', 'dir', 'facing', 'golden', 'id', 'kind', 'maxHp', 'name', 'ownerId', 'side', 'spine', 'tier', 'x', 'y'].sort());
   assert.ok(['UP', 'RIGHT', 'DOWN', 'LEFT'].includes(spawn[1].dir), 'UnitInfo.dir is a direction');
   const atk = allEv.find((e) => e[0] === 'atk');
   assert.equal(atk.length, 4);

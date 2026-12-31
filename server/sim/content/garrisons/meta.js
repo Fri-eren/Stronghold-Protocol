@@ -29,9 +29,16 @@
 //     fires on another event and reads the player's refreshes of the round (roundStats), like 本回合每获得过 / 每花费.
 
 import { metaBonds, frontPiece, behindPiece, distinctTiers } from '../support/meta.js';
+import { GARRISON_UPGRADE_COUNTER_PREFIX, garrisonUpgradeAmount } from '../../../../shared/garrisonProgress.js';
 
 const ids = (s) => String(s ?? '').split(',').map((x) => x.trim()).filter(Boolean);
 const num = (v, d = 0) => (typeof v === 'number' && Number.isFinite(v) ? v : typeof v === 'string' && v.trim() !== '' && Number.isFinite(+v) ? +v : d);
+
+/** "至多为N" in a 特质's description (its cap). null when the text has none. */
+function textCapOf(g) {
+  const m = /至多为(\d+)/.exec((g && g.desc) || '');
+  return m ? +m[1] : null;
+}
 
 /** "（无需激活盟约）" → false; "使已激活的…" / "当前激活且…" / "自身已激活的盟约" → true. */
 export function requireActiveOf(g) {
@@ -91,8 +98,36 @@ function rowCondition(ctx, me) {
 
 const H = {};
 
+H.SERVER_GAIN_CHAR = {
+  run(ctx) {
+    for (let i = 0; i < Math.min(10, num(ctx.source.bb.count, 1)); i++) ctx.grantChess(ctx.source.bbStr.chess);
+  },
+};
+
+H.SERVER_ADD_BOND_ACTIVATED_RANDOM = {
+  run(ctx) {
+    const active = bondOrder(ctx).filter((id) => ctx.bondActive(id));
+    if (!active.length) return;
+    for (let i = 0; i < Math.min(10, num(ctx.source.bb.rand_count, 1)); i++) ctx.addLayers(ctx.rng.pick(active), num(ctx.source.bb.count), { requireActive: true });
+  },
+};
+
+H.SERVER_ADD_BOND_FRONT_ALL_LAYER = {
+  run(ctx) {
+    const me = selfView(ctx);
+    if (!onBoard(me)) return;
+    const dir = me.dir || 'RIGHT';
+    for (const p of chessOnBoard(ctx)) {
+      const ahead = dir === 'UP' ? p.col === me.col && p.row > me.row : dir === 'DOWN' ? p.col === me.col && p.row < me.row
+        : dir === 'LEFT' ? p.row === me.row && p.col < me.col : p.row === me.row && p.col > me.col;
+      if (ahead) addAll(ctx, metaBonds(ctx, p), num(ctx.source.bb.count), true);
+    }
+  },
+};
+
 H.SERVER_ADD_BOND = {
   run(ctx) {
+    if (!rowCondition(ctx, selfView(ctx))) return;
     const { bb, bbStr, garrison, piece } = ctx.source;
     const bonds = ids(bbStr.bond);
     // 录武官 (hidden 4_15) carries garrison_157 (【奇迹】+3) next to garrison_156 (【炎】+6、【奇迹】+3) with the same text:
@@ -127,6 +162,8 @@ H.SERVER_ADD_BOND_METHOD = {
       case 'hand_count': addAll(ctx, bonds, ctx.hand().filter((p) => p && p.kind === 'chess').length * multi, ra); break;
       case 'same_row': addAll(ctx, bonds, sameRowCount(ctx, me) * multi, ra); break;
       case 'same_bond_diff_lv':
+        // V1's garrison_53 text names both bonds although its blackboard names only Victoria.
+        if (ctx.data.config?.season === 'act1autochess' && /^garrison_53_[ab]$/.test(ctx.source.garrisonId)) bonds.push('miraShip');
         for (const b of bonds) addAll(ctx, [b], distinctTiers(ctx, (p) => metaBonds(ctx, p).includes(b)).size * multi, ra);
         break;
       default: break;
@@ -238,7 +275,9 @@ H.SERVER_CHESS_PRICE = {
 H.SERVER_GAIN_EQUIP = {
   run(ctx) {
     const { bb, bbStr } = ctx.source;
+    if (ctx.source.garrison?.effectType === 'SERVER_POOL_EQUIP') return H.SERVER_POOL_EQUIP.run(ctx);
     if (!ctx.gd.item(bbStr.chess)) return;
+    // The effect context applies the room's stock rule to this specific fixed gift.
     for (let i = 0; i < Math.min(10, num(bb.count, 1)); i++) ctx.grantItem(bbStr.chess, { requirePool: false });
   },
 };
@@ -246,6 +285,93 @@ H.SERVER_GAIN_EQUIP = {
 H.SERVER_GAIN_FREE_REFRESH_COUNT = {
   run(ctx) { ctx.grantFreeRefresh(num(ctx.source.bb.count, 1)); },
 };
+
+// 规程 prep traits. Progress belongs to the player and trait family, so selling/rebuying
+// or copying a 获得时 effect advances the same upgrade instead of resetting it.
+H.SERVER_ADD_BOND_UPGRADE_LAYER = {
+  run(ctx) {
+    const { bb, bbStr, garrisonId } = ctx.source;
+    const times = ctx.incCounter(GARRISON_UPGRADE_COUNTER_PREFIX + garrisonId) - 1;
+    const amount = garrisonUpgradeAmount('SERVER_ADD_BOND_UPGRADE_LAYER', bb, times);
+    addAll(ctx, ids(bbStr.bond), amount, requireActiveOf(ctx.source.garrison));
+  },
+};
+H.SERVER_GAIN_FREE_REFRESH_UPGRADE_COUNT = {
+  run(ctx) {
+    const { bb, garrisonId } = ctx.source;
+    const times = ctx.incCounter(GARRISON_UPGRADE_COUNTER_PREFIX + garrisonId) - 1;
+    ctx.grantFreeRefresh(garrisonUpgradeAmount('SERVER_GAIN_FREE_REFRESH_UPGRADE_COUNT', bb, times));
+  },
+};
+H.SERVER_GAIN_RANDOM_EQUIP = {
+  run(ctx) {
+    const id = ctx.rollItem({ maxTier: ctx.shopLevel() });
+    if (id) ctx.grantItem(id);
+  },
+};
+H.SERVER_UPGRADE_SELF_EQUIP = {
+  run(ctx) {
+    for (const it of selfView(ctx)?.items || []) ctx.upgradeItem(it.uid);
+  },
+};
+H.SERVER_ADD_BOND_BOARD_EQUIP_CHAR = {
+  run(ctx) {
+    const count = chessOnBoard(ctx).filter(p => p.items?.length).length;
+    addAll(ctx, ids(ctx.source.bbStr.bond), count * num(ctx.source.bb.count), true);
+  },
+};
+H.SERVER_SELF_SELL_PRICE_FIXED = {
+  run(ctx) { ctx.setCounter(`gar:sell:fixed:${ctx.source.piece.uid}`, num(ctx.source.bb.price)); },
+};
+// 海沫 "自身售出价格+1（自身售出价格至多为4）" / elite "+2（至多为8）": the cap is on the PRICE the piece has, not on
+// the bonus, so an elite that inherited twice its best merged copy (acquire.js _inheritSellPrice: 4 → 8) stops at its
+// own cap instead of growing past it.
+H.SERVER_SELF_SELL_PRICE_DELTA = {
+  run(ctx) {
+    const piece = ctx.source.piece;
+    if (!piece || !Number.isInteger(piece.uid) || piece.uid <= 0) return;
+    const k = `gar:sell:delta:${piece.uid}`;
+    const cur = ctx.sellPrice(piece.uid);
+    const base = cur - ctx.counter(k); // the price before this 特质's bonus (an inherited / fixed price, else the table)
+    const cap = textCapOf(ctx.source.garrison) ?? base + num(ctx.source.bb.max, 0);
+    const next = Math.min(cap, cur + num(ctx.source.bb.count, 0));
+    ctx.setCounter(k, Math.max(0, next - base));
+  },
+};
+H.SERVER_ADD_BOND_POSITION_COUNT_SELL_PRICE = {
+  run(ctx) {
+    const me = selfView(ctx);
+    if (!onBoard(me)) return;
+    const other = ctx.source.bbStr.dir === 'behind' ? behindPiece(ctx, me) : frontPiece(ctx, me);
+    for (const p of [me, other]) if (p?.kind === 'chess') {
+      addAll(ctx, metaBonds(ctx, p), ctx.sellPrice(p.uid) * num(ctx.source.bb.multi, 1), true);
+    }
+  },
+};
+H.SERVER_ADD_BOND_BOARD_SELL_PRICE = {
+  run(ctx) {
+    const { bb, bbStr } = ctx.source;
+    const sum = chessOnBoard(ctx).reduce((n, p) => n + ctx.sellPrice(p.uid), 0);
+    addAll(ctx, ids(bbStr.bond), Math.min(num(bb.max, Infinity), sum * num(bb.multi, 1)), true);
+  },
+};
+H.SERVER_ADD_ACTIVATED_BOND_BY_ALIVE_CHAR = {
+  run(ctx, ev) {
+    const alive = (ev?.result?.unitsEnd || []).filter(u => u.alive && ctx.piece(u.uid)?.kind === 'chess').length;
+    addAll(ctx, metaBonds(ctx, ctx.source.piece), Math.min(num(ctx.source.bb.max_count, Infinity), alive * num(ctx.source.bb.count, 1)), true);
+  },
+};
+H.SERVER_GAIN_SPECIAL_REFRESH_BOND_CHAR = {
+  run(ctx) {
+    const { bb, bbStr } = ctx.source;
+    const id = `gar:refresh:${bbStr.bond}`;
+    const pending = num(ctx.effect(id)?.params?.count);
+    ctx.addEffect({ id, key: 'effect:garrison_bond_refresh', battle: false, hidden: true,
+      params: { bond: bbStr.bond, count: pending + num(bb.count, 1) } });
+  },
+};
+// SERVER_CONVERT_TEMP_BOND(_BY_BOND_CHAR) settles in bonds/third.js battleEnd,
+// where the temporary stacks still exist. Only the converted layerGains cross the BattleResult boundary.
 
 H.SERVER_GAIN_RANDOM_EQUIP_CHESS_IN_POOL = {
   run(ctx) {
@@ -264,7 +390,9 @@ H.SERVER_GAIN_RANDOM_EQUIP_CHESS_IN_POOL = {
 function rollEquip(ctx, poolId, golden) {
   const pool = ctx.data.choices && ctx.data.choices.pools ? ctx.data.choices.pools[poolId] : null;
   if (golden && pool && Array.isArray(pool.weighted) && Array.isArray(pool.goldenWeights) && pool.goldenWeights.length === pool.weighted.length) {
-    const pairs = pool.weighted.map((x, i) => [x[0], Math.max(0, num(pool.goldenWeights[i]))]).filter(([id, w]) => w > 0 && ctx.gd.item(id));
+    const capped = ctx.gd.economy.regulationEquipmentStock === true;
+    const pairs = pool.weighted.map((x, i) => [x[0], Math.max(0, num(pool.goldenWeights[i]))])
+      .filter(([id, w]) => w > 0 && ctx.gd.item(id) && (!capped || ctx.canGainItem(id)));
     let total = 0;
     for (const [, w] of pairs) total += w;
     if (total > 0) {
@@ -272,6 +400,7 @@ function rollEquip(ctx, poolId, golden) {
       for (const [id, w] of pairs) { r -= w; if (r < 0) return id; }
       return pairs[pairs.length - 1][0];
     }
+    if (capped) return null;
   }
   const r = ctx.rollPool(poolId);
   return r && r.kind === 'item' ? r.id : null;
@@ -302,10 +431,39 @@ H.SERVER_POOL_CHAR = {
 H.SERVER_MOST_BOND = {
   run(ctx) {
     if (!rowCondition(ctx, selfView(ctx))) return;
-    let best = [], bc = 0;
+    if (ctx.data.config?.season === 'act3autochess' && ctx.source.garrison.eventType === 'SERVER_PREP_START') {
+      const byCount = new Map();
+      for (const bond of bondOrder(ctx)) {
+        const count = ctx.bondCount(bond);
+        if (count <= 0) continue;
+        if (!byCount.has(count)) byCount.set(count, []);
+        byCount.get(count).push(bond);
+      }
+      // [ASSUMED] Use the most populated bond with an available copy when the leading bonds are exhausted.
+      for (const count of [...byCount.keys()].sort((a, b) => b - a)) {
+        for (const bond of ctx.rng.shuffle(byCount.get(count))) {
+          const id = ctx.rollChess({ bond, maxTier: 6 });
+          if (id && ctx.grantChess(id)) return;
+        }
+      }
+      return;
+    }
+    if (ctx.source.garrison.eventType === 'SERVER_CHESS_SOLD') {
+      const soldBase = ctx.gd.baseIdOf(ctx.source.piece.id);
+      const bonds = bondOrder(ctx).map(id => ({ id, count: ctx.bondCount(id) }));
+      // [ASSUMED] If the leading bonds have no eligible copy, try the next largest count, including zero.
+      ctx.rng.shuffle(bonds);
+      bonds.sort((a, b) => b.count - a.count);
+      for (const { id: bond } of bonds) {
+        const id = ctx.rollChess({ bond, maxTier: ctx.shopLevel(), filter: id => ctx.gd.baseIdOf(id) !== soldBase });
+        if (id && ctx.grantChess(id)) return;
+      }
+      return;
+    }
+    let best = [], bc = 1;
     for (const id of bondOrder(ctx)) {
       const c = ctx.bondCount(id);
-      if (c > bc) { bc = c; best = [id]; } else if (c === bc && c > 0) best.push(id);
+      if (c > bc) { bc = c; best = [id]; } else if (c === bc) best.push(id);
     }
     const order = best.length > 1 ? ctx.rng.shuffle(best.slice()) : best;
     for (const bond of order) {
@@ -434,5 +592,22 @@ H.SERVER_FRONT_SAME_EFFECT_PREP_START = {
 export const HANDLERS = Object.freeze(H);
 
 export function registerMeta(registry) {
+  registry.effect('garrison_bond_refresh', {
+    onRefresh(ctx, ev) {
+      if (ev?.trigger) return;
+      const ref = ctx.source.ref, p = ref.params;
+      const bonds = ids(p.bond), slots = ctx.shopSlots();
+      if (slots.some(s => s?.kind === 'chess' && ctx.chessRecord(s.id)?.bonds?.some(b => bonds.includes(b)))) {
+        if (--p.count <= 0) ctx.removeEffect(ref.id);
+        return;
+      }
+      const id = ctx.rollChess({ maxTier: ctx.shopLevel(), filter: id => ctx.chessRecord(id)?.bonds?.some(b => bonds.includes(b)) });
+      const index = slots.findIndex(s => s?.kind === 'chess');
+      if (id && index >= 0) {
+        ctx.setShopSlot(index, { kind: 'chess', id, basePrice: ctx.gd.chessPrice(id), sold: false, frozen: false });
+        if (--p.count <= 0) ctx.removeEffect(ref.id);
+      }
+    },
+  });
   for (const [key, h] of Object.entries(H)) registry.garrison(key, h);
 }

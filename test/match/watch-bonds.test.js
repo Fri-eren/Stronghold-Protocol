@@ -28,6 +28,39 @@ import { bondMembers, diyGetter, diyRecordFor, memberHeadCount } from '../../pub
 const row = (h, pid) => h.m.publicView().players.find((p) => p.playerId === pid);
 const entry = (list, id) => (list || []).find((b) => b.bondId === id) || null;
 
+test('public bond views reuse unchanged computation but invalidate on state and pending gains', () => {
+  const h = makeMatch({ mode: 'coop', humans: 2, seed: 91, fake: true }).start();
+  try {
+    h.toPrep(1);
+    const ps = h.ps('p_0');
+    ps.layers.yanShip = 3;
+    ps.recompute();
+    const original = ps.bondsView;
+    let calls = 0;
+    ps.bondsView = function () { calls++; return original.call(this); };
+    const first = row(h, 'p_0').bonds;
+    assert.equal(entry(first, 'yanShip').layers, 3);
+    first[0].layers = -100;
+    const second = row(h, 'p_0').bonds;
+    assert.equal(calls, 1, 'progress-only broadcasts do not rebuild bonds');
+    assert.equal(entry(second, 'yanShip').layers, 3, 'responses cannot mutate the cache');
+    ps.pendingLayerGains = { yanShip: 2 };
+    assert.equal(entry(row(h, 'p_0').bonds, 'yanShip').layers, 5);
+    ps.pendingLayerGains.yanShip = 4;
+    assert.equal(entry(row(h, 'p_0').bonds, 'yanShip').layers, 7, 'in-place pending changes are visible');
+    ps.pendingLayerGains = null;
+    ps.layers.yanShip = 8;
+    ps.recompute();
+    assert.equal(entry(row(h, 'p_0').bonds, 'yanShip').layers, 8);
+    const beforeDirty = calls;
+    ps.dirty();
+    row(h, 'p_0');
+    assert.equal(calls, beforeDirty + 1);
+    ps.eliminate(1);
+    assert.deepEqual(row(h, 'p_0').bonds, []);
+  } finally { h.m.dispose(); }
+});
+
 test('m.public players[].bonds: every bond with members, layers or a tier — the m.private list minus thresholds / countsHand', () => {
   const h = makeMatch({ mode: 'coop', humans: 2, seed: 91, fake: true }).start();
   h.toPrep(1);
@@ -241,6 +274,25 @@ test('runner: state().bondLayers = the absolute live counts of the bonds that gr
   r.store.patch('match', { public: { phase: 'PREP' } });
   assert.deepEqual(r.store.get().match.battle?.bondLayers ?? {}, {});
   r.runner.dispose();
+});
+
+test('runner refreshes bond layers at battle end when permanent gains and expiring temporary layers offset each other', async (t) => {
+  const start = realStart();
+  const player = start.spec.players[0];
+  const [first, second] = Object.keys(player.bonds);
+  for (const id of [first, second]) Object.assign(player.bonds[id], { active: true, tier: 1, layers: 10 });
+  const r = rig();
+  t.after(() => r.runner.dispose());
+  r.net.emit('b.start', start);
+  await r.settle();
+  const { battle } = r.runner._entries.get(start.battleId);
+  assert.equal(battle.addTemporaryLayers(player.playerId, first, 4), 4);
+  r.advance(40);
+  assert.deepEqual(r.store.get().match.battle.bondLayers[player.playerId], { [first]: 14 });
+  battle.on('battleEnd', () => battle.addLayers(player.playerId, second, 4, 'test'));
+  battle.after(0, () => battle.forceEnd('timeout'));
+  r.advance(150);
+  assert.deepEqual(r.store.get().match.battle.bondLayers[player.playerId], { [second]: 14 });
 });
 
 test('runner: ownerOps(ownerId) = that player\'s operators in the battle on screen (a teammate\'s popup members), [] elsewhere', async () => {

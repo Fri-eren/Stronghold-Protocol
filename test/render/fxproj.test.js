@@ -37,14 +37,14 @@ function unit(id, x, y, o = {}) {
 }
 
 /** A FxSystem on fake layers; `views` resolves fx ids; ts = battle clock rate. */
-function makeFx({ quality = 'high', ts = 2, load = 0, views = [] } = {}) {
+function makeFx({ quality = 'high', ts = 2, load = 0, views = [], ...more } = {}) {
   const P = fake.P;
   const ctx = fakeViewCtx(P);
   const map = new Map(views.map((v) => [v.id, v]));
   const fx = new FX.FxSystem({
     P, layers: ctx.layers, cam: () => cam, heightAt: () => 0, settings: { quality, damageNumbers: true },
     timeScale: () => ts, loadLevel: () => load, subProfOf: () => null, view: (id) => map.get(id) || null,
-    screenSize: () => ({ width: 1600, height: 900 }), fieldTop: () => 120,
+    screenSize: () => ({ width: 1600, height: 900 }), fieldTop: () => 120, ...more,
   });
   return { fx, map };
 }
@@ -401,6 +401,51 @@ describe('蕾缪安 S3: lock, bombardShell, bombard', () => {
     assert.equal(long.x0, 2.5, 'rising from where she stands');
     run(fx, 1);
     assert.equal(fx.projs.length, 0);
+  });
+});
+
+describe('盐坨子炮 shell', () => {
+  test('leaves the cannon tile, flies the event t, then blasts the landing tile', () => {
+    const { fx } = makeFx();
+    const blasts = [];
+    const explosion = fx.explosion.bind(fx);
+    fx.explosion = (x, y, z, r, col, o) => { blasts.push([x, y, r, !!o && !!o.heavy]); return explosion(x, y, z, r, col, o); };
+    fx.simFx('cannonShell', 6, 9, { fx0: 6, fy0: 13, r: 1.5, t: 0.9 });
+    assert.equal(fx.projs.length, 1, 'the shell is in flight');
+    const pr = fx.projs[0];
+    assert.deepEqual([pr.x0, pr.y0], [6, 13], 'fired from the cannon\'s own tile');
+    assert.deepEqual([pr.tx, pr.ty], [6, 9], 'onto the fixed landing tile');
+    assert.ok(pr.rise > 0, 'it climbs out of the barrel first');
+    assert.ok(liveTex(fx, 'muzzle').length > 0, 'a muzzle flash on the cannon');
+    run(fx, 0.2);                       // 0.45 real s of flight at the default clock rate
+    assert.equal(fx.projs.length, 1, 'still in the air');
+    assert.deepEqual(blasts, [], 'nothing has exploded yet');
+    run(fx, 0.4);
+    assert.equal(fx.projs.length, 0, 'landed');
+    assert.deepEqual(blasts, [[6, 9, 1.5, true]], 'one heavy blast on the landing tile');
+  });
+
+  test('an event without fx0/fy0 fires from the landing tile (no flight across the board)', () => {
+    const { fx } = makeFx();
+    fx.simFx('cannonShell', 6, 9, { r: 1.5, t: 0.9 });
+    assert.deepEqual([fx.projs[0].x0, fx.projs[0].y0], [6, 9]);
+  });
+
+  test('the official prefabs take the muzzle flash and the blast when the callbacks play them', () => {
+    const calls = [];
+    const { fx } = makeFx({
+      onCannonShot: (x, y, z, tx, ty) => { calls.push(['shot', x, y, z, tx, ty]); return true; },
+      onCannonImpact: (x, y, z, r) => { calls.push(['impact', x, y, z, r]); return true; },
+    });
+    let blasts = 0;
+    const explosion = fx.explosion.bind(fx);
+    fx.explosion = (...a) => { blasts++; return explosion(...a); };
+    fx.simFx('cannonShell', 6, 9, { fx0: 6, fy0: 13, r: 1.5, t: 0.9 });
+    assert.deepEqual(calls[0], ['shot', 6, 13, 0, 6, 9], 'the firing animation receives the cannon and target tiles');
+    assert.equal(liveTex(fx, 'muzzle').length, 0, 'the official prefab stands in for the drawn flash');
+    run(fx, 0.6);
+    assert.deepEqual(calls[1], ['impact', 6, 9, 0, 1.5]);
+    assert.equal(blasts, 0, 'the official explosion stands in for the drawn blast');
   });
 });
 

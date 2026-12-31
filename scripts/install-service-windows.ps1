@@ -1,8 +1,9 @@
 ﻿<#
-  卫戍协议：盟约 · 开机自动在后台运行服务器（Windows 任务计划程序）+ 防火墙规则。文档：docs\DEPLOY.md
+  卫戍协议：盟约 · 开机自动在后台运行服务器（Windows 任务计划程序）+ 防火墙规则。文档：docs\operations\DEPLOY.md
   用法（会自动请求管理员权限）：
     powershell -ExecutionPolicy Bypass -File scripts\install-service-windows.ps1              # 安装并立即启动
     powershell -ExecutionPolicy Bypass -File scripts\install-service-windows.ps1 -Port 8080 -Verify sample
+    powershell -ExecutionPolicy Bypass -File scripts\install-service-windows.ps1 -SaveMatchHistory  # 开启在线战绩保存
     powershell -ExecutionPolicy Bypass -File scripts\install-service-windows.ps1 -Status     # 查看状态
     powershell -ExecutionPolicy Bypass -File scripts\install-service-windows.ps1 -Restart    # 更新代码后重启
     powershell -ExecutionPolicy Bypass -File scripts\install-service-windows.ps1 -Stop
@@ -18,6 +19,7 @@ param(
   [ValidateSet('off', 'sample', 'all')][string]$Verify = 'off',
   [string]$TaskName = 'StrongholdProtocol',
   [switch]$AllowPublicNetwork,
+  [switch]$SaveMatchHistory,
   [switch]$NoFirewall,
   [switch]$Status,
   [switch]$Stop,
@@ -142,7 +144,8 @@ try {
     Stop-ServerProcesses
     Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false
   }
-  $action = New-ScheduledTaskAction -Execute 'cmd.exe' -Argument "/d /c `"`"$Runner`"`"" -WorkingDirectory $Root
+  $historyArg = if ($SaveMatchHistory) { ' --save-match-history' } else { '' }
+  $action = New-ScheduledTaskAction -Execute 'cmd.exe' -Argument "/d /c `"`"$Runner`"$historyArg`"" -WorkingDirectory $Root
   $trigger = New-ScheduledTaskTrigger -AtStartup
   $trigger.Delay = 'PT20S'   # give the network a moment after boot
   $principal = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest

@@ -9,13 +9,17 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { unscaled } from '../helpers/uiSize.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 globalThis.fetch = async (url) => {
   const name = String(url).split('/').pop();
   try { const body = readFileSync(path.join(ROOT, 'data', name), 'utf8'); return { ok: true, status: 200, json: async () => JSON.parse(body) }; } catch { return { ok: false, status: 404, json: async () => ({}) }; }
 };
-const { RosterRow, RosterHead, statsPreview, LoadoutStats, ModuleInfo } = await import('../../public/js/screens/loadout.js');
+const { RosterRow, RosterHead, DeckCard, statsPreview, LoadoutStats, ModuleInfo } = await import('../../public/js/screens/loadout.js');
+const { setSkin, clearSkin, setPortraits, skinsStore, ownerSkin } = await import('../../public/js/ui/skins.js');
+const { chessAvatarUrl, chessPortraitUrl } = await import('../../public/js/ui/assetUrls.js');
+const { ROW_CONTROL_SELECTOR } = await import('../../public/js/screens/loadoutSections.js');
 const { CultivationSelects, CultivationSection, cultivateName } = await import('../../public/js/screens/cultivation.js');
 const { DiyPanelView } = await import('../../public/js/screens/diy.js');
 const { data } = await import('../../public/js/data.js');
@@ -48,6 +52,47 @@ test('a row: portrait / name pick, three skill slots (an empty one for a two-ski
   const pick = find(r, (v) => hasClass(v, 'lo-card__pick'))[0];
   pick.props.onClick();
   assert.deepEqual(picks, [INSIDE]);
+  // the row itself picks too (a click that does not land on one of its controls): the gaps between its columns, the
+  // module column's spare slots (a normal chess has none) and the padding used to do nothing. The guard is the shared
+  // `rowControlHit` (screens/loadoutSections.js): its selector is pinned token by token — a dropped token would let that
+  // control reach the row handler — and it is anchored to the row, so a wrapping button / link cannot swallow its clicks.
+  assert.deepEqual(ROW_CONTROL_SELECTOR.split(',').map((s) => s.trim()), ['button', 'select', '.lo-select', 'input', 'textarea', 'a'],
+    'the guard names every control a row holds');
+  // …and every control the row actually renders is one of them
+  const rendered = find(r, (v) => ['button', 'select', 'input', 'textarea', 'a'].includes(v.type));
+  assert.ok(rendered.length >= 5, `${rendered.length} controls in the row`);
+  for (const c of rendered) assert.ok(ROW_CONTROL_SELECTOR.includes(c.type), `${c.type} is covered by the guard`);
+  assert.ok(find(r, (v) => hasClass(v, 'lo-select')).length >= 2, 'the 潜能 / 练度 selects sit in .lo-select wrappers (that token covers them)');
+  // a minimal DOM double: closest() walks up to the first match, contains() up from a node. It refuses any other selector,
+  // so the guard must hand it ROW_CONTROL_SELECTOR (and the row's own `.lo-card`).
+  const node = (kind = null, parent = null) => {
+    const it = { kind, parent, contains: (n) => { for (let p = n; p; p = p.parent) if (p === it) return true; return false; } };
+    it.closest = (sel) => {
+      const wanted = sel === ROW_CONTROL_SELECTOR ? 'control' : sel === '.lo-card' ? 'row' : null;
+      assert.ok(wanted, `rowControlHit asked for a selector that is not the shared guard: ${sel}`);
+      for (let p = it; p; p = p.parent) if (p.kind === wanted) return p;
+      return null;
+    };
+    return it;
+  };
+  const rowEl = node('row');
+  const wrapper = node('control');        // a button / link that contains the whole list
+  const nested = node('row', wrapper);    // …and this row
+  const picksBefore = picks.length;
+  r.props.onClick({ target: node(null, rowEl) });
+  assert.equal(picks.length, picksBefore + 1, 'a click on the row\'s own area picks its operator');
+  r.props.onClick({ target: node('control', rowEl) });
+  assert.equal(picks.length, picksBefore + 1, 'a click inside one of its controls keeps that control\'s action (and stays off the detail)');
+  r.props.onClick({ target: node(null, nested) });
+  assert.equal(picks.length, picksBefore + 2, 'a selector match outside the row (a wrapping button / link) does not swallow the row click');
+  // both screens use the one shared guard, and nobody keeps a second copy of the selector
+  for (const file of ['loadout.js', 'diy.js']) {
+    const src = readFileSync(path.join(ROOT, 'public/js/screens', file), 'utf8');
+    assert.match(src, /rowControlHit\(e\)/, `${file} uses the shared guard`);
+    assert.doesNotMatch(src, /'button, select, \.lo-select/, `${file} keeps no copy of the selector`);
+  }
+  const sections = readFileSync(path.join(ROOT, 'public/js/screens/loadoutSections.js'), 'utf8');
+  assert.equal(sections.match(/ROW_CONTROL_SELECTOR = '[^']*'/g).length, 1, 'one definition of the guard selector');
   const skills = find(r, (v) => hasClass(v, 'lo-q--skill'));
   assert.deepEqual(skills.map((b) => [b.props['data-skill'], b.props['aria-pressed']]), [[0, 'false'], [1, 'true']], 'S2 is the default');
   assert.equal(find(r, (v) => hasClass(v, 'lo-q--empty')).length, 1, 'the third slot stays empty');
@@ -63,6 +108,37 @@ test('a row: portrait / name pick, three skill slots (an empty one for a two-ski
   const e = find(row({ level: 'elite' }), (v) => hasClass(v, 'lo-q--skill'))[0];
   assert.match(e.props['aria-label'], new RegExp(`消耗 ${elite.spCost}`));
   assert.equal(row({ level: 'elite' }).props['data-variant'], 'elite');
+});
+
+test('a chosen skin changes the row avatar and the deck card art', () => {
+  const m = data.get('assets');
+  const chess = get(INSIDE);
+  // 本分支的外观按棋子 id 存进 skinsStore（ui/skins.js setSkin），RosterRow / DeckCard 画的 OperatorImage 自己订阅它；
+  // 目录 id 见 shared/skin-catalogue.js「char_498_inside_kitchen_2」（甜品大奖），manifest 按官方 id 收录。
+  const skin = 'char_498_inside_kitchen_2';
+  const skinAvatar = '/assets/char/avatar/skin/char_498_inside_kitchen_2.png';
+  const skinPortrait = '/assets/char/portrait/skin/char_498_inside_kitchen_2.png';
+  const deck = () => DeckCard({ m, chess, golden: get(chess.goldenId), entries: {}, ops: {},
+    onPick() {}, onChange() {}, onOps() {} });
+  const localChoice = () => ownerSkin(chess.charId, { localSkins: skinsStore.get().entries, chessId: INSIDE, baseId: chess.baseId });
+  try {
+    setSkin(INSIDE, skin);
+    assert.equal(localChoice(), skin, 'this browser\'s choice, keyed by the chess id');
+    assert.equal(chessAvatarUrl(m, chess, { skin: localChoice() }), skinAvatar, 'the roster avatar follows the skin');
+    assert.equal(chessPortraitUrl(m, chess, { skin: localChoice() }), skinPortrait, 'the deck card art follows the chosen art');
+    // 两个画法都把图交给共享 OperatorImage（它订阅 skinsStore；DeckCard 走 portrait）
+    const rowImg = find(row({ m }), (v) => v.type?.name === 'OperatorImage')[0];
+    assert.equal(rowImg.props.chess.chessId, INSIDE, 'the row draws the shared OperatorImage');
+    const cardImg = find(deck(), (v) => v.type?.name === 'OperatorImage')[0];
+    assert.ok(cardImg.props.portrait, 'the deck card draws the portrait');
+  } finally {
+    // setSkin 同时写商店立绘（portraits），两个 map 都要复位
+    clearSkin(INSIDE);
+    setPortraits({});
+  }
+  assert.equal(localChoice(), null, 'no choice after clearing');
+  assert.equal(chessAvatarUrl(m, chess, { skin: localChoice() }), m.chars[CHAR(INSIDE)].avatar, 'no choice keeps the operator avatar');
+  assert.equal(chessPortraitUrl(m, chess, { skin: localChoice() }), m.chars[CHAR(INSIDE)].portrait, 'no choice keeps the operator portrait');
 });
 
 test('a row\'s 潜能 / 练度 selects: the defaults quiet, a changed one marked; a change sets the operator\'s settings', () => {
@@ -164,9 +240,13 @@ test('the module card reads its talent changes at the operator\'s 潜能, as 局
   assert.ok(lines.some((x) => x.includes('每攻击到一个敌人回复自身<@ba.kw>50</>生命')), lines.join(' | '));
   assert.ok(lines.some((x) => x === '攻击范围内存在2名及以上敌人时攻击速度<@ba.kw>+12</>'));
   // the detail hands the operator's 潜能 to it — the stored one (cultivationView: opsOf(ops, charId).potential) when the
-  // operator has a 潜能 curve; a data plugin's operator without one gets none, the full-potential text (DESIGN §32.5)
+  // operator has a 潜能 curve; a data plugin's operator without one gets none, the full-potential text (DESIGN §32.5).
+  // The sections themselves moved to screens/loadoutSections.js, so the wiring is asserted in two steps: the screen
+  // passes it to the section, the section forwards it to the card.
   const src = readFileSync(path.join(ROOT, 'public/js/screens/loadout.js'), 'utf8');
-  assert.match(src, /<\$\{ModuleInfo\} m=\$\{m\} golden=\$\{golden\} opt=\$\{modOpt\} potential=\$\{cv\.potentialOn \? cv\.potential : null\} \/>/);
+  const sections = readFileSync(path.join(ROOT, 'public/js/screens/loadoutSections.js'), 'utf8');
+  assert.match(src, /<\$\{ModuleSection\}[\s\S]*?potential=\$\{cv\.potentialOn \? cv\.potential : null\} \/>/, 'the detail passes the operator\'s 潜能');
+  assert.match(sections, /<\$\{ModuleInfo\} m=\$\{m\} golden=\$\{golden\} opt=\$\{modOpt\} potential=\$\{potential\} \/>/, 'the module card reads it at that 潜能');
   const cult = readFileSync(path.join(ROOT, 'public/js/screens/cultivation.js'), 'utf8');
   assert.match(cult, /const cur = opsOf\(ops, charId\);\n  const potentialOn = potentialEditable\(charId, tables\);\n  return \{\n    potential: cur\.potential,/);
 });
@@ -174,7 +254,7 @@ test('the module card reads its talent changes at the operator\'s 潜能, as 局
 test('css: the selected skill\'s frame is square around its icon (GitHub #398 / PR #399): no img max-width clamp, fill beats `.lo-sicon img`', () => {
   // theme.css `img { max-width: 100% }` held the frame's width to the icon's while its height grew by .1rem (36 × 40 px
   // on a phone, 70 × 80 at 1920 px), and the more specific `.lo-sicon img { object-fit: cover }` cropped its side lines
-  const css = readFileSync(path.join(ROOT, 'public/css/screens/loadout.css'), 'utf8');
+  const css = unscaled(readFileSync(path.join(ROOT, 'public/css/screens/loadout.css'), 'utf8'));
   const rule = css.match(/^([^{}\n]*\.lo-sicon__outline) \{([^}]*)\}/m);
   assert.ok(rule, 'the frame rule');
   assert.equal(rule[1], '.lo-sicon .lo-sicon__outline', 'more specific than `.lo-sicon img`');
@@ -186,11 +266,32 @@ test('css: the selected skill\'s frame is square around its icon (GitHub #398 / 
 });
 
 test('css: the head and the rows share one grid (columns aligned), quick targets grow on a coarse pointer, the detail slides over below 1000 px', () => {
-  const css = readFileSync(path.join(ROOT, 'public/css/screens/loadout.css'), 'utf8');
+  const css = unscaled(readFileSync(path.join(ROOT, 'public/css/screens/loadout.css'), 'utf8'));
   assert.match(css, /\.lo-list__head, \.lo \.lo-card \{ display: grid; grid-template-columns: var\(--cols\);/);
+  assert.match(css, /\.lo \.lo-card \{[^}]*cursor: pointer;/, 'the whole row shows itself as a click target (RosterRow onRowClick)');
   assert.match(css, /\.sp-coarse \.lo-list \{ --q: max\(\.44rem, 40px\); \}/);
   const block = css.slice(css.indexOf('@media (max-width: 1000px) {\n  .lo-body'));
   assert.match(block, /\.lo-body \{ grid-template-columns: minmax\(0, 1fr\); \}/);
   assert.match(block, /\.lo-detail-wrap \{ display: none; \}/);
   assert.ok(!/\.lo-grid\b/.test(css), 'the old card grid is gone');
+});
+
+// The 自选编队 picker draws the same detail panel (screens/diy.js hands `.lo-detail` the roster's own head), and the
+// detail column plus the panel's horizontal padding change at 1100 px.
+// 本分支现状：`.lo` 的共享几何变量和 `.lo-body` 已用上，但 `.diy-pick__main` 的宽屏列宽仍写作自己的 1.2fr / 1fr、间距 .12rem，
+// 与 loadout.css 528–530 行「两栏读共享变量」的注释不一致（源码问题已上报）；≤1000 px 时两屏都退成单列。
+test('css: the picker body and the roster share the .lo geometry variables where the branch switched them', () => {
+  const css = readFileSync(path.join(ROOT, 'public/css/screens/loadout.css'), 'utf8');
+  assert.match(css, /--lo-detail-w: 7rem;[\s\S]*--lo-gap-x: \.22rem;[\s\S]*--lo-pad-x: \.3rem;/, 'one source of truth on `.lo`');
+  assert.match(css, /\.lo-body \{[^}]*grid-template-columns: minmax\(0, 1fr\) minmax\(0, var\(--lo-detail-w\)\);[^}]*gap: var\(--lo-gap-x\);/);
+  // 本分支的 .diy-pick__main 还没改读共享变量：宽屏仍是自己的 1.2fr / 1fr 与 .12rem（与上面注释的打算相反）
+  assert.match(css, /\.diy-pick__main \{ flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: minmax\(0, 1\.2fr\) minmax\(0, 1fr\); gap: \.12rem; \}/, 'the picker still repeats its own split on wide screens');
+  // 宽屏 .diy-pick 的横向内边距也还写死 .3rem；≤760 px 才读 --lo-pad-x
+  assert.match(css, /\.diy-pick \{ position: absolute;[^}]*padding: \.12rem \.3rem \.14rem;/);
+  assert.match(css, /\.diy-pick \{ padding: \.08rem var\(--lo-pad-x\) \.1rem; \}/);
+  const narrow = css.slice(css.indexOf('@media (max-width: 1100px) {'));
+  assert.match(narrow, /\.lo \{ --lo-detail-w: 6\.4rem; --lo-gap-x: \.16rem; --lo-pad-x: \.2rem; \}/, 'the ≤1100 geometry both screens read');
+  // ≤1000 px：两屏的正文都收成单列（详情覆盖列表）
+  assert.match(css, /\.lo-body \{ grid-template-columns: minmax\(0, 1fr\); \}/);
+  assert.match(css, /\.diy-pick__main \{ grid-template-columns: minmax\(0, 1fr\); \}/);
 });

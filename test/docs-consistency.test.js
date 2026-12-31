@@ -8,7 +8,8 @@
 // local art, 标准 = 战场#01 only; user playtest #3 (DESIGN §17): temp overflow kept until the first prep its player can
 // act in (never wiped at the round start), the 回环射手 boomerang and 蕾缪安's shells one by one, the live LP, the detail
 // card order and the static game data; user playtest #4 (DESIGN §18): picking by the tile under the pointer and the
-// dragged model held under it (standing on that tile while it is a legal target, §27.62), a single human untimed, the
+// dragged model held under it (following the pointer, never snapped to a tile — the free deploy drag of 2026-10-15 —
+// in place of §27.62), a single human untimed, the
 // strategy draft's one countdown, 机变 two taps, knocked-out
 // operators and the official element gauges, live stats, the shop-only items, skill summons, 炎佑; user playtest #5
 // (DESIGN §19): blocking by contact radius, 联防 forced exit, huge-boss hit areas and 自缚, the element pipeline rules,
@@ -26,7 +27,7 @@
 // battle only — since 0.2.2 a tap on an operator says 选中干员 in every phase).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, readdirSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { GameData } from '../server/match/gamedata.js';
@@ -42,7 +43,7 @@ import * as SIM_CONST from '../server/sim/constants.js';
 import { MULTI_ROUND_BOUNTY_BATTLES } from '../server/match/choices.js';
 import { SELF_BOUND, PART_TRANSFER, BLADE_TRANSFER, DRONE_LINK_BASE } from '../server/sim/content/bosses.js';
 import * as BOARD from '../server/match/board.js';
-import * as DAMAGE from '../server/sim/damage.js';
+import * as DAMAGE from '../server/sim/attack.js';
 import { SUB } from '../server/sim/professions.js';
 import { ENEMY_REACH } from '../public/js/render/pick.js';
 import { BAND_TURN_SECONDS } from '../server/match/Match.js';
@@ -68,7 +69,7 @@ const META = doc('docs/META.md');
 const DATA_MD = doc('docs/DATA.md');
 const SIM = doc('docs/SIM.md');
 const README = doc('README.md');
-const DEPLOY = doc('docs/DEPLOY.md');
+const DEPLOY = doc('custom_docs/operations/DEPLOY.md');
 const PLAYING = doc('docs/PLAYING.md');
 /** The table row of DATA.md whose first cell is `key` (backticked), or ''. */
 const dataRow = (key, from = 0) => {
@@ -295,15 +296,17 @@ test('lost models, live LP, detail card order, static game data (user playtest #
 });
 
 test('user playtest #4 (DESIGN §18): picking by tile, timers, 机变 two taps, down / element state, content — code and every doc agree', () => {
-  // #1 the tile under the pointer; the dragged model held under the pointer (no touch lift, probe or body shapes) —
-  // standing on the pointer's tile while that is a legal target (§27.62, the official deploy drag)
+  // #1 the tile under the pointer; the dragged model held under the pointer (no touch lift, probe or body shapes),
+  // following it and never snapped to a tile (the free deploy drag of 2026-10-15, in place of §27.62)
   assert.equal(ENEMY_REACH, 0.6);
   const app = readFileSync(join(ROOT, 'public/js/render/app.js'), 'utf8');
   const tune = readFileSync(join(ROOT, 'public/js/render/app/tune.js'), 'utf8');
   assert.match(tune, /export const DRAG_HOLD_TILES = 0\.45;/);
-  assert.match(app, /dragStandTile\(p\)/);
-  assert.match(DESIGN, /`dragStandTile/);
-  assert.match(PLAYING, /干员模型直接站在这一格上/);
+  assert.match(tune, /export const DRAG_HOLD_MOUSE_TILES = 0\.12;/);
+  assert.match(app, /v\._follow = f;/);
+  assert.ok(!/dragStandTile/.test(app), 'no tile snapping');
+  assert.match(DESIGN, /never snapped to a tile \(the free deploy drag, 2026-10-15/);
+  assert.match(PLAYING, /干员模型平滑地跟着指针 \/ 手指走，不吸附到格子上/);
   assert.ok(!/TOUCH_LIFT_TILES|drawnAt|pickShape|pieceDragOver/.test(app), 'no touch lift, pixel probe or body shapes (user playtest #4 item 1)');
   assert.match(DESIGN, /`DRAG_HOLD_TILES` = 0\.45 tile/);
   assert.match(DESIGN, /`ENEMY_REACH` 0\.6 tile/);
@@ -340,7 +343,7 @@ test('user playtest #4 (DESIGN §18): picking by tile, timers, 机变 two taps, 
   assert.match(DESIGN, /\*\*爆发冷却\*\*/);
   // player report F5 after 0.1.0 (DESIGN §21.24): the entries carry the tile the operator lies on
   assert.match(DESIGN, /`down: \[\[id, respawnAt \(game s\), respawnTime \(s\), state, row, col\]\]`/);
-  assert.match(SIM, /`burstLocked\(unit\)` in damage\.js/);
+  assert.match(SIM, /`burstLocked\(unit\)` in attack\.js/);
   assert.match(SIM, /损伤抵抗 = the target's data `epResistance`/);
   assert.ok(!/800 phys; no lock/.test(SIM), 'SIM §3: operators\' 侵蚀 locks too');
   assert.match(SIM, /`down: \[\[id, respawnAt, respawnTime, state, row, col\]\]`/);
@@ -484,7 +487,7 @@ test('user playtest #6 (DESIGN §20): summons, skill triggers, blocking, push fo
   assert.equal(ASPD_MIN, 20);
   assert.match(sec(5), /`aspd = clamp\(100 \+ Σaspd \+ base-100, 20, 600\)`/);
   assert.match(sec(5), /isolated \(孤立: no friendly selector picks it/);
-  assert.match(sec(5), /`battle\.push\(e, force, \{ from, dir, fixed, fixedAngle, inward, effect, keepDir \}\)`/);
+  assert.match(sec(5), /`battle\.push\(e, force, \{ from, dir, fixed, fixedAngle, inward, effect \}\)`/);
   assert.match(sec(19), /锏 S3 归于宁静 \(added by §20\.3\)/);
   // #5: the boss pool floor and the verdict (code = §5.5 = §14 = §6.1)
   assert.equal(BOSS_POOL_MIN_HP, 1);
@@ -606,7 +609,7 @@ test('playtest6b follow-up (DESIGN §20.10–§20.13): leader HP, 直接乘算, 
   const s63 = DESIGN.slice(DESIGN.indexOf('### 6.3'), DESIGN.indexOf('### 6.4'));
   assert.match(s52, /are 直接乘算 and go into `Σpct`/);
   assert.match(s53, /`Battle\.applyStrongest`/);
-  assert.match(s55, /\*\*限伤\*\*[^\n]*`ceil\(final\) ≥ 300000` is cancelled[^\n]*before HP shields/);
+  assert.match(s55, /\*\*限伤\*\*[^\n]*`ceil\(estimate\) ≥ 300000` is cancelled[^\n]*before the injury effects/);
   assert.match(s62, /elite onto the consumed deployed copy's tile, else to the hand \(§20\.11\)/);
   assert.ok(!/A merge's elite always goes to the hand/.test(DESIGN), '§6.2: the hand-first wording is gone');
   assert.match(s63, /`BOND_LAYER_CAP` = 999 layers \(the client's `MAX_GARRISON_STACK`/);
@@ -708,7 +711,7 @@ test('player feedback after 0.1.0 (DESIGN §21, v0.1.1): every report mapped, th
   assert.match(sec(8), /`m\.ticker \{text, id, type, priority, playerId\}`/);
   assert.match(META, /The strip queues by `priority`, highest first/);
   // UnitInfo / unitStats / rewardOffer shapes (§8)
-  assert.match(sec(8), /skillIndex\?, moduleId\?, items\?, form\?, skin\? \}/);
+  assert.match(sec(8), /skillIndex\?, moduleId\?, items\?, form\? \}/);
   assert.match(sec(8), /moveSpeed, range\?, base: \{…same\}\}/);
   assert.match(sec(8), /rewardOffer: null \| \{ tier, source: 'merge'\|'special', label, queued, slots/);
   // §6.6 describes the new bot; the old one-liner is gone
@@ -741,7 +744,7 @@ test('batch 6 after 0.1.0 (DESIGN §21.21–§21.25): the hammer per deployment,
   assert.match(sec(5), /liftoff \(an ally's 起飞, 蒂比's skills: it blocks flyers only and has 对地规避/);
   assert.match(sec(5), /an airborne \(起飞\) ally is never a ground enemy's selection/);
   assert.match(sec(5), /ignoreSelect \(no selection/);
-  assert.match(SIM, /camou liftoff` \(/);
+  assert.match(SIM, /camou liftoff[^`]*` \(/); // the flag list gained `nonChar` after this line was written
   // F4: no ground blocking from a fenced tile (§3 = §5.5 = SIM)
   assert.match(sec(3), /The fenced tiles \(围墙 `tile_fence_bound` \/ 围栏 `tile_fence`/);
   assert.match(sec(5), /A ground enemy is never blocked by a unit standing on a tile ground units cannot pass/);
@@ -848,11 +851,12 @@ test('the deliberate trigger deviation (DESIGN §21.29): six 重装 skills DEFAU
   assert.match(DESIGN, /every MANUAL 重装 skill, §21\.12 — but the six of the deliberate deviation, §21\.29/);
   assert.match(DESIGN, /\*\*partly reverted by §21\.29\*\*/);
   assert.match(DESIGN, /\| Six 重装 skills' trigger \(§21\.29\) \|/);
-  // the builder's table is per chess (灰毫 S1 is the generic skcom_atk_up[3]) and the data follows it
+  // the builder's table is per operator charId and skill (灰毫 S1 is the generic skcom_atk_up[3]; the seasons reuse chess
+  // ids for other operators) and the data follows it
   assert.match(doc('tools/build-data.mjs'), /import \{ createOfficialUnitBuilders \} from '\.\.\/server\/plugins\/officialUnitBuilder\.js'/);
   const bd = doc('server/plugins/officialUnitBuilder.js');
   assert.match(bd, /const TRIGGER_DEVIATIONS = Object\.freeze\(\{/);
-  for (const k of ["chess_char_1_04_a: { skchr_udflow_2: 'DEFAULT' }", "chess_char_1_20_a: { skchr_liskam_2: 'DEFAULT' }", "chess_char_2_18_a: { 'skcom_atk_up[3]': 'DEFAULT', skchr_ashlok_2: 'DEFAULT' }", "chess_char_5_08_a: { skchr_horn_2: 'DEFAULT', skchr_horn_3: 'DEFAULT' }"]) assert.ok(bd.includes(k), k);
+  for (const k of ["char_4137_udflow: { skchr_udflow_2: 'DEFAULT' },", "char_107_liskam: { skchr_liskam_2: 'DEFAULT' },", "char_431_ashlok: { 'skcom_atk_up[3]': 'DEFAULT', skchr_ashlok_2: 'DEFAULT' },", "char_4039_horn: { skchr_horn_2: 'DEFAULT', skchr_horn_3: 'DEFAULT' },", "char_2026_yu: { skchr_yu_2: 'SKILL_RANGE' },"]) assert.ok(bd.includes(k), k);
   for (const id of ['chess_char_1_04_b', 'chess_char_2_18_b', 'chess_char_5_08_b']) {
     for (const s of DATA.chess[id].skills.filter((x) => x.trigger.rawRule === 'TAKE_DAMAGE' && x.trigger.rule === 'DEFAULT')) assert.ok(bd.includes(s.skillId), `${id} ${s.skillId}`);
   }
@@ -887,6 +891,13 @@ test('干员战斗语音 (DESIGN §21.30): the manifest data, the official prior
   // download 360 files (19.3 MB, one per operator and slot) nobody hears. `--voice-all` brings the complete set back.
   const slots = ['start', 'faceEnemy', 'select', 'place', 'skill1', 'skill2', 'skill3', 'skill4', 'resultFour', 'resultThree', 'resultTwo', 'resultLose'];
   const prepOnly = ['gacha', 'squad', 'squadFirst'];
+  // 作战中4 is optional: the official charword table has no BATTLE_SKILL_4 line for every operator (锡兰's words jump
+  // CN_027 → CN_029), and the planner never invents one — so a manifest without `skill4` is complete. Where the official
+  // table is cached, every operator that does carry the line must have it planned.
+  const charwordPath = join(ROOT, '.cache/gamedata/excel/charword_table.json');
+  const officialWords = existsSync(charwordPath) ? (JSON.parse(readFileSync(charwordPath, 'utf8')).charWords ?? {}) : null;
+  const officialSkill4 = (id) => !!officialWords
+    && Object.values(officialWords).some((w) => w && w.charId === id && w.placeType === 'BATTLE_SKILL_4');
   const lines = [];
   const walk = (x) => {
     if (typeof x === 'string') lines.push(x);
@@ -894,13 +905,16 @@ test('干员战斗语音 (DESIGN §21.30): the manifest data, the official prior
     else if (x && typeof x === 'object') Object.values(x).forEach(walk);
   };
   for (const id of charIds) {
-    for (const s of slots) assert.ok(voice[id][s], `${id}.${s}`);
+    for (const s of slots) if (s !== 'skill4') assert.ok(voice[id][s], `${id}.${s}`);
+    if (officialSkill4(id)) assert.ok(voice[id].skill4, `${id}.skill4`);
     for (const s of prepOnly) assert.equal(voice[id][s], undefined, `${id}.${s} is not planned by default`);
     walk(voice[id]);
   }
   // a battle slot usually carries several lines (选中干员 / 部署 have two), so the battle set alone stays well above 10 each
   assert.ok(lines.length >= charIds.length * 10, `${lines.length} voice lines for ${charIds.length} operators`);
-  for (const u of lines) assert.match(u, /^\/assets\/audio\/voice\/cn\/char_[^/]+\/cn_\d+\.mp3$/);
+  // .mp3 is the official voice format the pipeline names, but the 2026 operators' lines ship as .wav (PRTS' voice_cn tree
+  // serves them so) — the manifest lists the file the server actually has, and the client plays either.
+  for (const u of lines) assert.match(u, /^\/assets\/audio\/voice\/cn\/char_[^/]+\/cn_\d+\.(?:mp3|wav)$/);
   // the official scheduling numbers (audio_data.json battleVoice.voiceTypeOptions)
   assert.equal(VOICE_PRIORITY.start, 100);
   assert.equal(VOICE_PRIORITY.faceEnemy, 90);
@@ -916,16 +930,20 @@ test('干员战斗语音 (DESIGN §21.30): the manifest data, the official prior
   assert.match(DESIGN, /\*\*Where each line plays — battle only\.\*\*/);
   assert.match(doc('docs/ASSETS.md'), /\| 干员战斗语音 \|/);
   assert.match(doc('docs/ASSETS.md'), /voiceChars/);
-  // 0.2.2: the Japanese dub beside the Chinese one (audio.voiceJp, settings 语音语言, the full zip's switch)
-  assert.equal(Object.keys(manifest.audio?.voiceJp ?? {}).length, charIds.length, 'every voiced operator has its JP tree');
-  assert.equal(manifest.stats.voiceJpChars, charIds.length);
+  // The Japanese tree can include operators whose only official dub is Japanese.
+  const jp = manifest.audio?.voiceJp ?? {};
+  assert.deepEqual(Object.keys(jp).filter((id) => !voice[id]).sort(), ['char_4182_oblvns', 'char_4183_mortis', 'char_4217_makoto']);
+  assert.equal(manifest.stats.voiceJpChars, Object.keys(jp).length);
+  assert.ok(Object.keys(jp).length > charIds.length * 0.9, `${Object.keys(jp).length} JP trees for ${charIds.length} voiced operators`);
   assert.match(doc('docs/ASSETS.md'), /voiceJp: \{ \[charId\]: \{ …the slots of `voice` \} \}/);
+  assert.match(doc('custom_docs/operations/PACKAGING.md'), /`FULL_ZIP_JP_VOICE` 改成 `false` 时/);
   assert.match(doc('docs/DEPLOY.md'), /`FULL_ZIP_JP_VOICE` 改成 `false` 时/);
   assert.match(doc('docs/ASSETS.md'), /voiceEn\?: \{ \[charId\]: \{ …the slots of `voice` \} \}/);
   assert.match(doc('docs/ASSETS.md'), /voiceNativeLangType\?: \{ \[charId\]:/);
   assert.match(doc('docs/DEPLOY.md'), /`FULL_ZIP_OPTIONAL_VOICE`/);
   assert.match(doc('docs/DEPLOY.md'), /5712 个文件，约 169 MB，zip 后约 157 MB/);
-  assert.match(PLAYING, /「语音语言」选 \*\*中文 \/ 日本語 \/ English \/ 한국어\*\*（默认中文，和界面语言无关/);
+  assert.match(PLAYING, /「干员配音」列表选 \*\*中文 \/ 日语 \/ 英语 \/ 韩语\*\*（默认中文，和界面语言无关/);
+  assert.match(PLAYING, /右侧的「干员母语」开关/);
   assert.match(PLAYING, /会说一句官方的「选中干员」语音，休整期也一样/);
   assert.match(SIM, /\['engage', id\]/);
   // the code: every slot the client asks for comes from a running battle's own stream — the three prep-only lines

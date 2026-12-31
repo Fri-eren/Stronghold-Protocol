@@ -20,8 +20,17 @@ const BOOM_SPIN = 22, BOOM_BOW = 0.35, BOOM_MAX_T = 6;
 /** Bombard shell: share of its flight spent rising from the shooter, and the height it climbs / falls from (tiles). */
 const SHELL_RISE = 0.34, SHELL_UP = 5.5;
 
+/** 塔露拉 S3 簇火 without its prefab (fx 'flight'): a straight fire orb, sparking, bursting as arts damage. */
+export const OXI_BOLT = Object.freeze({ look: 'tracer', tint: 0xffd27a, glow: 0xff7a3d, trail: 0xff9a4a, hit: 'arts', len: 0.45, width: 0.16, head: 0.34 });
+
 /** 蕾缪安 S3 shell (fx 'bombardShell'); `look` 'mortar' is its own flight (_stepMortar). */
 const BOMBARD_SHELL = Object.freeze({ look: 'mortar', tint: 0xfff2d8, glow: 0xff9c33, trail: 0xffb35c, smoke: 0x3a3430, len: 1.3, width: 0.3, head: 0.56 });
+
+/**
+ * 盐坨子炮 shell (fx 'cannonShell'): the device's heavy iron ball — bigger and slower-looking than 蕾缪安's, with a
+ * long smoke trail; it carries its own blast (pr.impact) because no sim 'bombard' follows a device's shot.
+ */
+const CANNON_SHELL = Object.freeze({ look: 'mortar', tint: 0xffd2a0, glow: 0xff8a3a, trail: 0xffa05a, smoke: 0x2b2622, len: 1.6, width: 0.38, head: 0.66 });
 
 export class FxProjectiles {
   // ---- helpers ------------------------------------------------------------------------------------------
@@ -166,6 +175,11 @@ export class FxProjectiles {
     const tg = pr.tgt;
     if (tg && !tg.destroyed && tg.alive !== false) { pr.tx = tg.x; pr.ty = tg.y; pr.tz = look === 'shell' ? feetZ(tg) : bodyZ(cam, tg, SHOT_HEIGHT.aim); }
     const k = Math.min(1, pr.t / pr.dur);
+    // a ground-hugging bolt (塔露拉 S3 簇火): its height follows the board under it, so it stays on its lane over terraces
+    if (pr.terrain) {
+      const gx = pr.x0 + (pr.tx - pr.x0) * k, gy = pr.y0 + (pr.ty - pr.y0) * k;
+      pr.z0 = pr.tz = this._groundZ(gx, gy) + 0.06;
+    }
     if (k >= 1 && !pr.hit) { pr.hit = true; pr.fade = 0; this._impact(pr, cam); }
     let fk = 0;
     if (pr.hit) { pr.fade += dt; fk = pr.fade / SHOT_FADE; if (fk >= 1) return false; }
@@ -298,7 +312,7 @@ export class FxProjectiles {
     const spec = pr.spec;
     pr.t += dt;
     const k = pr.t / pr.dur;
-    if (k >= 1) return false;
+    if (k >= 1) { this._shellBlast(pr); return false; }
     let x, y, z, zq;
     if (k < pr.rise) {
       const u = k / pr.rise, ub = Math.max(0, u - 0.25);
@@ -441,6 +455,57 @@ export class FxProjectiles {
       this.particle('tracer', p.x, p.y, { tint: 0xffe0b0, life: 0.16, vy: -s * 16, s0: (s * 0.3) / 16, s1: (s * 0.24) / 16, sx: (1.3 * 16) / (0.3 * 128), a0: 1, a1: 0.2, rot: -Math.PI / 2, anchorX: 1 });
     }
     return pr;
+  }
+
+  /**
+   * 盐坨子炮 (fx 'cannonShell', device m10): the shot leaves the cannon's barrel (its tile, `from`) and lands on the
+   * fixed landing tile (x, y) after `flight` real seconds, where it blasts (_shellBlast). The barrel's flash / smoke
+   * and the closing ring on the spot are drawn here; `ctx.onCannonShot` lets the official trap_cnnon firing prefab
+   * take the flash's place (render/deviceFx.js), and `ctx.onCannonImpact` the blast's.
+   */
+  cannonShell(x, y, r, flight, from, col) {
+    const gz = this._groundZ(x, y);
+    const sx = from ? from.x : x, sy = from ? from.y : y;
+    const g0 = this._groundZ(sx, sy);
+    const pr = this._takeProj();
+    pr.kind = 'cannonShell'; pr.spec = CANNON_SHELL; pr.src = null; pr.tgt = null;
+    pr.x0 = sx; pr.y0 = sy; pr.z0 = g0 + 0.55;              // the barrel sits about half a tile above its plinth
+    pr.tx = x; pr.ty = y; pr.tz = gz;
+    pr.t = 0; pr.dur = clamp(flight, 0.12, 4); pr.fade = 0; pr.hit = false; pr.emit = 0; pr.arc = 0; pr.ang = Math.PI / 2;
+    pr.rise = pr.dur >= 0.35 ? SHELL_RISE : 0;
+    pr.glow = CANNON_SHELL.glow; pr.trailTint = CANNON_SHELL.trail;
+    pr.impact = { r: Math.max(0.5, r), col: col || CANNON_SHELL.glow };
+    this._dressProj(pr);
+    pr.shadow.visible = false;
+    this.projs.push(pr);
+    // the landing tile: a ring closing in over the flight and the splash radius throbbing on the ground
+    const rr = Math.max(0.5, r);
+    this.ring(x, y, gz, rr, rr * 0.22, 0xff5a3a, pr.dur, 'shock', 'in');
+    this.ring(x, y, gz, rr * 0.96, rr, 0xff8a3a, pr.dur, 'ring', 'pulse');
+    const onShot = this.ctx.onCannonShot;
+    const cam = this.ctx.cam();
+    const p = cam.project(sx, sy, pr.z0, this._g);
+    const s = p.s;
+    if (onShot && onShot(sx, sy, g0, x, y)) return pr;     // the official firing animation (trap_cnnon_attack_start)
+    const q = cam.project(x, y, gz, this._q);                 // the flash points down the shot
+    const ang = Math.atan2(q.y - p.y, q.x - p.x);
+    this.particle('muzzle', p.x, p.y, { tint: 0xffc27a, life: 0.11, s0: (s / 64) * 0.7, s1: (s / 64) * 0.95, a0: 1, a1: 0, rot: ang, anchorX: 0.19 });
+    this.particle('glow', p.x, p.y, { tint: 0xffb35c, life: 0.16, s0: (s / 128) * 0.55, s1: (s / 128) * 1, a0: 0.95, a1: 0 });
+    this.smoke(p.x, p.y, s * 0.3, CANNON_SHELL.smoke, 0.4);
+    return pr;
+  }
+
+  /**
+   * The blast of a shell carrying its own impact (the cannon's; 蕾缪安's comes from the sim's separate 'bombard').
+   * `ctx.onCannonImpact` plays the official trap_cnnon explosion instead when it was extracted.
+   */
+  _shellBlast(pr) {
+    const im = pr.impact;
+    if (!im) return;
+    pr.impact = null;
+    const onImpact = this.ctx.onCannonImpact;
+    if (onImpact && onImpact(pr.tx, pr.ty, pr.tz, im.r)) return;
+    this.explosion(pr.tx, pr.ty, pr.tz, im.r, im.col, { heavy: true, smoke: CANNON_SHELL.smoke });
   }
 
   /**

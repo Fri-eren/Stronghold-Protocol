@@ -21,16 +21,57 @@ function nymph(bb, chess, def) {
       onTick: ({ unit: e, buff }) => { if (e.findBuff('apoptosisBurst')) battle.dealDamage(unit, e, { amount: unit.s.atk * buff.data.scale, type: 'elemental', element: 'apoptosis', canDodge: false, tags: ['talent', 'elementDmg'] }); },
     });
   };
+  // S2 怵然震爆 (the default on the default data): one charged hit, fear + apoptosis.
+  const s2 = {
+    kind: 'charges',
+    attack: {
+      atkScale: num(bb.atk_scale, 1),
+      splashRadius: num(bb.projectile_range, 1.5),
+      splashScale: 1,
+      onHit({ battle, unit, target }) {
+        if (target && target.alive && num(bb.fear) > 0) battle.applyStatus(target, 'fear', { duration: num(bb.fear), source: unit });
+        battle.fx('shockBlast', { x: target ? target.x : unit.x, y: target ? target.y : unit.y, id: unit.id });
+      },
+    },
+  };
   return {
-    skill: {
-      kind: 'charges',
-      attack: {
-        atkScale: num(bb.atk_scale, 1),
-        splashRadius: num(bb.projectile_range, 1.5),
-        splashScale: 1,
-        onHit({ battle, unit, target }) {
-          if (target && target.alive && num(bb.fear) > 0) battle.applyStatus(target, 'fear', { duration: num(bb.fear), source: unit });
-          battle.fx('shockBlast', { x: target ? target.x : unit.x, y: target ? target.y : unit.y, id: unit.id });
+    skill: s2,
+    skills: {
+      // S1 笞心击 (V3_1's default skill is S3): ATK +atk, every hit carries apoptosis damage (the talent's
+      // attack@ep_damage_ratio) and a bursting target takes +30 % ATK elemental damage.
+      skchr_nymph_1: {
+        kind: 'duration',
+        mods: { atkPct: num(bb.atk) },
+        attack: {
+          onEachHit({ battle, unit, target }) {
+            if (!target || !target.alive || !target.findBuff('apoptosisBurst')) return;
+            battle.dealDamage(unit, target, {
+              amount: unit.s.atk * num(bb['attack@extra_ep_damage_scale'], 0.3),
+              type: 'elemental', element: 'apoptosis', canDodge: false, tags: ['talent', 'elementDmg'],
+            });
+          },
+        },
+      },
+      skchr_nymph_2: s2,
+      // S3 心防溃决: wider range, ATK +atk, ASPD +attack_speed, 2 targets; a hit on a bursting target is elemental.
+      skchr_nymph_3: {
+        kind: 'duration',
+        mods: { atkPct: num(bb.atk), aspd: num(bb.attack_speed) },
+        targeting: {
+          maxTargets: Math.max(1, Math.floor(num(bb['attack@max_target'], 2))),
+          rangeGrid: def?.skill?.rangeGrid ?? null,
+        },
+        onStart({ battle, unit }) {
+          unit.mem.nymphElemental = battle.on('hit', (c) => {
+            if (c.source !== unit || !unit.skill?.active || !c.dmg?.isAttack) return;
+            if (c.target?.side !== 'enemy' || !c.target.findBuff('apoptosisBurst')) return;
+            // "攻击造成元素伤害": resolve the hit as elemental damage (no DEF / RES) before calculation.
+            c.dmg.type = 'elemental';
+            c.dmg.element = 'apoptosis';
+          }, { owner: unit });
+        },
+        onEnd({ battle, unit }) {
+          if (unit.mem.nymphElemental) { battle.off(unit.mem.nymphElemental); unit.mem.nymphElemental = null; }
         },
       },
     },
@@ -41,7 +82,9 @@ function nymph(bb, chess, def) {
           if (ctx.source !== unit || !t || t.side !== 'enemy' || ctx.type === 'element' || !ctx.dmg?.isAttack) return;
           const skillHit = !!ctx.dmg.isSkill;
           if (t.alive) soul(battle, unit, t, skillHit ? num(bb.element_atk_scale, num(t0.element_atk_scale)) : num(t0.element_atk_scale));
-          if (skillHit && t.alive) elementDmg(battle, unit, t, 'apoptosis', ctx.amount * num(bb.ep_damage_ratio));
+          // S1 carries "attack@ep_damage_ratio" (10 %), S2 the plain key (18 %).
+          const ep = num(bb.ep_damage_ratio, num(bb['attack@ep_damage_ratio'], 0));
+          if (skillHit && t.alive) elementDmg(battle, unit, t, 'apoptosis', ctx.amount * ep);
         }, { owner: unit });
       } },
       { install(battle, unit) { // 窥心钥 (elite module: field-wide, +ASPD at max stacks)

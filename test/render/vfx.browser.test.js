@@ -136,6 +136,47 @@ describe('official battle effects in headless Chrome', { skip }, () => {
     assert.equal(r.stats.tier, 'lite');
   });
 
+  test('particle sheets isolate a frame in both texture tiers, including flipped UVs', async () => {
+    const samples = await page.evaluate(async () => {
+      const { FxGL } = await import('/js/render/vfx/gl.js');
+      const { FrameData } = await import('/js/render/vfx/geom.js');
+      const { compileMaterial } = await import('/js/render/vfx/materials.js');
+      const { mat4 } = await import('/js/render/vfx/math.js');
+      const canvas = document.createElement('canvas');
+      canvas.width = 96; canvas.height = 4;
+      const gl = canvas.getContext('webgl2');
+      if (!gl) throw new Error('WebGL2 unavailable');
+      const sheet = (width) => {
+        const image = new ImageData(width, 1);
+        for (let x = 0; x < width; x++) {
+          const frame = Math.floor((x + 0.5) * 3 / width);
+          image.data.set([frame === 0 ? 255 : 0, frame === 1 ? 255 : 0, frame === 2 ? 255 : 0, 255], x * 4);
+        }
+        return { image, flipped: true, info: { wrapU: 'repeat', filter: 'bilinear' } };
+      };
+      const full = sheet(8), half = sheet(4);
+      const renderer = new FxGL(gl, { texture: (_key, lite) => lite ? half : full, mesh: () => null });
+      const mat = compileMaterial({ shader: 'Torappu/Particles/AlphaBlend', colors: { _TintColor: [0.5, 0.5, 0.5, 0.5] },
+        textures: { _MainTex: { tex: 'sheet' } } });
+      const fd = new FrameData();
+      fd.quads(1);
+      const samples = [];
+      for (const lite of [false, true]) for (const flip of [false, true]) {
+        const scale = flip ? -1 / 3 : 1 / 3;
+        fd.quad.set([0, 0, 0, 2, 0, 0, 0, 2, 0, 1, 1, 1, 1, flip ? 2 / 3 : 1 / 3, 0, scale, 1]);
+        gl.clear(gl.COLOR_BUFFER_BIT);
+        renderer.upload(fd);
+        renderer.draw([{ kind: 'quad', first: 0, count: 1, mat }], { vp: mat4(), cam: [0, 0, 0], time: 0, half: lite, pass: 0 });
+        const pixels = new Uint8Array(canvas.width * 4);
+        gl.readPixels(0, 1, canvas.width, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+        samples.push([[...pixels.slice(0, 3)], [...pixels.slice(-4, -1)], gl.getError()]);
+      }
+      renderer.destroy();
+      return samples;
+    });
+    assert.deepEqual(samples, Array.from({ length: 4 }, () => [[0, 255, 0], [0, 255, 0], 0]));
+  });
+
   test('the console stays clean', async () => {
     const fallbacks = await page.evaluate(() => window.__fx.fallbacks());
     writeFileSync(path.join(OUT, 'vfx-fallbacks.json'), JSON.stringify(fallbacks, null, 1));

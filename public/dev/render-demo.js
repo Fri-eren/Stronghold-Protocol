@@ -21,6 +21,7 @@ import { createFieldView } from '../js/render/app.js';
 import { data } from '../js/data.js';
 import { assets } from '../js/assets.js';
 import { GEO } from '../../shared/constants.js';
+import { assignBenchSlots } from '../../shared/benchSlots.js';
 import { FX_KINDS } from '../js/render/fx.js';
 
 const $ = (id) => document.getElementById(id);
@@ -203,6 +204,7 @@ async function prepScene(view, stageId, index = []) {
   const canPlace = (u, target) => {
     const src = find(u);
     if (!src || !editable) return false;
+    if (target.area === 'hand' && Number.isInteger(target.benchSlot) && src.area === 'hand') return true;
     const occ = at(target);
     if (src.piece.kind === 'item') return !!occ && occ.kind === 'chess' && (occ.items || []).length < 2;
     if (target.area === 'hand') return !occ || src.area !== 'board' || occ.kind !== 'item';
@@ -214,6 +216,12 @@ async function prepScene(view, stageId, index = []) {
   const apply = (u, target) => {
     const src = find(u);
     if (!src) return;
+    if (target.area === 'hand' && Number.isInteger(target.benchSlot) && src.area === 'hand') {
+      const occupant = state.hand.find(p => p && p !== src.piece && (p.kind === 'item') === (src.piece.kind === 'item') && p.benchSlot === target.benchSlot);
+      if (occupant) occupant.benchSlot = src.piece.benchSlot;
+      src.piece.benchSlot = target.benchSlot;
+      return;
+    }
     const occ = at(target);
     if (src.piece.kind === 'item') {
       if (occ && occ.kind === 'chess') { occ.items = [...(occ.items || []), { uid: src.piece.uid, id: src.piece.id }]; remove(src); }
@@ -243,7 +251,7 @@ async function prepScene(view, stageId, index = []) {
     else if (t.area === 'temp') state.temp[t.idx] = rest;
     else state.board.push({ ...rest, row: t.row, col: t.col });
   };
-  const push = () => view.setPrep(JSON.parse(JSON.stringify(state)), { editable, canPlace });
+  const push = () => { assignBenchSlots(state.hand); view.setPrep(JSON.parse(JSON.stringify(state)), { editable, canPlace }); };
   push();
   const offs = [
     view.on('pieceDrop', (e) => {

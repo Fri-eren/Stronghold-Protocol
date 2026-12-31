@@ -31,6 +31,21 @@ const EQUIP = Object.values(DATA.items).filter((i) => i.itemType === 'EQUIP' && 
   .map((i) => i.id).sort();
 
 describe('1. equip-replace dialog', () => {
+  test('special carriers only replace at their own capacity and offer every equipped item', () => {
+    for (const capacity of [4, 6]) {
+      const target = { uid: 1, id: 'special', kind: 'chess', items: [] };
+      const item = { uid: 2, id: 'incoming', kind: 'item' };
+      const ctx = { pieces: new Map([[1, { piece: target }], [2, { piece: item }]]) };
+      const intent = { t: 'g.equip', fields: { itemUid: 2, targetUid: 1 }, confirmReplace: true };
+      const chess = () => ({ name: 'special', equipSlots: capacity });
+      for (let i = 0; i < capacity - 1; i++) target.items.push({ uid: 10 + i, id: 'gear' });
+      assert.equal(replaceRequest(ctx, intent, chess), null);
+      target.items.push({ uid: 99, id: 'gear' });
+      const req = replaceRequest(ctx, intent, chess);
+      assert.equal(req.capacity, capacity);
+      assert.equal(req.options.length, capacity);
+    }
+  });
   const RANGED = 'chess_char_1_01_a';
   const [A, B, C] = EQUIP;
   const priv = {

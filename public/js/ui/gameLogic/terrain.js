@@ -9,6 +9,7 @@
 
 import { isObj } from './shared.js';
 import { t, N_ } from '../../../../shared/i18n.js';
+import { TERRAIN_BY_TILEKEY, terrainBlackboard } from '../../../../shared/terrain.js';
 
 // ---- special terrain tips (GitHub issue #184: 特殊地形的单击信息提示) ----------------------------------------
 
@@ -19,6 +20,19 @@ import { t, N_ } from '../../../../shared/i18n.js';
  * `tag` is the chip above the name; `fact` needs the tile's own legend entry (see terrainInfo).
  */
 const TERRAIN_TIPS = Object.freeze({
+  speedup: {
+    name: N_('优化模块'), tag: N_('特殊地形'),
+    lines: (st) => {
+      const b = st?.speedup?.bb || {};
+      return [t('位于其上的干员攻击速度 +{aspd}；经过的地面敌人移动速度 ×{move}；离开后解除', {
+        aspd: param(b.attack_speed, 25), move: param(b.move_speed, 1.5),
+      })];
+    },
+  },
+  grassland: {
+    name: N_('隐匿模块'), tag: N_('特殊地形'),
+    lines: () => [t('位于其上的我方地面单位和地面敌人获得隐匿；离开后解除')],
+  },
   infection: {
     name: N_('活性源石'), tag: N_('特殊地形'),
     lines: (st) => {
@@ -114,7 +128,7 @@ export function terrainInfo(stage, row, col) {
   const tiles = isObj(stage.tiles) ? stage.tiles : null;
   const tile = tiles ? tiles[line[col]] : null;
   if (!isObj(tile)) return null;
-  const key = tile.special || TIP_BY_TILEKEY[tile.tileKey] || null;
+  const key = tile.special || TERRAIN_BY_TILEKEY[tile.tileKey] || TIP_BY_TILEKEY[tile.tileKey] || null;
   const tip = key ? TERRAIN_TIPS[key] : null;
   if (!tip) return null;
   const facts = [];
@@ -123,7 +137,8 @@ export function terrainInfo(stage, row, col) {
   if (tile.height === 'HIGH') facts.push(t('高台'));
   if (tile.groundPassable === false) facts.push(t('只有空中单位能通过'));
   else if (tile.groundPassable === true) facts.push(t('地面单位可通过'));
-  return { key, name: t(tip.name), tag: t(tip.tag), row, col, lines: tip.lines(stage.special).filter((s) => typeof s === 'string' && s), facts };
+  const special = { ...stage.special, [key]: { ...stage.special?.[key], bb: terrainBlackboard(stage, key) } };
+  return { key, name: t(tip.name), tag: t(tip.tag), row, col, lines: tip.lines(special).filter((s) => typeof s === 'string' && s), facts };
 }
 
 // ---- stage device tips (GitHub #228, PR #229 by @rickylxw: the stage DEVICES, not only the tiles) ---------------------

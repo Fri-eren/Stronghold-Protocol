@@ -40,23 +40,21 @@ describe('spectator seats (community report #26, real server)', { skip: !ENABLED
     try {
       await host.open();
       await host.enter('凯尔希');
-      await host.click('.mode-card', '同盟模拟');
-      await host.click('.diff-card', '标准模拟');
-      await host.click('.create-box button', '创建同盟');
-      const room = (await host.waitFor((s) => !!s.room?.code, 'room created')).room;
+      const room = await host.createCoop();
       await host.click('.seat--empty button', '添加 AI 队友');
 
       // the lobby's 观战 entry
       await spec.open();
       await spec.hookRequests();
       await spec.enter('阿米娅');
+      await spec.click('.mode-card', '同盟模拟');
       await spec.click('.join-row input');
       await spec.page.keyboard.type(room.code);
       await spec.click('.join-row button', '观战');
       await spec.page.waitForSelector('.room-screen .specbar__who.is-me', { timeout: 10000 });
       const roomView = await spec.page.evaluate(() => ({
-        bar: document.querySelector('.room-bar__right .btn--xl')?.textContent || '',
-        barDisabled: !!document.querySelector('.room-bar__right .btn--xl')?.disabled,
+        bar: document.querySelector('.room-bar__right .rs-go')?.textContent || '',
+        barDisabled: !!document.querySelector('.room-bar__right .rs-go')?.disabled,
         status: document.querySelector('.room-bar__status')?.textContent || '',
         seats: [...document.querySelectorAll('.seat__name')].map((e) => e.textContent),
       }));
@@ -99,14 +97,14 @@ describe('spectator seats (community report #26, real server)', { skip: !ENABLED
       await spec.page.waitForSelector('.gm__dead--spectator', { timeout: 10000 });
       const prep = await spec.page.evaluate(() => ({
         watching: document.querySelector('.gm__watching')?.textContent || '',
-        back: [...document.querySelectorAll('.gm__watching button')].length,
+        back: !!document.querySelector('.gm__watching button:not(.vswitch__arrow)'),
         pill: document.querySelector('.gm__dead')?.textContent || '',
         shop: !!document.querySelector('.shopbar, .shopbar-tab'),
         ready: !!document.querySelector('.readybtn'),
         emote: !!document.querySelector('.ewheel'),
       }));
       assert.match(prep.watching, /凯尔希/, 'the host\'s board is shown');
-      assert.equal(prep.back, 0, 'no 返回自己 — a spectator has no board');
+      assert.equal(prep.back, false, 'no 返回自己 — a spectator has no board');
       assert.match(prep.pill, /观战中/);
       assert.doesNotMatch(prep.pill, /淘汰/);
       assert.deepEqual([prep.shop, prep.ready, prep.emote], [false, false, false]);

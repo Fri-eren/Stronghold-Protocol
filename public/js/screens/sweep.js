@@ -1,6 +1,6 @@
 // S.W.E.E.P.报告: the event's report screen (laid out after the event video 2:17 – 3:03; the backdrop is drawn in CSS,
 // every picture is the game's own icon or art), opened from the lobby's top bar. Read-only: it shows the season's data
-// and changes nothing. Three tabs —
+// and changes nothing. Four tabs —
 //   盟约报告 — 核心盟约 / 附加盟约 tiles (bonds.json isCore); the left panel: the glyph, the name, 激活所需人数 and the
 //              thresholds, the description, 对应干员 (visibleMembers by tier; 替补 on an operator marked 未持有 in 干员持有);
 //   策略报告 — the strategies (bands.json) as tiles; the left: icon, name, 初始生命值, the effect, the modes it is offered
@@ -9,21 +9,25 @@
 //              name, text and the leader with its escorts / the type's enemies; 查看 opens the enemy codex (全部 / 普通 /
 //              精英 / 领袖, a search; per stat the official handbook's letter grade — factions.json handbookLevels, from
 //              enemy_handbook_table levelInfoList: E … SS — with the enemy's own number beside it).
+//   装备一览 — equipment grouped by tier, with base / upgraded effects and flavour text.
 // ⓘ opens 玩法说明 at its 进阶图鉴 chapter. The report and the codex are full-screen Modals (focus trap; Esc closes the
 // codex first, then the report; the focus returns to the lobby's button). The tab is remembered (sp.pref).
 // Styles: css/screens/sweep.css (sw-*).
 
 import { useMemo, useState } from '../../vendor/hooks.module.js';
-import { html, Icon, Modal, roman } from '../ui/components.js';
+import { html, Button, Icon, Modal, roman, TierChip } from '../ui/components.js';
 import { Img, RichText, GIcon } from '../ui/gameComponents.js';
-import { bondIconUrl, bandIconUrl, enemyIconUrl, factionIconUrl, chessAvatarUrl } from '../ui/assetUrls.js';
+import { bondIconUrl, bandIconUrl, enemyIconUrl, factionIconUrl, chessAvatarUrl, itemIconUrl } from '../ui/assetUrls.js';
 import { attackInterval, fmtNum } from '../ui/gameLogic.js';
 import { abilityRows } from '../ui/abilityLines.js';
 import { data, useData } from '../data.js';
+import { contentSet, pageVersion, retryContentSet } from '../content.js';
+import { DEFAULT_VERSION, shownVersion } from '../versions.js';
 import { useStore, loadPref, savePref } from '../store.js';
-import { loadoutStore } from '../ui/loadoutSync.js';
+import { loadoutStore, openLoadout } from '../ui/loadoutSync.js';
 import { openGuide, guidePages } from '../ui/guide.js';
 import { t, N_ } from '../../../shared/i18n.js';
+import { reportBondMembers } from '../../../shared/reportBondMembers.js';
 
 const cx = (...p) => p.flat().filter(Boolean).join(' ');
 const TAB_PREF = 'sweep.tab';
@@ -31,7 +35,15 @@ const TABS = [
   { id: 'bonds', name: N_('盟约报告'), icon: () => html`<${Icon} name="link" />` },
   { id: 'bands', name: N_('策略报告'), icon: () => html`<${Icon} name="rook" />` },
   { id: 'enemies', name: N_('敌方资料'), icon: () => html`<${GIcon} name="target" />` },
+  { id: 'items', name: N_('装备一览'), icon: () => html`<${Icon} name="boxes" />` },
 ];
+const CORE_BONDS = new Set(['yanShip', 'sargonShip', 'victoriaShip', 'kjeragShip', 'egirShip', 'siracusaShip', 'kazimierzShip', 'ursusShip', 'iberiaShip', 'lethaniaShip', 'lateranoShip']);
+const coreBond = b => typeof b.isCore === 'boolean' ? b.isCore : CORE_BONDS.has(b.bondId);
+function reportBonds() {
+  const bonds = data.list('bonds').filter(b => b?.bondId);
+  // The third-season source preserves client order but has no numeric display-order field.
+  return bonds.some(b => typeof b.isCore !== 'boolean') ? bonds : bonds.sort((a, b) => (a.identifier ?? 99) - (b.identifier ?? 99));
+}
 const MODE_NAME = { SINGLE: N_('独立模拟'), MULTI: N_('同盟模拟') };
 const RANK = { NORMAL: N_('普通'), ELITE: N_('精英'), BOSS: N_('领袖') };
 const APPLY = { MELEE: N_('近战'), RANGED: N_('远程'), ALL: N_('近战 / 远程'), NONE: N_('不攻击') };
@@ -108,8 +120,8 @@ function Tile({ on, onClick, title, kind, children, badge = null }) {
 }
 
 /** A section of the right grid: a glyph above `[ name ]`, then its tiles. */
-function Section({ name, glyph, children, count = null }) {
-  return html`<section class="sw-sec">
+function Section({ name, glyph, children, count = null, category = null }) {
+  return html`<section class=${cx('sw-sec', category && `sw-sec--${category}`)} data-category=${category}>
     <header class="sw-sec__head">
       <span class="sw-sec__glyph">${glyph}</span>
       <span class="sw-sec__name"><i>[</i>${name}${count != null ? html`<small class="num">${count}</small>` : null}<i>]</i></span>
@@ -130,11 +142,9 @@ function EnemyThumb({ e, m, on = false, onClick = null, size = 'sm' }) {
 
 // ---- 盟约报告 ----------------------------------------------------------------------------------------------------------
 
-function BondPanel({ bond, m, notOwned }) {
+function BondPanel({ bond, m, notOwned, onView }) {
   const off = new Set(Array.isArray(notOwned) ? notOwned : []);
-  const ids = Array.isArray(bond.visibleMembers) && bond.visibleMembers.length ? bond.visibleMembers : (bond.members || []);
-  const members = ids.map((id) => data.lookup('chess', id)).filter(Boolean)
-    .sort((a, b) => (b.tier - a.tier) || ((a.shopSortId ?? 0) - (b.shopSortId ?? 0)));
+  const members = reportBondMembers(bond, data.list('chess')).sort((a, b) => a.tier - b.tier || (a.shopSortId ?? 999) - (b.shopSortId ?? 999));
   const anyOff = members.some((c) => off.has(c.chessId));
   const steps = Array.isArray(bond.thresholds) ? bond.thresholds.filter((n) => Number.isFinite(n)) : [];
   return html`<div class="sw-detail">
@@ -143,31 +153,33 @@ function BondPanel({ bond, m, notOwned }) {
     <div class="sw-facts">
       <span class="sw-pill">${t('激活所需人数')}<b class="num">${bond.activeCount ?? steps[0] ?? '—'}</b></span>
       ${steps.length > 1 ? html`<span class="sw-pill sw-pill--ghost" title=${t('达到这些人数时效果增强')}>${t('档位')}<b class="num">${steps.join(' / ')}</b></span>` : null}
-      <span class="sw-kind">${bond.isCore ? t('核心盟约') : t('附加盟约')}</span>
+      <span class="sw-kind">${coreBond(bond) ? t('核心盟约') : t('附加盟约')}</span>
     </div>
     <div class="sw-text"><${RichText} as="p" text=${bond.descRaw || bond.desc || ''} /></div>
-    ${members.length ? html`<div class="sw-box">
+    <div class="sw-box sw-box--members" data-bond=${bond.bondId}>
       <div class="sw-box__head">
         <span class="sw-box__k"><${Icon} name="user" />${t('对应干员')}<small class="num">${members.length}</small></span>
+        <button type="button" class="sw-look" onClick=${onView}><${Icon} name="search" />${t('前往物资调配处查看')}</button>
         ${anyOff ? html`<span class="sw-box__note"><span class="sw-box__swap" aria-hidden="true">⇄</span>${t('未持有的干员由替补干员上场')}</span>` : null}
       </div>
-      <div class="sw-ops">${members.map((c) => html`<span key=${c.chessId} class=${cx('sw-op', `sw-op--t${c.tier}`, off.has(c.chessId) && 'is-standin')}
-          title=${c.name}>
+      <div class="sw-ops" role="list" aria-label=${t('对应干员')}>${members.map((c) => html`<span key=${c.chessId} class=${cx('sw-op', `sw-op--t${c.tier}`, off.has(c.chessId) && 'is-standin')}
+          role="listitem" aria-label=${`${c.name} · ${c.tier}${t('阶')}`} data-chess=${c.chessId} title=${c.name}>
         <${Img} src=${chessAvatarUrl(m, c)} fallback=${html`<span class="sw-op__txt">${[...(c.name || '?')][0]}</span>`} />
-        <span class="sw-op__tier">${roman(c.tier)}</span>
+        <${TierChip} tier=${c.tier} size="sm" class="sw-op__tier" />
         ${off.has(c.chessId) ? html`<span class="sw-op__sub">${t('替补')}</span>` : null}
       </span>`)}</div>
-    </div>` : null}
+      ${!members.length ? html`<p class="sw-members-empty">${t('暂无对应干员')}</p>` : null}
+    </div>
   </div>`;
 }
 
 function BondsTab({ m, sel, onSel }) {
-  const all = (data.list('bonds') || []).filter((b) => b && b.bondId).sort((a, b) => (a.identifier ?? 99) - (b.identifier ?? 99));
+  const all = reportBonds();
   const sections = [
-    { id: 'core', name: t('核心盟约'), glyph: html`<${GIcon} name="flag" />`, items: all.filter((b) => b.isCore) },
-    { id: 'extra', name: t('附加盟约'), glyph: html`<${Icon} name="link" />`, items: all.filter((b) => !b.isCore) },
+    { id: 'core', name: t('核心盟约'), glyph: html`<${GIcon} name="flag" />`, items: all.filter(coreBond) },
+    { id: 'extra', name: t('附加盟约'), glyph: html`<${Icon} name="link" />`, items: all.filter(b => !coreBond(b)) },
   ];
-  return sections.map((s) => s.items.length ? html`<${Section} key=${s.id} name=${s.name} glyph=${s.glyph} count=${s.items.length}>
+  return sections.map((s) => s.items.length ? html`<${Section} key=${s.id} name=${s.name} glyph=${s.glyph} count=${s.items.length} category=${s.id}>
     ${s.items.map((b) => html`<${Tile} key=${b.bondId} kind="bond" on=${sel === b.bondId} onClick=${() => onSel(b.bondId)} title=${b.name}>
       <span class="sw-disc"><${Img} src=${bondIconUrl(m, b.bondId)} fallback=${html`<span class="sw-disc__txt">${[...(b.name || '?')][0]}</span>`} /></span>
       <span class="sw-tile__cap">${b.name}</span>
@@ -188,7 +200,7 @@ function BandPanel({ band, m }) {
       ${modes.map((k) => html`<span key=${k} class="sw-pill sw-pill--ghost">${t(MODE_NAME[k])}</span>`)}
     </div>
     <div class="sw-text">
-      ${band.effectName ? html`<h4 class="sw-text__h">${band.effectName}</h4>` : null}
+      ${band.effectName && !(band.descRaw || band.desc || '').includes(band.effectName) ? html`<h4 class="sw-text__h">${band.effectName}</h4>` : null}
       <${RichText} as="p" text=${band.descRaw || band.desc || ''} />
       ${bonds.length ? html`<p class="sw-text__bonds">${t('相关盟约')}${bonds.map((b) => html`<span key=${b.bondId} class="sw-chip">
         <${Img} src=${bondIconUrl(m, b.bondId)} />${b.name}</span>`)}</p>` : null}
@@ -196,15 +208,24 @@ function BandPanel({ band, m }) {
   </div>`;
 }
 
+function reportBands() {
+  return (data.list('bands') || []).filter(b => b?.bandId).sort((a,b) => (Number.isFinite(a.sortId) ? a.sortId : 99)-(Number.isFinite(b.sortId) ? b.sortId : 99));
+}
+
 function BandsTab({ m, sel, onSel }) {
-  const all = (data.list('bands') || []).filter((b) => b && b.bandId).sort((a, b) => (a.sortId ?? 99) - (b.sortId ?? 99));
-  return html`<${Section} name=${t('策略')} glyph=${html`<${Icon} name="rook" />`} count=${all.length}>
-    ${all.map((b) => html`<${Tile} key=${b.bandId} kind="band" on=${sel === b.bandId} onClick=${() => onSel(b.bandId)} title=${b.name}>
+  const all = reportBands();
+  const isBond = band => band.bandType === 2 || (band.bandType == null && band.bondIds?.length > 0);
+  const groups = [
+    {id:'general',name:t('泛用型策略'),items:all.filter(b=>!isBond(b))},
+    {id:'bond',name:t('盟约型策略'),items:all.filter(isBond)},
+  ];
+  return groups.map(group => group.items.length ? html`<${Section} key=${group.id} category=${group.id} name=${group.name} glyph=${html`<${Icon} name="rook" />`} count=${group.items.length}>
+    ${group.items.map((b) => html`<${Tile} key=${b.bandId} kind="band" on=${sel === b.bandId} onClick=${() => onSel(b.bandId)} title=${b.name}>
       <span class="sw-face"><${Img} src=${bandIconUrl(m, b.bandId)} fallback=${html`<span class="sw-face__txt">${[...(b.name || '?')][0]}</span>`} /></span>
       <span class="sw-tile__cap">${b.name}</span>
       <span class="sw-tile__hp num" title=${t('初始生命值')}>${b.totalHp}</span>
     <//>`)}
-  <//>`;
+  <//>` : null);
 }
 
 // ---- 敌方资料 ----------------------------------------------------------------------------------------------------------
@@ -276,6 +297,40 @@ function EnemiesTab({ m, sel, onSel, onCodex }) {
     <button type="button" class="sw-allcodex" onClick=${() => onCodex({ title: null, keys: null, key: null })}>
       <${GIcon} name="skull" /><span><b>${t('敌方图鉴')}</b><small>${t('全部 {n} 种敌人 · 评级与实际数值', { n: total })}</small></span><${Icon} name="chevronRight" />
     </button>`;
+}
+
+// ---- equipment report -------------------------------------------------------------------------------------------------
+
+function reportItems() {
+  return data.list('items').filter(i => !i.isGolden && i.itemType === 'EQUIP' && !i.hideInReport)
+    .sort((a, b) => a.tier - b.tier || (a.shopSortId ?? 999) - (b.shopSortId ?? 999) || a.id.localeCompare(b.id));
+}
+
+function ItemPanel({ item, m }) {
+  const upgraded = item.goldenId ? data.lookup('items', item.goldenId) : null;
+  return html`<div class="sw-detail sw-detail--item">
+    <div class="sw-item-hero"><${Hero} src=${itemIconUrl(m, item)} name=${item.name} art=${true}
+      fallback=${html`<${Icon} name="shield" />`} /><span class="sw-item-tier">${roman(item.tier)}</span></div>
+    <div class="sw-text sw-item-text">
+      <h4 class="sw-effect-label"><${Icon} name="chevrons" />${t('基础效果')}</h4>
+      <${RichText} as="p" text=${item.descRaw || item.desc || ''} />
+      ${upgraded ? html`<h4 class="sw-effect-label is-golden"><${Icon} name="chevrons" />${t('进阶效果')}</h4>
+        <${RichText} as="p" text=${upgraded.descRaw || upgraded.desc || ''} />` : null}
+      ${item.flavor ? html`<p class="sw-item-flavor">${item.flavor}</p>` : null}
+    </div>
+  </div>`;
+}
+
+function ItemsTab({ m, sel, onSel }) {
+  const items = reportItems();
+  return [1, 2, 3, 4, 5, 6].map(tier => {
+    const list = items.filter(i => i.tier === tier);
+    return list.length ? html`<${Section} key=${tier} name=${`${tier}${t('阶')}`} glyph=${html`<span class="sw-section-tier">${roman(tier)}</span>`}>
+      ${list.map(item => html`<${Tile} key=${item.id} kind="item" title=${item.name} on=${sel === item.id} onClick=${() => onSel(item.id)}>
+        <span class="sw-item-art"><${Img} src=${itemIconUrl(m, item)} fallback=${html`<span class="sw-face__txt">${item.name}</span>`} /></span>
+      <//>`)}
+    <//>` : null;
+  });
 }
 
 // ---- the enemy codex ---------------------------------------------------------------------------------------------------
@@ -357,7 +412,7 @@ function EnemyCodex({ open, m, onClose }) {
     && (!needle || String(e.name || '').toLowerCase().includes(needle) || String(e.handbookIndex || '').toLowerCase().includes(needle)));
   const cur = list.find((e) => e.key === sel) || list[0] || null;
   const counts = Object.fromEntries(RANK_TABS.map(([k]) => [k, pool.filter((e) => k === 'all' || e.rank === k).length]));
-  return html`<${Modal} open=${true} onClose=${onClose} class="sw-codex" closeOnBackdrop=${false}>
+  return html`<${Modal} open=${true} onClose=${onClose} class="sw-codex" veilClass="sw-veil" closeOnBackdrop=${false}>
     <div class="sw-codex__top">
       <button type="button" class="sw-back" onClick=${onClose} aria-label=${t('返回')} title=${t('返回 (Esc)')}><${Icon} name="chevronLeft" /></button>
       <span class="sw-codex__title">${t('敌方图鉴')}</span>
@@ -393,8 +448,15 @@ function handbookPage() {
  * The report overlay. @param {{ onClose: () => void }} props
  */
 export function SweepReport({ onClose }) {
-  const ready = useData('bonds', 'bands', 'bosses', 'factions', 'enemies', 'chess', 'assets');
+  const filesReady = useData('bonds', 'bands', 'bosses', 'factions', 'enemies', 'chess', 'assets', 'items');
   useData('local');
+  const version = useStore(shownVersion);
+  const content = useStore((s) => s, Object.is, contentSet);
+  // useData can already be ready for the PREVIOUS version: content.js keeps that set until the new one checks.
+  // Subscribe to the requested version's progress too, and never present the previous set as its report.
+  const failed = content.kind === 'version' && content.version === version && content.status === 'failed';
+  const ready = filesReady && pageVersion() === version
+    && (version === DEFAULT_VERSION || (content.version === version && content.status === 'ready'));
   const m = data.get('assets');
   const notOwned = useStore((s) => s.notOwned, Object.is, loadoutStore);
   const [tab, setTabState] = useState(() => { const v = loadPref(TAB_PREF, 'bonds'); return TABS.some((x) => x.id === v) ? v : 'bonds'; });
@@ -402,11 +464,12 @@ export function SweepReport({ onClose }) {
   const [bondSel, setBondSel] = useState(null);
   const [bandSel, setBandSel] = useState(null);
   const [enemySel, setEnemySel] = useState(null);
+  const [itemSel, setItemSel] = useState(null);
   const [codex, setCodex] = useState(null);
 
   // defaults once the data is there: the first tile of each tab
-  const bonds = ready ? (data.list('bonds') || []).filter((b) => b && b.bondId).sort((a, b) => (a.identifier ?? 99) - (b.identifier ?? 99)) : [];
-  const bands = ready ? (data.list('bands') || []).filter((b) => b && b.bandId).sort((a, b) => (a.sortId ?? 99) - (b.sortId ?? 99)) : [];
+  const bonds = ready ? reportBonds() : [];
+  const bands = ready ? reportBands() : [];
   const bond = data.lookup('bonds', bondSel) || bonds[0] || null;
   const band = data.lookup('bands', bandSel) || bands[0] || null;
   const firstBoss = ready ? bossList()[0] : null;
@@ -414,14 +477,21 @@ export function SweepReport({ onClose }) {
 
   let left = null;
   let right;
-  if (!ready) {
+  if (failed) {
+    right = html`<div class="sw-loading" role="alert"><p>${t('版本数据校验失败')}</p>
+      <${Button} onClick=${retryContentSet}>${t('重试')}<//></div>`;
+  } else if (!ready) {
     right = html`<p class="sw-loading">${t('正在读取报告…')}</p>`;
   } else if (tab === 'bonds') {
-    left = bond ? html`<${BondPanel} key=${bond.bondId} bond=${bond} m=${m} notOwned=${notOwned} />` : null;
+    left = bond ? html`<${BondPanel} key=${bond.bondId} bond=${bond} m=${m} notOwned=${notOwned} onView=${() => { onClose(); openLoadout('lobby'); }} />` : null;
     right = html`<${BondsTab} m=${m} sel=${bond?.bondId} onSel=${setBondSel} />`;
   } else if (tab === 'bands') {
     left = band ? html`<${BandPanel} key=${band.bandId} band=${band} m=${m} />` : null;
     right = html`<${BandsTab} m=${m} sel=${band?.bandId} onSel=${setBandSel} />`;
+  } else if (tab === 'items') {
+    const item = data.lookup('items', itemSel) || reportItems()[0];
+    left = item ? html`<${ItemPanel} key=${item.id} item=${item} m=${m} />` : null;
+    right = html`<${ItemsTab} m=${m} sel=${item?.id} onSel=${setItemSel} />`;
   } else {
     left = eSel ? html`<${EnemyPanel} key=${`${eSel.kind}:${eSel.id}`} sel=${eSel} m=${m} onCodex=${setCodex} />` : null;
     right = html`<${EnemiesTab} m=${m} sel=${eSel || {}} onSel=${setEnemySel} onCodex=${setCodex} />`;
@@ -429,7 +499,7 @@ export function SweepReport({ onClose }) {
 
   // the codex is the report's sibling, not its child: the report's body lifts its children over the backdrop
   // (position: relative), which would pull a nested Modal out of its fixed layer
-  return html`<${Modal} open=${true} onClose=${onClose} class="sw" closeOnBackdrop=${false}>
+  return html`<${Modal} open=${true} onClose=${onClose} class=${`sw sw--${tab}`} veilClass="sw-veil" closeOnBackdrop=${false}>
     <div class="sw__bg" aria-hidden="true"><i class="sw__mist"></i><i class="sw__lines"></i></div>
     <header class="sw-top">
       <div class="sw-top__left">
@@ -445,7 +515,7 @@ export function SweepReport({ onClose }) {
     </header>
     <main class="sw-body" data-tab=${tab}>
       <aside class="sw-left">${left}</aside>
-      <div class="sw-right">${right}</div>
+      <div key=${tab} class="sw-right">${right}</div>
     </main>
   <//>
   ${codex ? html`<${EnemyCodex} key=${`${codex.title}|${codex.key}`} open=${codex} m=${m} onClose=${() => setCodex(null)} />` : null}`;

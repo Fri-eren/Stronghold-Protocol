@@ -29,7 +29,7 @@ test('the packaged package.json keeps only scripts whose node files ship', () =>
   for (const name of KEPT) assert.equal(next.scripts[name], pkg.scripts[name], name);
   assert.deepEqual(Object.keys(next), Object.keys(pkg));
   assert.deepEqual(playerPackageProblems(pkg, shipped), []);
-  assert.match(pkg.scripts.test, /^node --test "/, 'the repository package.json still runs the suite (tools/ci.mjs TEST_FILES)');
+  assert.match(pkg.scripts.test, /^node (?:--import \S+ )?--test\b/, 'the repository package.json still runs the suite');
   assert.equal(pkg.scripts.lint, 'eslint .');
   const keys = Object.keys(next);
   assert.deepEqual(keys.filter((k) => k !== 'scripts'), Object.keys(pkg).filter((k) => k !== 'scripts'));
@@ -64,9 +64,10 @@ test('packaged copies of the shipped docs point unshipped relative links at the 
   const version = pkg.version;
   const tag = releaseTag(version);
   const host = 'https://github.com/sganggs/Stronghold-Protocol';
-  const focus = new Set(['README.md', 'docs/PLAYING.md', 'docs/DEPLOY.md']);
+  // This fork ships docs/PLAYING.md and custom_docs/operations/DEPLOY.md (upstream keeps its own docs/DEPLOY.md).
+  const focus = new Set(['README.md', 'docs/PLAYING.md', 'custom_docs/operations/DEPLOY.md']);
   let fileRewrites = 0;
-  assert.ok(PLAYER_MARKDOWN.includes('README.md') && PLAYER_MARKDOWN.includes('docs/PLAYING.md') && PLAYER_MARKDOWN.includes('docs/DEPLOY.md'));
+  assert.ok(PLAYER_MARKDOWN.includes('README.md') && PLAYER_MARKDOWN.includes('docs/PLAYING.md') && PLAYER_MARKDOWN.includes('custom_docs/operations/DEPLOY.md'));
   for (const rel of PLAYER_MARKDOWN) {
     const md = readFileSync(path.join(ROOT, rel), 'utf8');
     for (const m of md.matchAll(/\]\(([^)\s]+)\)/g)) {

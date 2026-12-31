@@ -1,17 +1,33 @@
 // public/js/render/fx/kinds.js — sim fx kind table and the tile queries the effects use.
 
+const MUJICA_PROJECTILE = Object.freeze({ a: 'flight', c: 0xda8eea, onTarget: true });
+
 /**
  * Sim fx kind → visual archetype (`a`), colour (`c`) and defaults (`r` radius, `dur` game s, `tex`, `smoke`).
+ * `onTarget` anchors to `extra.target` when present. `pt` always uses the event coordinates.
  * Covers every kind emitted by server/sim (Battle, kits, tokens, enemies, bosses, devices, bonds, items); unknown
  * kinds fall back to a keyword guess, then to a generic sparkle (fxSpec).
  */
 export const FX_KINDS = Object.freeze({
+  mujicaMusic: { a: 'none', c: 0xffffff }, mujicaMusicEnd: { a: 'none', c: 0xffffff },
+  // Regulation DIY fallbacks for unavailable official effects.
+  ghostBurst: { a: 'blast', c: 0xffb35c, r: 0.55, onTarget: true },
+  nightmareWake: { a: 'blast', c: 0xffb35c, r: 1.5, onTarget: true },
+  mujicaFever: { a: 'blast', c: 0xffb35c, r: 0.55, onTarget: true },
+  mortisShot: { a: 'blast', c: 0xffb35c, r: 0.55, onTarget: true },
+  // [ASSUMED] Shared particles indicate a persona or timbre switch when no official effect plays.
+  personaStart: { a: 'blink', c: 0xd8b0ff }, personaChange: { a: 'blink', c: 0xd8b0ff },
+  personaFinish: { a: 'blink', c: 0xd8b0ff }, personaHeal: { a: 'heal', c: 0x62f08a, onTarget: true },
+  mujicaTimbre: { a: 'buff', c: 0xda8eea }, mujicaOrgan: MUJICA_PROJECTILE,
+  ...Object.fromEntries(Array.from({ length: 8 }, (_, i) => [`mujicaNote${i + 1}`, MUJICA_PROJECTILE])),
   // blasts
   // [ASSUMED] Clementia's S3 uses the shared blast placeholder until her official effect is ported.
   blast: { a: 'blast', c: 0xffb35c },
   aoe: { a: 'blast', c: 0xffb35c }, explode: { a: 'blast', c: 0xff7a33 }, explosion: { a: 'blast', c: 0xff7a33 },
   // `pt`: always at the event's (x, y) (its `id` is the shooter); `heavy`: debris + scorch
   bombard: { a: 'blast', c: 0xffa04a, r: 1.5, pt: true, heavy: true }, bombardShell: { a: 'shell', c: 0xff5a3a, r: 1.5, pt: true },
+  // 盐坨子炮: its own archetype — the shell leaves the cannon's tile (fx0/fy0) and blasts on the landing spot
+  cannonShell: { a: 'cannon', c: 0xffa04a, r: 1.5, pt: true, heavy: true },
   airstrike: { a: 'blast', c: 0xff8a3d, r: 1.5, heavy: true }, splash: { a: 'blast', c: 0xffc27a },
   scorchBurst: { a: 'blast', c: 0xff6a2a }, champagneBomb: { a: 'blast', c: 0xffd27a }, shockBlast: { a: 'blast', c: 0x9fd4ff, smoke: 0x1c2630 },
   frostNova: { a: 'blast', c: 0x9fe6ff, smoke: 0x1c2630 }, sunBurst: { a: 'blast', c: 0xffe28a }, meltdown: { a: 'blast', c: 0xff5a2a, r: 1.5, heavy: true },
@@ -47,6 +63,8 @@ export const FX_KINDS = Object.freeze({
   pull: { a: 'move', c: 0x9fd4ff }, push: { a: 'move', c: 0xffd9a0 }, displace: { a: 'move', c: 0xd0c0a0 }, lure: { a: 'move', c: 0xffb3ec },
   charge: { a: 'move', c: 0xff9c33 }, dash: { a: 'move', c: 0xffd9a0 }, slippery: { a: 'move', c: 0x9fe6ff },
   // pulses
+  // The alchemy unit arrives at the target tile; its persistent area is the separate 'zone' event.
+  alchemy: { a: 'wave', c: 0x80d6ad, pt: true },
   sonic: { a: 'wave', c: 0xc9a2ff, r: 1.5 }, pulse: { a: 'wave', c: 0x9ff0dc }, sermon: { a: 'wave', c: 0xffe28a, r: 1.5 }, ripple: { a: 'wave', c: 0x5fe0ff },
   tornadoPulse: { a: 'wave', c: 0xd8e8ff }, wake: { a: 'wave', c: 0x5fe0ff }, wolfShadow: { a: 'wave', c: 0x8fa0b0 }, wolfShadowLost: { a: 'vanish', c: 0x8fa0b0 },
   redistribute: { a: 'wave', c: 0x62f08a }, dilemma: { a: 'wave', c: 0xc9a2ff },
@@ -69,7 +87,7 @@ export const FX_KINDS = Object.freeze({
   thorns: { a: 'counter', c: 0xff9aa6 }, downed: { a: 'down', c: 0xbfeee2 }, stone: { a: 'down', c: 0xc0b8a8, smoke: 0x5a5448 },
   dp: { a: 'dp', c: 0x9fd4ff }, coin: { a: 'coin', c: 0xffc600 }, steal: { a: 'coin', c: 0xffc600 }, crateBreak: { a: 'crate', c: 0xc89a5a },
   lpLoss: { a: 'lp', c: 0xff3b30 },
-  // 限伤 (sim/damage.js leaderHitCancelled): a leader's hit of ≥ 300000 dealt nothing — the official shows no number and
+  // 限伤 (sim/attack/health.js leaderHitCancelled): a leader's hit of ≥ 300000 dealt nothing — the official shows no number and
   // no effect [ASSUMED], so nothing is drawn (`a: 'none'`)
   hitCap: { a: 'none', c: 0xffffff },
   // 自选 operator kits (0.2.0): 逻各斯, 真言, 维伊 (O3); 早露, 提丰, 娜仁图亚 (O7); 嵯峨's 重伤 (O8)
@@ -82,6 +100,11 @@ export const FX_KINDS = Object.freeze({
   beam: { a: 'beam', c: 0xff7a5a }, link: { a: 'beam', c: 0x9ff0dc }, lightning: { a: 'bolt', c: 0xc9a2ff }, tentacle: { a: 'beam', c: 0x5fe0ff },
   sandChains: { a: 'beam', c: 0xd8c8a0 }, sandChainsCharged: { a: 'beam', c: 0xffd45a },
   strike: { a: 'strike', c: 0xffe6a8 }, volley: { a: 'volley', c: 0xfff2d0 }, column: { a: 'pillar', c: 0x9ff0dc }, obelisk: { a: 'pillar', c: 0xc9a2ff },
+  // 塔露拉 S3 簇火: the flying bolt itself (a real flight driven by render/vfx/skillfx.js _flightBinding;
+  // 'flightEnd' stops it where it burst or left the map) and the procedural bolt's fallback
+  spark: { a: 'strike', c: 0xff8a3d }, flight: { a: 'flight', c: 0xff7a5e }, flightEnd: { a: 'flightEnd', c: 0xffffff },
+  // 塔露拉 T2 我即火焰: the 足迹 tiles glow on the ground (sim `fx`, tiles = [[r,c]…])
+  footprint: { a: 'footprint', c: 0xff6a2a },
   duskDragon: { a: 'blast', c: 0x9dff6a, r: 1.5 }, shadowWeave: { a: 'vanish', c: 0x8f7bff }, reweave: { a: 'summon', c: 0x8f7bff },
   slash: { a: 'counter', c: 0xfff0d0 }, devour: { a: 'vanish', c: 0xff4b3e }, undying: { a: 'shield', c: 0xffd45a },
   // summon arrival bursts (content/tokens.js burst(): 沙之碑 default, 迷迭香 gear stun, 耀阳 sword, 纸偶)

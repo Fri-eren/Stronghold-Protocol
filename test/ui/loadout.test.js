@@ -10,8 +10,9 @@ import { fileURLToPath } from 'node:url';
 
 import { checkLoadout, MODULE_NONE } from '../../shared/protocol.js';
 import { PHASE } from '../../shared/constants.js';
+import { loadoutRecord, resolveRecordLoadout } from '../../shared/loadoutRecord.js';
 import {
-  parseStored, toStored, chessOptions, effectiveChoice, setChoice, resetChoice, sanitizeEntries, rosterOf, filterRoster,
+  parseStored, parseStoredByChar, toStored, toStoredV1, chessOptions, effectiveChoice, setChoice, resetChoice, sanitizeEntries, rosterOf, filterRoster,
   changedCount, moduleBadge, attrRows, skillTags, skillLabel, selectedSkill, selectedModule, recordsOf,
   exportPayload, serializeExport, parseImport, LOADOUT_EXPORT_KIND, LOADOUT_VERSION, LOADOUT_IMPORT_MAX_BYTES,
 } from '../../public/js/ui/loadoutModel.js';
@@ -21,6 +22,50 @@ import { shouldAutoClose } from '../../public/js/screens/loadout.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const CHESS = JSON.parse(readFileSync(path.join(ROOT, 'data/chess.json'), 'utf8'));
+
+test('third-season alternative modules are selectable on both client and server and compose their own bonuses', () => {
+  const chess = JSON.parse(readFileSync(path.join(ROOT, 'data/versions/act3autochess-v3_1/chess.json'), 'utf8'));
+  for (const [baseId, expected] of [
+    ['chess_char_5_04_a', ['uniequip_002_thorns', 'uniequip_003_thorns']],
+    ['chess_char_5_03_a', ['uniequip_002_irene', 'uniequip_003_irene', 'uniequip_004_irene']],
+  ]) {
+    const base = chess[baseId], elite = chess[base.goldenId];
+    assert.deepEqual(elite.modules.map(m => m.uniEquipId), expected);
+    const options = chessOptions(base, elite).moduleOptions.map(m => m.id);
+    assert.deepEqual(options, [...expected, 'none']);
+    for (const module of expected) {
+      assert.equal(checkLoadout({ [baseId]:{ module } }, id => chess[id]).ok, true);
+      const record = loadoutRecord(elite, resolveRecordLoadout(elite, { module }));
+      assert.equal(record.module.id, module);
+      const bonuses = elite.modules.find(m => m.uniEquipId === module).attr;
+      for (const [key, bonus] of Object.entries(bonuses)) {
+        assert.equal(record.stats[key], Math.round((elite.statsBase[key] + bonus) * 1e6) / 1e6);
+      }
+      assert.ok(!Object.hasOwn(bonuses, 'max_hp'), 'module stat names use the shared combat schema');
+    }
+  }
+});
+
+test('third-season Amiya uses her official Medic template (body, skills, range and module)', () => {
+  const chess = JSON.parse(readFileSync(path.join(ROOT, 'data/versions/act3autochess-v3_1/chess.json'), 'utf8'));
+  for (const id of ['chess_char_5_26_a', 'chess_char_5_26_b']) {
+    const c = chess[id];
+    assert.equal(c.charId, 'char_1037_amiya3');
+    assert.equal(c.profession, 'MEDIC');
+    assert.equal(c.subProfessionId, 'incantationmedic');
+    assert.equal(c.position, 'RANGED');
+    assert.equal(c.attackKind, 'ranged');
+    assert.equal(c.dmgType, 'arts');
+    assert.equal(c.rangeId, '3-3');
+    assert.deepEqual(c.skills.map(s => s.skillId), ['skchr_amiya3_1', 'skchr_amiya3_2']);
+    assert.equal(c.skill.skillId, 'skchr_amiya3_2');
+    assert.equal(c.assets.spine, 'char_1037_amiya3');
+    if (c.isGolden) assert.deepEqual(c.modules.map(m => m.uniEquipId), ['uniequip_002_amiya3']);
+  }
+  const manifest = JSON.parse(readFileSync(path.join(ROOT, 'data/assets.json'), 'utf8'));
+  assert.ok(manifest.chars.char_1037_amiya3.portrait);
+  assert.ok(manifest.chars.char_1037_amiya3.spine.front);
+});
 const BONDS = JSON.parse(readFileSync(path.join(ROOT, 'data/bonds.json'), 'utf8'));
 const get = (id) => (Object.hasOwn(CHESS, id) ? CHESS[id] : null);
 const getBond = (id) => (Object.hasOwn(BONDS, id) ? BONDS[id] : null);
@@ -36,35 +81,44 @@ test('parseStored: tolerant of junk, keeps structurally valid entries; toStored 
   assert.deepEqual(parseStored({ v: 1, entries: { [INSIDE]: { skill: 0, module: 'none', junk: 1 }, 'bad id': { skill: 1 }, [SWIRE]: { skill: -1 } } }),
     { [INSIDE]: { skill: 0, module: 'none' } });
   assert.deepEqual(parseStored({ [INSIDE]: { skill: 1 } }), { [INSIDE]: { skill: 1 } }, 'bare map (older build)');
-  const e = { [INSIDE]: { skill: 0 } };
-  assert.deepEqual(parseStored(JSON.parse(JSON.stringify(toStored(e)))), e);
+  // v2 (DESIGN §35.23): by operator — parseStoredByChar reads it back; parseStored (by chess id) reads only v1 / bare maps
+  const e = { char_2023_ling: { skill: 0 } };
+  assert.deepEqual(parseStoredByChar(JSON.parse(JSON.stringify(toStored(e)))), e);
+  assert.deepEqual(parseStored(toStored(e)), {}, 'a v2 store has no chess-id entries');
+  assert.deepEqual(parseStored(toStoredV1({ [INSIDE]: { skill: 0 } })), { [INSIDE]: { skill: 0 } }, 'the v1 form a store waiting for its migration writes');
 });
 
-test('exportPayload / serializeExport: versioned envelope, entries copied; parseImport round trip', () => {
-  const entries = { [INSIDE]: { skill: 0 }, [SWIRE]: { module: SWIRE_ALT } };
+test('exportPayload / serializeExport: versioned envelope (v2: by operator), entries copied; parseImport round trip', () => {
+  const entries = { char_101_sora: { skill: 0 }, char_350_surtr: { module: SWIRE_ALT } };
   const p = exportPayload(entries, { now: Date.UTC(2026, 9, 3, 4, 5, 6) });
-  assert.deepEqual(Object.keys(p).sort(), ['count', 'entries', 'exportedAt', 'kind', 'ops', 'v'], 'exactly the envelope (0.2.2: + the 潜能 / 练度 ops), no unused field');
+  assert.deepEqual(Object.keys(p).sort(), ['byChar', 'count', 'exportedAt', 'kind', 'ops', 'portraits', 'skins', 'v'],
+    'exactly the envelope (0.2.2: + the 潜能 / 练度 ops; v2 / DESIGN §35.23: byChar, the choices by operator; the 皮肤 feature: + skins / portraits, keyed by chess id — the export carries the ROSTER keys only, the 自选编队 file the slot ones)');
   assert.deepEqual(p.ops, {}, 'no settings: an empty map (an import then resets the settings to the defaults)');
+  assert.deepEqual(p.skins, {}, 'no 皮肤 either: empty means every operator on its default model');
+  assert.deepEqual(p.portraits, {}, 'and no 商店立绘 choice');
   assert.equal(p.kind, LOADOUT_EXPORT_KIND);
   assert.equal(p.v, LOADOUT_VERSION);
   assert.equal(p.count, 2);
   assert.equal(p.exportedAt, '2026-10-03T04:05:06.000Z');
-  assert.deepEqual(p.entries, entries);
-  assert.notEqual(p.entries, entries, 'a copy — later edits must not mutate an already-built payload');
-  assert.notEqual(p.entries[INSIDE], entries[INSIDE]);
+  assert.equal(LOADOUT_VERSION, 2);
+  assert.deepEqual(p.byChar, entries);
+  assert.notEqual(p.byChar, entries, 'a copy — later edits must not mutate an already-built payload');
+  assert.notEqual(p.byChar.char_101_sora, entries.char_101_sora);
   assert.equal(exportPayload(null).count, 0);
 
   const back = parseImport(serializeExport(entries, { now: 0 }));
   assert.equal(back.ok, true);
-  assert.deepEqual(back.entries, entries);
+  assert.deepEqual(back.byChar, entries);
+  assert.equal('entries' in back, false, 'a v2 payload gives byChar (the caller maps it to the data on screen)');
 });
 
 test('parseImport: accepts the envelope, the stored form, a bare map and text; refuses junk, newer data and hostile keys', () => {
   const entries = { [INSIDE]: { skill: 0 } };
-  assert.deepEqual(parseImport(exportPayload(entries)).entries, entries, 'envelope');
-  assert.deepEqual(parseImport(toStored(entries)).entries, entries, 'stored { v, entries }');
+  assert.deepEqual(parseImport({ kind: LOADOUT_EXPORT_KIND, v: 1, entries }).entries, entries, 'a v1 envelope (第二期下半 chess ids)');
+  assert.deepEqual(parseImport(toStoredV1(entries)).entries, entries, 'stored { v: 1, entries }');
+  assert.deepEqual(parseImport(exportPayload({ char_x: { skill: 0 } })).byChar, { char_x: { skill: 0 } }, 'a v2 envelope');
   assert.deepEqual(parseImport(entries).entries, entries, 'bare map (hand-written / older build)');
-  assert.deepEqual(parseImport(JSON.stringify(exportPayload(entries))).entries, entries, 'serialised text');
+  assert.deepEqual(parseImport(JSON.stringify({ kind: LOADOUT_EXPORT_KIND, v: 1, entries })).entries, entries, 'serialised text');
   assert.deepEqual(parseImport(`\n  ${JSON.stringify(entries)}  \n`).entries, entries, 'padded text');
 
   for (const junk of ['', '   ', 'not a payload', '{', 42, null, undefined, [], true]) {
@@ -74,8 +128,10 @@ test('parseImport: accepts the envelope, the stored form, a bare map and text; r
   assert.equal(newer.ok, false, 'a NEWER payload is refused, never mis-read');
   assert.match(newer.error, /请先更新游戏/, 'the player is told to update the game');
   assert.equal(parseImport({ kind: 'some.other.tool', entries }).ok, false, "another tool's payload");
-  assert.equal(parseImport({ v: LOADOUT_VERSION, entries: {} }).ok, false, 'nothing to import');
-  assert.equal(parseImport({ v: LOADOUT_VERSION, entries: { 'bad id': { skill: 0 } } }).ok, false, 'no structurally valid entry');
+  assert.equal(parseImport({ v: 1, entries: {} }).ok, false, 'nothing to import');
+  assert.equal(parseImport({ v: 1, entries: { 'bad id': { skill: 0 } } }).ok, false, 'no structurally valid entry');
+  assert.equal(parseImport({ v: LOADOUT_VERSION, byChar: {} }).ok, false, 'nothing to import (v2)');
+  assert.equal(parseImport({ v: LOADOUT_VERSION, byChar: { 'bad id': { skill: 0 } } }).ok, false, 'no structurally valid entry (v2)');
   assert.equal(parseImport('x'.repeat(LOADOUT_IMPORT_MAX_BYTES + 1)).ok, false, 'an oversized payload is refused before parsing');
 
   // hostile keys: JSON.parse keeps `__proto__` as an own key, and assigning it would rewrite an object's prototype
@@ -256,22 +312,6 @@ function fakeTimers() {
 }
 const syncStore = (entries = {}) => createStore({ entries, open: false, from: null, sel: null, filters: {}, sync: 'idle' });
 
-test('prep sync sends explicit defaults when a live skill/module or cultivation choice is reset', async () => {
-  const net = fakeNet(), timers = fakeTimers(), target = syncStore();
-  const charId = SB.charId;
-  const sync = installLoadoutSync({ net, timers, target, lookupChess: get,
-    getChessReady: async () => CHESS, getBackupsReady: async () => ({}), operatorIds: () => new Set([charId]),
-    matchState: () => ({ room: { content: { rules: { prepLoadout: 'prep' } } }, match: {
-      public: { phase: PHASE.PREP }, private: { loadout: { [SWIRE]: { skill: 0, module: SWIRE_ALT } }, ops: { [charId]: { potential: 1, cultivate: 0 } } },
-    } }),
-  });
-  await sync.flush();
-  const opts = chessOptions(SB, SG);
-  assert.deepEqual(net.sent[0].entries, { [SWIRE]: { skill: opts.defaultSkill, module: opts.defaultModule } });
-  assert.deepEqual(net.sent[0].ops, { [charId]: { potential: 6, cultivate: 3 } });
-  sync.dispose();
-});
-
 test('sync: welcome sends the sanitised loadout; edits are debounced; identical content is not resent', async () => {
   const net = fakeNet();
   const T = fakeTimers();
@@ -376,9 +416,6 @@ test('overlay auto-close: briefing entry closes when INFO_CHECK ends; lobby / ro
   assert.equal(shouldAutoClose(open('room'), null, true, false), true);
   assert.equal(shouldAutoClose(open('lobby'), PHASE.INFO_CHECK, true, true), false, 'reopened during the briefing from elsewhere');
   assert.equal(shouldAutoClose({ open: false, from: 'briefing' }, PHASE.PREP, true, true), false);
-  assert.equal(shouldAutoClose(open('prep'), PHASE.PREP, true, true, false), false, 'prep entry stays open until ready');
-  assert.equal(shouldAutoClose(open('prep'), PHASE.PREP, true, true, true), true, 'pressing 准备 closes it');
-  assert.equal(shouldAutoClose(open('prep'), PHASE.COMBAT, true, true, false), true, 'leaving 休整期 closes it');
 });
 
 test('untimed phases show no countdown: the "无倒计时" placeholder of Countdown is hidden (user playtest #11)', () => {

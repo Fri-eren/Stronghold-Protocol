@@ -2,69 +2,164 @@
 //
 //   * session wiring: SessionRegistry (reconnect tokens) → Lobby (rooms, server/lobby.js) → Network (the socket
 //     protocol, server/net.js), built from the startServer() options (config.js decides which go where);
-//   * WebSocket (ws) at /ws, maxPayload 64 KB, permessage-deflate (WS_DEFLATE) → Network.handleConnection. Refused at
-//     the upgrade: any other path 404; per-network socket limit for internet clients (maxConnectionsPerAddr, see net.js
+//   * WebSocket (ws) at /ws, maxPayload 64 KB, permessage-deflate (WS_DEFLATE / perMessageDeflateFor)
+//     → Network.handleConnection. Refused at
+//     the upgrade: any other path 404; disabled overseas access 403 with a JSON message;
+//     per-network socket limit for internet clients (maxConnectionsPerAddr, see net.js
 //     clientAddress; local/LAN peers are exempt) 429; server full (maxConnections) or shutting down 503.
+//     SP_WS_COMPRESSION ('on' default; 'off' disables): small frames bypass zlib, dictionaries reset between
+//     messages and each connection's deflate window is capped (this fork's bounded permessage-deflate).
 
+import { chatEnabled } from '../moderation/chat.js';
 import { WebSocketServer } from 'ws';
-import { Network, SessionRegistry, NET_DEFAULTS } from '../net.js';
+import { Network, SessionRegistry, NET_DEFAULTS, clientAddress } from '../net.js';
+import { ERR, ERR_TEXT } from '../../shared/constants.js';
+import { NetDiagnostics } from '../netDiagnostics.js';
 import { Lobby } from '../lobby.js';
 import { splitUrl } from './common.js';
 import { netOptionsFrom, lobbyOptionsFrom } from './config.js';
+import { parseIpSessionScope } from '../foreignSessions.js';
+import { createWsUpgradeLimiter } from './wsUpgradeLimit.js';
 
 /** Inbound WebSocket frame limit (DESIGN §8). */
 export const WS_MAX_PAYLOAD = 64 * 1024;
 
+/** SP_WS_ORIGINS: extra `host[:port]` values a browser may open the socket from (comma separated). */
+export function parseWsOrigins(value) {
+  return String(value ?? '').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
+}
+
+/**
+ * Browser origin gate for /ws (the address limits cannot see this: a foreign page spends its *visitor's* address).
+ * A request without an Origin header is not a browser (a game client, a probe, a test) and is left to the limits
+ * below. A browser must name this very host, or one SP_WS_ORIGINS allowlists; 'Origin: null' is refused.
+ * @param {import('node:http').IncomingMessage} req
+ * @param {string[]} extra allowlisted `host[:port]` values
+ * @returns {boolean}
+ */
+export function wsOriginAllowed(req, extra = []) {
+  const origin = req.headers.origin;
+  if (origin == null || origin === '') return true;
+  let host;
+  try { host = new URL(origin).host.toLowerCase(); } catch { return false; }
+  if (!host) return false;
+  // The upgrade is forwarded with `Host $host`, which drops the port the browser typed (`wss://host:16657` →
+  // `host: "host"`), so compare host names: another port on this very host is the same site, another name is not.
+  const target = String(req.headers.host || '').toLowerCase();
+  const bare = (h) => h.replace(/:\d+$/, '');
+  if (host === target || bare(host) === bare(target)) return true;
+  return extra.includes(host) || extra.includes(bare(host));
+}
+
+/** SP_WS_COMPRESSION env (or a boolean option) → enabled; reject typos before starting timers. */
+export function parseWsCompression(v) {
+  const s = String(v ?? '').trim().toLowerCase();
+  if (['', '1', 'true', 'on'].includes(s)) return true;
+  if (['0', 'false', 'off'].includes(s)) return false;
+  throw new RangeError(`invalid SP_WS_COMPRESSION ${v}; use on or off`);
+}
+
+/**
+ * The bounded permessage-deflate config (see the header), or false when disabled.
+ *
+ * `WS_DEFLATE` holds the values shared with upstream 0.2.6 (threshold, no server context takeover, a 2 KB server
+ * window, memLevel 7); this fork adds the level (1 instead of zlib's default 6 — measurably cheaper on a host whose
+ * point is idleness), `clientNoContextTakeover` and a cap on concurrent zlib operations. The window is a small part
+ * of what a connection costs: memLevel and the concurrency cap are the bulk of it, so 12 → 11 (matching upstream)
+ * is a marginal saving, not a halving.
+ * @param {boolean|string|undefined} option the SP_WS_COMPRESSION value
+ */
+export function perMessageDeflateFor(option) {
+  const enabled = parseWsCompression(option);
+  if (!enabled) return false;
+  return {
+    ...WS_DEFLATE,
+    zlibDeflateOptions: { level: 1, memLevel: 7 },
+    clientNoContextTakeover: true,
+    concurrencyLimit: 4,
+  };
+}
+
 /**
  * permessage-deflate (RFC 7692) for the JSON text frames. A message from 1 KB up (m.public, m.private, b.start, welcome
- * …) is compressed on its own — no context is kept from one message to the next (`serverNoContextTakeover`) — with a
- * 2 KB window and zlib memLevel 7, so a connection holds about 72 KB of zlib state; smaller frames (pong, ok) go out
- * as they are. Measured on a solo session (rounds 3–5, the server's own counters, traffic.js): 173 KB of payload →
- * 60 KB on the wire; replaying a session's frames with larger windows gained nothing on these messages. Browsers
- * negotiate it by themselves; a client that offers none gets plain frames. The inflated size of a client frame still
- * counts against WS_MAX_PAYLOAD.
+ * …) is compressed with an 8 KB window (serverMaxWindowBits 13) and zlib memLevel 7, and the window is KEPT from one
+ * message to the next (context takeover, the ws default: the extension's `server_no_context_takeover` is not
+ * negotiated) — the views repeat most of their keys and values (bonds, players, shop), so a frame costs a fraction of
+ * its standalone deflate. A 4-player match's frames (3,339 KiB of payload, 1,127 frames, one client's stream, measured
+ * over a real ws round trip): 809 KiB on the wire with per-message deflate and a 2 KB window, 284 KiB with the context
+ * kept — a window of 15 would reach about 160 KiB at about 140 KiB more zlib state per connection, so 13 is the balance
+ * (about 105 KiB of zlib state per connection); smaller frames (pong, ok) go out as they are. A connection that
+ * negotiates no extension, or one that caps the server window below ours, gets plain frames. Context takeover is
+ * negotiated per connection and reset with it: a client that offers `server_no_context_takeover` keeps getting
+ * standalone messages.
  */
 export const WS_DEFLATE = Object.freeze({
   threshold: 1024,
-  serverNoContextTakeover: true,
-  serverMaxWindowBits: 11,
+  serverMaxWindowBits: 13,
   zlibDeflateOptions: Object.freeze({ memLevel: 7 }),
 });
 
 /**
  * Does every permessage-deflate offer of this `Sec-WebSocket-Extensions` header cap the server window below
- * WS_DEFLATE.serverMaxWindowBits? ws cannot accept such an offer and refuses the whole handshake (400), so the upgrade
- * drops the header instead and the connection goes uncompressed. No browser sends `server_max_window_bits`.
+ * `serverMaxWindowBits`? ws cannot accept such an offer and refuses the whole handshake (400), so the upgrade drops
+ * the header instead and the connection goes uncompressed. No browser sends `server_max_window_bits`.
  * @param {string | string[] | undefined} header
+ * @param {number} [serverMaxWindowBits] the window the server would negotiate (the effective config, not a constant)
  */
-export function narrowDeflateOffer(header) {
+export function narrowDeflateOffer(header, serverMaxWindowBits = WS_DEFLATE.serverMaxWindowBits) {
   if (typeof header !== 'string') return false;
   const offers = header.split(',').map((s) => s.trim()).filter((s) => /^permessage-deflate\b/i.test(s));
   if (!offers.length) return false;
   return offers.every((offer) => {
     const m = /(?:^|;)\s*server_max_window_bits\s*=\s*"?(\d+)"?/i.exec(offer);
-    return !!m && Number(m[1]) < WS_DEFLATE.serverMaxWindowBits;
+    return !!m && Number(m[1]) < serverMaxWindowBits;
   });
 }
+
+/** A per-network cap, as printed on boot ('unlimited' for 0). */
+function perNetwork(n) { return n > 0 ? n : 'unlimited'; }
 
 /**
  * The session stack of one server.
  * @param {{ MatchClass?: Function, seedFn?: () => number, [option: string]: any }} opts startServer() options
- * @param {{ data: object, log: object, content?: { cs: string } | null,
+ * @param {{ data: object, log: object, chatLog?: import('../chatLog.js').ChatLog, content?: { cs: string } | null,
  *   plugins?: ReturnType<typeof import('../plugins/roomSets.js').createRoomSets> | null,
- *   hosts?: ReturnType<typeof import('../match/host/index.js').createMatchHosts> | null }} deps the game data the lobby's
- *   matches use, the logger, the vanilla content (server/plugins/identity.js: welcome / room.state content, BattleSpec
- *   cs), the room sets a room's host chooses from (room.setPlugins: visual and content sets), the match hosts a room with
- *   gameplay plugins plays in (DESIGN §32.6)
+ *   hosts?: ReturnType<typeof import('../match/host/index.js').createMatchHosts> | null,
+ *   simPool?: ReturnType<typeof import('../workers/roomPool.js').createRoomWorkerPool> | null,
+ *   versions?: ReturnType<typeof import('../versions.js').createVersionSets> | null,
+ *   versionHosts?: ReturnType<typeof import('../match/host/index.js').createMatchHosts> | null }} deps the game data the lobby's
+ *   matches use, the logger, the private chat log, the vanilla content (server/plugins/identity.js: welcome / room.state
+ *   content, BattleSpec cs), the room sets a room's host chooses from (room.setPlugins: visual and content sets), the
+ *   match hosts a room with gameplay plugins plays in (DESIGN §32.6), the official versions and their match hosts
+ *   (DESIGN §35.23)
  * @returns {{ registry: SessionRegistry, lobby: Lobby, network: Network }}
  */
-export function createSessionStack(opts, { data, log, content = null, plugins = null, hosts = null }) {
-  const netOptions = netOptionsFrom(opts);
+export function createSessionStack(opts, { data, log, chatLog = null, content = null, plugins = null, hosts = null, versions = null, versionHosts = null, simPool = null }) {
+  const enabled = chatEnabled(opts.chatEnabled ?? process.env.SP_CHAT_ENABLED);
+  const netOptions = netOptionsFrom(opts, log);
+  const ipSessionScope = parseIpSessionScope(opts.ipSessionScope ?? process.env.SP_IP_SESSION_SCOPE);
   const registry = new SessionRegistry({ reconnectWindowMs: netOptions.reconnectWindowMs ?? NET_DEFAULTS.reconnectWindowMs });
-  const lobbyOptions = lobbyOptionsFrom(opts);
-  const lobby = new Lobby({ registry, log, MatchClass: opts.MatchClass, getData: () => data, seedFn: opts.seedFn, content, plugins, hosts, options: lobbyOptions });
-  const network = new Network({ registry, handler: lobby, log, options: netOptions });
-  return { registry, lobby, network };
+  const lobbyOptions = { ...lobbyOptionsFrom(opts, process.env, log), chatEnabled: enabled };
+  const diagnostics = new NetDiagnostics();
+  try {
+    const lobby = new Lobby({ registry, log, MatchClass: opts.MatchClass, getData: () => data, seedFn: opts.seedFn, content, plugins, hosts, versions, versionHosts, simPool, options: lobbyOptions, workerPool: opts.workerPool ?? null, matchWorkerPool: opts.matchWorkerPool ?? null, chatLog, countryLookup: opts.countryLookup, rehearsalPressure: diagnostics.rehearsalPressure });
+    const network = new Network({ registry, handler: lobby, log, options: netOptions, diagnostics, countryLookup: opts.countryLookup,
+      ipSessionScope, netBlock: opts.netBlock ?? null,
+      foreignSessionsEnabled: () => lobby.opts.limitForeignSessions,
+      foreignSessionsMaxPerIp: () => lobby.opts.maxForeignSessionsPerIp,
+      allowForeignConnections: () => lobby.opts.allowForeignConnections });
+    // The caps in effect, printed once when the stack is built, so the deploy log states the configuration the server is
+    // actually running with. A global cap of 0 is printed as 0 (it rejects every room / socket); a per-network 0 is
+    // printed as "unlimited". `log` is the quiet-aware logger, so a test server stays silent.
+    log.info(`[http] limits: rooms ${lobby.opts.maxRooms} (${perNetwork(lobby.opts.maxRoomsPerAddr)}/network), `
+      + `matches ${perNetwork(lobby.opts.maxMatchesPerAddr)}/network, `
+      + `sockets ${network.opts.maxConnections} (${perNetwork(network.opts.maxConnectionsPerAddr)}/network)`);
+    lobby.network = network;
+    return { registry, lobby, network };
+  } catch (error) {
+    diagnostics.close();
+    throw error;
+  }
 }
 
 /**
@@ -86,15 +181,41 @@ function meterSocket(ws, req, traffic) {
   ws.once('close', () => traffic.wsClose(socket));
 }
 
+/** The options of a frame that must go out uncompressed. */
+const PLAIN = Object.freeze({ compress: false });
+
+/**
+ * Keep `WS_DEFLATE.threshold` true now that the window is kept.
+ * ws applies its own threshold only when the extension negotiated `*_no_context_takeover` (sender.js: the check sits
+ * behind that parameter) — with context takeover every message it is handed is compressed, so a pong or an `ok` would
+ * be too. The decision is made here instead, on the UTF-8 byte length of text frames, and only for the small ones:
+ * `compress: false` leaves the frame plain and the server's deflate window untouched.
+ */
+function applySendThreshold(ws) {
+  const send = ws.send;
+  ws.send = function sendWithThreshold(data, options, callback) {
+    if (typeof options === 'function') { callback = options; options = null; }
+    if (typeof data === 'string' && Buffer.byteLength(data, 'utf8') < WS_DEFLATE.threshold) {
+      return send.call(this, data, options ? { ...options, compress: false } : PLAIN, callback);
+    }
+    return send.call(this, data, options, callback);
+  };
+}
+
 /**
  * Serve the WebSocket endpoint /ws on `server` (its 'upgrade' event).
  * @param {import('node:http').Server} server
- * @param {{ network: Network, log: object, traffic?: ReturnType<typeof import('./traffic.js').createTrafficCounter> }} deps
+ * @param {{ network: Network, log: object, wsCompression?: boolean | string, wsOrigins?: string[], isIpBanned?: (req: import('node:http').IncomingMessage) => boolean, ipBans?: ReturnType<typeof import('./ipBans.js').createIpBanStore>, wsUpgradeLimits?: object, traffic?: ReturnType<typeof import('./traffic.js').createTrafficCounter> }} deps
  * @returns {WebSocketServer}
  */
-export function attachWebSocket(server, { network, log, traffic = null }) {
-  const wss = new WebSocketServer({ noServer: true, maxPayload: WS_MAX_PAYLOAD, perMessageDeflate: { ...WS_DEFLATE }, clientTracking: false });
+export function attachWebSocket(server, { network, log, wsCompression, wsOrigins = [], traffic = null, isIpBanned = () => false, ipBans, wsUpgradeLimits = {} }) {
+  const allowUpgrade = createWsUpgradeLimiter({ ...wsUpgradeLimits, trustProxy: network.opts.trustProxy,
+    ...(ipBans ? { banStore: ipBans } : {}) });
+  // Small frames bypass zlib; reset dictionaries between messages and cap each connection's deflate window.
+  const deflate = perMessageDeflateFor(wsCompression);
+  const wss = new WebSocketServer({ noServer: true, maxPayload: WS_MAX_PAYLOAD, perMessageDeflate: deflate, clientTracking: false });
   wss.on('connection', (ws, req) => {
+    applySendThreshold(ws);
     if (traffic) meterSocket(ws, req, traffic);
     network.handleConnection(ws, req);
   });
@@ -106,11 +227,27 @@ export function attachWebSocket(server, { network, log, traffic = null }) {
     const reject = (status, text) => {
       try { socket.end(`HTTP/1.1 ${status} ${text}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`); } catch { socket.destroy(); }
     };
+    if (isIpBanned(req)) { reject(403, 'Forbidden'); return; }
+    if (!allowUpgrade(req)) { reject(403, 'Forbidden'); return; }
     if (!parts || parts.rawPath !== '/ws') { reject(404, 'Not Found'); return; }
+    const address = clientAddress(req, network.opts.trustProxy);
+    const netBlocked = network.networkBlocked(address);
+    if (netBlocked?.blocked) {
+      // 明确名单（ASN / 地区 / 逐条 IP）：响应体与既有海外门禁一字不差，原因只进审计日志。
+      const body = JSON.stringify({ code: ERR.FOREIGN_CONNECTIONS_DISABLED, msg: ERR_TEXT.FOREIGN_CONNECTIONS_DISABLED });
+      socket.end(`HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Type: application/json; charset=utf-8\r\nCache-Control: no-store\r\nContent-Length: ${Buffer.byteLength(body)}\r\n\r\n${body}`);
+      return;
+    }
+    if (network.foreignConnectionDenied(address)) {
+      const body = JSON.stringify({ code: ERR.FOREIGN_CONNECTIONS_DISABLED, msg: ERR_TEXT.FOREIGN_CONNECTIONS_DISABLED });
+      socket.end(`HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Type: application/json; charset=utf-8\r\nCache-Control: no-store\r\nContent-Length: ${Buffer.byteLength(body)}\r\n\r\n${body}`);
+      return;
+    }
+    if (!wsOriginAllowed(req, wsOrigins)) { reject(403, 'Forbidden'); return; }
     const refused = network.admission(req);
     if (refused === 'per-address') { reject(429, 'Too Many Requests'); return; }
     if (refused) { reject(503, 'Service Unavailable'); return; }
-    if (narrowDeflateOffer(req.headers['sec-websocket-extensions'])) delete req.headers['sec-websocket-extensions'];
+    if (deflate && narrowDeflateOffer(req.headers['sec-websocket-extensions'], deflate.serverMaxWindowBits)) delete req.headers['sec-websocket-extensions'];
     try {
       wss.handleUpgrade(req, socket, head, (ws) => wss.emit('connection', ws, req));
     } catch (e) {

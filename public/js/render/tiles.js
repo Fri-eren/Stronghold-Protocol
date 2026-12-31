@@ -33,6 +33,8 @@
 import { tileAtlas, fxAtlas, rng, groundTexture } from './textures.js';
 import { GLYPH, TILEKEY_GLYPH, TILE_H, COLORS, ORIGINIUM } from './style.js';
 import { parsePenRect, PEN_RECT } from './pen.js';
+import { DIR_VEC } from '../ui/facing.js';
+import { cannonDirection, cannonTarget, isStageCannon } from '../../../shared/stageCannon.js';
 
 /**
  * Depth-sort key (unit layer zIndex) of block row `row`: the row's far edge. Units use
@@ -354,6 +356,7 @@ export class TileField {
     this._buildDevices();
     if (this.external) {
       this._freeBoard();
+      this._buildAnim(); // Persistent tile cues are absent from the static 3D scene bake.
       this.camVersion = -1;
       return;
     }
@@ -369,7 +372,8 @@ export class TileField {
     const out = [];
     for (const d of list) {
       if (!d || !Array.isArray(d.pos) || !Number.isInteger(d.pos[0]) || !Number.isInteger(d.pos[1])) continue;
-      if (!DEVICE_ROLES.has(d.role)) continue;
+      const cannon = isStageCannon(d);
+      if (!DEVICE_ROLES.has(d.role) && !cannon) continue;
       const active = typeof d.active === 'boolean' ? d.active : !d.hidden;
       if (!active) continue;
       if (d.pos[0] < 0 || d.pos[0] >= ROWS || d.pos[1] < 0 || d.pos[1] >= COLS || d.pos[0] >= 14) continue;
@@ -379,7 +383,7 @@ export class TileField {
       // act2 m01's row-13 blowers top the field and its row-6 ones stand under the bench in the normal views, as in the
       // official normal rounds (user playtest #5 item 6 and its follow-up); the airflow (_drawFlow) only covers drawn
       // tiles, so the row-6 machines' shows in the Final Assault view alone
-      if (gt && (!gt.drawn || gt.scenery || gt.dist > 1)) continue;
+      if (gt && (!gt.drawn || (!cannon && (gt.scenery || gt.dist > 1)))) continue;
       out.push(d);
     }
     return out;
@@ -515,6 +519,7 @@ export class TileField {
    * diagonal stripes over the fill (the official striped range tiles; drawn under the units like every highlight).
    */
   setHighlights(tiles, style = 'range', group, opts) {
+    if (this.destroyed) return;
     let st = typeof style === 'object' && style ? { ...HL_STYLES.range, ...style } : (HL_STYLES[style] || HL_STYLES.range);
     if (opts && opts.stripes) st = { ...st, stripes: true };
     const key = group || (typeof style === 'object' && style?.group) || (typeof style === 'string' ? style : 'custom');
@@ -531,11 +536,13 @@ export class TileField {
   }
 
   clearHighlights(group) {
+    if (this.destroyed) return;
     if (group) this.highlights.delete(group); else this.highlights.clear();
     this._drawHighlights();
   }
 
   _drawHighlights() {
+    if (this.destroyed) return;
     this.hlGfx.clear();
     for (const s of this.rowSurfaces.values()) if (s._hl) s._hl.clear();
     const cam = this.cam;
@@ -588,7 +595,8 @@ export class TileField {
       const gfx = new P.Graphics();
       gfx.sortableChildren = false;
       this.layers.props.addChild(gfx);
-      this.devices.push({ dev, gfx, row, col, role: dev.role, dir: dev.dir || 'UP', seed: hash2(row, col), visible: true });
+      const role = isStageCannon(dev) ? 'cannon' : dev.role;
+      this.devices.push({ dev, gfx, row, col, role, dir: role === 'cannon' ? cannonDirection(dev) : dev.dir || 'UP', seed: hash2(row, col), visible: true });
     }
     this._applyBattleRect();
   }
@@ -625,6 +633,7 @@ export class TileField {
       switch (d.role) {
         case 'mound': drawMound(g, cam, d.col, d.row, z0, d.seed); break;
         case 'bush': drawBush(g, cam, d.col, d.row, z0, d.seed); break;
+        case 'cannon': drawCannon(g, cam, d.col, d.row, z0, d.dir); break;
         default: break;
       }
     }
@@ -638,29 +647,40 @@ export class TileField {
     const P = this.P;
     const fx = fxAtlas();
     const R = rng(4242);
+    const add = (r, c, kind, tex, blend, tint, n = 1) => {
+      for (let i = 0; i < n; i++) {
+        const s = new P.Sprite(fx.tex[tex]);
+        s.anchor.set(0.5);
+        s.blendMode = blend;
+        s.tint = tint;
+        this.animLayer.addChild(s);
+        this.animSprites.push({ sprite: s, r, c, kind, phase: R() * Math.PI * 2, ox: (R() - 0.5) * 0.5, oy: (R() - 0.5) * 0.5, sp: 0.6 + R() * 0.8 });
+      }
+    };
     for (let r = 0; r < ROWS; r++) for (let c = 0; c < COLS; c++) {
       const t = this.grid[r][c];
       if (!t.drawn || t.scenery || r >= 13) continue;
-      const add = (kind, tex, blend, tint, n = 1) => {
-        for (let i = 0; i < n; i++) {
-          const s = new P.Sprite(fx.tex[tex]);
-          s.anchor.set(0.5);
-          s.blendMode = blend;
-          s.tint = tint;
-          this.animLayer.addChild(s);
-          this.animSprites.push({ sprite: s, r, c, kind, phase: R() * Math.PI * 2, ox: (R() - 0.5) * 0.5, oy: (R() - 0.5) * 0.5, sp: 0.6 + R() * 0.8 });
-        }
-      };
+      const tileKey = this.stage?.tiles?.[this.stage?.rows?.[r]?.[c]]?.tileKey;
+      if (tileKey === 'tile_duel_grassland') add(r, c, 'smog', 'smoke', P.BLEND_MODES.NORMAL, 0x9ac6ae, 3);
+      if (tileKey === 'tile_speedup') add(r, c, 'speed', 'glow', P.BLEND_MODES.ADD, 0x76e5eb);
+      // The 3D layer already animates water, mire, smog and gate boxes.
+      if (this.external && !['I', 'O', 'i'].includes(t.glyph)) continue;
       switch (t.glyph) {
-        case 'g': add('smog', 'smoke', P.BLEND_MODES.NORMAL, 0xb8c4c0, 2); break;
-        case 'd': add('sea', 'soft', P.BLEND_MODES.ADD, 0x5fe0ff, 1); break;
-        case 'i': add('infect', 'glow', P.BLEND_MODES.ADD, ORIGINIUM.glow, 1); break;
-        case 'm': add('mire', 'dot', P.BLEND_MODES.ADD, 0xc8d890, 2); break;
-        case 'I': case 'O': add('tel', 'ring', P.BLEND_MODES.ADD, 0xb36bff, 1); break;
-        case 'S': if (r <= 12) add('gateGlow', 'glow', P.BLEND_MODES.ADD, COLORS.gateRed, 1); break;
-        case 'E': if (r <= 12) add('objGlow', 'glow', P.BLEND_MODES.ADD, COLORS.objBlue, 1); break;
+        case 'g': add(r, c, 'smog', 'smoke', P.BLEND_MODES.NORMAL, 0xb8c4c0, 2); break;
+        case 'd': add(r, c, 'sea', 'soft', P.BLEND_MODES.ADD, 0x5fe0ff); break;
+        case 'i': add(r, c, 'infect', 'glow', P.BLEND_MODES.ADD, ORIGINIUM.glow); break;
+        case 'm': add(r, c, 'mire', 'dot', P.BLEND_MODES.ADD, 0xc8d890, 2); break;
+        case 'I': case 'O': add(r, c, 'tel', 'ring', P.BLEND_MODES.ADD, 0xb36bff); break;
+        case 'S': if (r <= 12) add(r, c, 'gateGlow', 'glow', P.BLEND_MODES.ADD, COLORS.gateRed); break;
+        case 'E': if (r <= 12) add(r, c, 'objGlow', 'glow', P.BLEND_MODES.ADD, COLORS.objBlue); break;
         default: break;
       }
+    }
+    for (const device of this._stageDevices()) {
+      if (!isStageCannon(device)) continue;
+      const { r, c } = cannonTarget(device);
+      const tile = this.tile(Math.round(r), Math.round(c));
+      if (tile.drawn && !tile.scenery) add(r, c, 'cannonTarget', 'ring', P.BLEND_MODES.ADD, 0xff913b);
     }
   }
 
@@ -669,7 +689,7 @@ export class TileField {
     if (!cam) return;
     const p = this._p;
     for (const a of this.animSprites) {
-      const z = this.tile(a.r, a.c).h + 0.02;
+      const z = this.heightAt(Math.round(a.r), Math.round(a.c)) + 0.02;
       cam.project(a.c + (a.kind === 'smog' || a.kind === 'mire' ? a.ox : 0), a.r + (a.kind === 'smog' || a.kind === 'mire' ? a.oy : 0), z, p);
       a.x = p.x; a.y = p.y; a.s = p.s;
       a.sprite.position.set(p.x, p.y);
@@ -696,6 +716,14 @@ export class TileField {
           s.alpha = 0.55 * Math.sin(k * Math.PI);
           break;
         }
+        case 'speed': s.scale.set(px / 128 * .9, px / 128 * .35); s.alpha = .16 + .12 * Math.sin(t * 3 + a.phase); break;
+        case 'cannonTarget': {
+          const R = this.battleRect;
+          s.visible = !R || (a.r >= R.r0 && a.r <= R.r1 && a.c >= R.c0 && a.c <= R.c1);
+          s.scale.set(px / 128 * 0.96, px / 128 * 0.58);
+          s.alpha = 0.72 + 0.14 * Math.sin(t * 3 + a.phase);
+          break;
+        }
         case 'sea': s.scale.set(px / 128 * 1.05, px / 128 * 0.62); s.alpha = 0.1 + 0.08 * Math.sin(t * 1.6 + a.phase); break;
         case 'infect': s.scale.set(px / 128 * 1.2, px / 128 * 0.75); s.alpha = 0.22 + 0.16 * Math.sin(t * 2.2 + a.phase); break;
         case 'mire': {
@@ -715,7 +743,7 @@ export class TileField {
     this._drawFlow();
   }
 
-  /** Gate / objective wire boxes: tall, so each is its own Graphics depth-sorted with the block rows and units. */
+  /** Gate and objective boxes are depth-sorted with blocks and models. */
   _buildBoxes() {
     for (const b of this.boxes) b.g.destroy();
     this.boxes = [];
@@ -779,6 +807,9 @@ export class TileField {
   }
 
   destroy() {
+    if (this.destroyed) return;
+    this.destroyed = true;
+    this.highlights.clear();
     for (const d of this.devices) d.gfx.destroy();
     for (const a of this.animSprites) a.sprite.destroy();
     for (const b of [...this.boxMeshes]) b.destroy();
@@ -1071,14 +1102,19 @@ function poly(g, pts, color, alpha = 1, line = null) {
   g.endFill();
 }
 
-function drawBox(g, cam, cx, cy, z0, size, height, top, front, side) {
-  const k = boxCorners(cam, cx, cy, z0, size, height);
+/** A box between two heights (drawBox with a base that is not the ground plane). */
+function boxSpan(g, cam, cx, cy, zb, zt, size, top, front, side) {
+  const k = boxCorners(cam, cx, cy, zb, size, zt - zb);
   const camX = cam.tx;
   if (camX > cx + size / 2) poly(g, [k.b1, k.b2, k.t2, k.t1], side);
   if (camX < cx - size / 2) poly(g, [k.b3, k.b0, k.t0, k.t3], side);
   poly(g, [k.b0, k.b1, k.t1, k.t0], front);
   poly(g, [k.t0, k.t1, k.t2, k.t3], top);
   return k;
+}
+
+function drawBox(g, cam, cx, cy, z0, size, height, top, front, side) {
+  return boxSpan(g, cam, cx, cy, z0, z0 + height, size, top, front, side);
 }
 
 function drawCrate(g, cam, cx, cy, z0, size, height, seed) {
@@ -1121,6 +1157,50 @@ function drawMound(g, cam, cx, cy, z0, seed) {
     g.drawEllipse(p.x, p.y, s, s * 0.62);
     g.endFill();
   }
+}
+
+/**
+ * The 2D 盐坨子炮 (m10) in board space: a stone plinth, the rotating carriage on it, and a barrel that rides above
+ * the carriage with a muzzle ring, pointing along `dir`. board3d/scene.js `cannonData` is the same prop in 3D;
+ * the barrel used to be a line floating 0.17 tile above a bare box (2026-12-02).
+ */
+export function cannonParts(cx, cy, z0, dir) {
+  const { dr, dc } = DIR_VEC[dir] ?? DIR_VEC.DOWN;
+  return {
+    plinth: { cx, cy, z0, z1: z0 + 0.12, size: 0.82 },
+    carriage: { cx, cy, z0: z0 + 0.12, z1: z0 + 0.38, size: 0.44 },
+    barrel: { x0: cx - dc * 0.09, y0: cy - dr * 0.09, x1: cx + dc * 0.44, y1: cy + dr * 0.44, z: z0 + 0.45, width: 0.17 },
+    muzzle: { x: cx + dc * 0.48, y: cy + dr * 0.48, z: z0 + 0.45, size: 0.24 },
+    /** The barrel points away from the camera (+y): draw it before the mount, or it paints over the carriage. */
+    behind: dr > 0,
+  };
+}
+
+function drawCannon(g, cam, cx, cy, z0, dir) {
+  const p = cannonParts(cx, cy, z0, dir);
+  const barrel = () => {
+    const a = cam.project(p.barrel.x0, p.barrel.y0, p.barrel.z);
+    const b = cam.project(p.barrel.x1, p.barrel.y1, p.barrel.z);
+    const w = Math.max(2, b.s * p.barrel.width);
+    g.lineStyle(w, 0x69726f, 1);
+    g.moveTo(a.x, a.y);
+    g.lineTo(b.x, b.y);
+    g.lineStyle(Math.max(1, w * 0.4), 0x9aa39f, 1);   // lit top edge, so the barrel separates from the carriage
+    g.moveTo(a.x, a.y - w * 0.3);
+    g.lineTo(b.x, b.y - w * 0.3);
+    const m = cam.project(p.muzzle.x, p.muzzle.y, p.muzzle.z);
+    g.lineStyle(0);
+    g.beginFill(0x7d8783, 1);
+    g.drawCircle(m.x, m.y, Math.max(1.5, m.s * p.muzzle.size * 0.55));
+    g.endFill();
+    g.beginFill(0x252b2d, 1);
+    g.drawCircle(m.x, m.y, Math.max(1, m.s * p.muzzle.size * 0.3));
+    g.endFill();
+  };
+  if (p.behind) barrel();
+  drawBox(g, cam, p.plinth.cx, p.plinth.cy, p.plinth.z0, p.plinth.size, p.plinth.z1 - p.plinth.z0, 0x909a95, 0x5c6562, 0x474f4d);
+  boxSpan(g, cam, p.carriage.cx, p.carriage.cy, p.carriage.z0, p.carriage.z1, p.carriage.size, 0x848e8a, 0x4f5856, 0x3f4645);
+  if (!p.behind) barrel();
 }
 
 function drawBush(g, cam, cx, cy, z0, seed) {

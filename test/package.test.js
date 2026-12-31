@@ -1,4 +1,4 @@
-// test/package.test.js — tools/package.mjs, the player release zips (docs/DEPLOY.md §7). No network, no npm install, no
+// test/package.test.js — tools/package.mjs, the player release zips (custom_docs/operations/PACKAGING.md). No network, no npm install, no
 // zip of the repository: the selection rules on sample paths and on the real `git ls-files`, then the packager itself
 // (--dry-run, the scans and guards, one --no-install build) on a small temporary git checkout with fake art.
 // Run: node --test test/package.test.js
@@ -11,14 +11,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  ASSET_PACK_README, AUTHOR_TEST_FILES, FOLDER, REFUSE, RUNTIME_RESEARCH, assetPackName, assetPackPlan, assetPackReadme, entryProblems,
-  importableArt, isRefused, packageOutIsUnsafe, parseArgs, plan, playerPackageJson, rewritePlayerDoc, resolveSpecifier, scanFiles,
+  AUTHOR_TEST_FILES, FOLDER, REFUSE, RUNTIME_RESEARCH, entryProblems,
+  isRefused, packageOutIsUnsafe, plan, playerPackageJson, rewritePlayerDoc, resolveSpecifier, scanFiles,
   selectTracked,
 } from '../tools/package.mjs';
-import { hash16 } from '../server/http/assetIndex.js';
-import { rewriteManifest } from '../server/http/assetViews.js';
-import { IMPORTED_ASSET_CACHE } from '../public/js/assetCache.js';
-import { createAssetImport } from '../public/js/assetPack.js';
 
 // a fake home path, built at run time so the repository never contains one (the local push guard scans every patch)
 const FAKE_HOME = ['', 'Users', 'someone'].join('/');
@@ -47,7 +43,7 @@ test('selection: runtime files in; tests, maintainer tools, other docs, dev page
     'tools/crop-board-atlas.mjs', 'tools/assets/plan.mjs', 'tools/assets/local-enemy-spines.json', 'tools/assets/local-token-spines.json',
     'tools/local-extract/extract.py',
     'tools/local-extract/LICENSE-Ark-Unpacker.txt', 'scripts/start.sh', 'scripts/start-windows.bat', 'scripts/start-windows-sandbox.bat', 'scripts/launch.mjs',
-    'scripts/install-service-windows.ps1', 'docs/PLAYING.md', 'docs/DEPLOY.md', ...RUNTIME_RESEARCH, 'package.json',
+    'scripts/install-service-windows.ps1', 'docs/PLAYING.md', 'docs/DEPLOY.md', 'custom_docs/operations/DEPLOY.md', ...RUNTIME_RESEARCH, 'package.json',
     'package-lock.json', 'LICENSE', 'NOTICE.md', 'THIRD-PARTY-NOTICES.md', 'README.md', 'CHANGELOG.md',
     // out
     'test/version.test.js', 'tools/golden.mjs', 'tools/build-data.mjs', 'tools/check-imports.mjs', 'tools/package.mjs',
@@ -64,7 +60,11 @@ test('selection: runtime files in; tests, maintainer tools, other docs, dev page
     'docs/research/07-assets.json', 'CHANGELOG.md']) {
     assert.ok(keep.includes(f), `keeps ${f}`);
   }
-  assert.equal(keep.length, 36, keep.join(' '));
+  // 38: 36 through 0.2.6 (docs/research/08-skins.json included — tools/install-skins.mjs validates every install against it,
+  // and the in-game 安装 button runs that tool on the server), plus the v0.3.0 merge: docs/DEPLOY.md (an upstream player doc this
+  // fork did not have — our own guide stays at custom_docs/operations/DEPLOY.md) and scripts/start-windows-sandbox.bat (the plugin
+  // sandbox launcher upstream ships and setup.mjs starts).
+  assert.equal(keep.length, 38, keep.join(' '));
   assert.equal(drop.length, 40, drop.join(' '));
   assert.ok(!keep.some((f) => drop.includes(f)));
 });
@@ -84,7 +84,7 @@ test('the real tracked tree: runtime in, the rest out; every shipped import, npm
   const p = plan(ROOT, { lite: true, allowDirty: true, scan: false, measure: false });
   assert.deepEqual(p.problems, []);
   const got = new Set(p.files);
-  for (const f of ['server/index.js', 'tools/setup.mjs', 'tools/fetch-assets.mjs', 'scripts/start.sh', 'docs/PLAYING.md', 'docs/DEPLOY.md',
+  for (const f of ['server/index.js', 'tools/setup.mjs', 'tools/fetch-assets.mjs', 'scripts/start.sh', 'docs/PLAYING.md', 'custom_docs/operations/DEPLOY.md',
     'package-lock.json', 'NOTICE.md', ...RUNTIME_RESEARCH]) assert.ok(got.has(f), f);
   for (const f of ['tools/golden.mjs', 'tools/package.mjs', 'scripts/make-windows-bundle.mjs', 'docs/DESIGN.md', 'eslint.config.js', 'Dockerfile']) {
     assert.ok(!got.has(f), f);
@@ -158,7 +158,7 @@ function fakeCheckout() {
     'Dockerfile', 'AGENTS.md', 'review/notes.md', 'docs/DESIGN.md', 'docs/research/00-INDEX.md', 'docs/research/10-networking-hosting.md']) put(f);
   put('scripts/start.sh', '#!/usr/bin/env bash\nexec node scripts/launch.mjs\n');
   fs.chmodSync(path.join(dir, 'scripts/start.sh'), 0o755);
-  for (const f of ['README.md', 'CHANGELOG.md', 'LICENSE', 'NOTICE.md', 'THIRD-PARTY-NOTICES.md', 'docs/PLAYING.md', 'docs/DEPLOY.md']) put(f, `# ${f}\n`);
+  for (const f of ['README.md', 'CHANGELOG.md', 'LICENSE', 'NOTICE.md', 'THIRD-PARTY-NOTICES.md', 'docs/PLAYING.md', 'custom_docs/operations/DEPLOY.md']) put(f, `# ${f}\n`);
   for (const f of [...RUNTIME_RESEARCH, 'docs/research/01-core-data.json']) put(f, '{}\n');
   put('docs/img/x.jpg', PNG);
   put('.gitignore', 'public/assets/\npublic/fonts/\npublic/vendor/\ndata/local-assets.json\n.cache/\npv/\n');
@@ -183,13 +183,31 @@ function fakeCheckout() {
 }
 
 const runTool = (args) => spawnSync(process.execPath, [TOOL, ...args], { encoding: 'utf8', env: { ...process.env, ...ENV }, maxBuffer: 16 * 1024 * 1024 });
+
+test('tracked local art is packaged and measured once, while distinct case collisions remain errors', (t) => {
+  const { dir, put } = fakeCheckout();
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const emote = 'public/assets/local/emoticon/ciallo/pic_ciallo_lena_battle.png';
+  put(emote, PNG);
+  const options = { allowDirty: true, scan: false, measure: false };
+  const baseline = plan(dir, options);
+  const p = plan(dir, { ...options, paths: [...baseline.tracked, emote] });
+  assert.equal(p.files.filter((f) => f === emote).length, 1);
+  assert.deepEqual(p.problems, []);
+  const total = p.files.reduce((n, f) => n + fs.statSync(path.join(dir, f)).size, 0);
+  assert.equal(p.bytes.total, total, 'tracked and art are overlapping categories, not additive byte totals');
+  const otherCase = emote.replace('lena', 'LENA');
+  const colliding = plan(dir, { ...options, paths: [...baseline.tracked, emote, otherCase] });
+  assert.ok(colliding.problems.some((s) => s.startsWith('paths differ only in case') && s.includes(otherCase)));
+});
+
 const listed = (stdout) => stdout.split('\n').filter((l) => l.startsWith('file ')).map((l) => l.slice(5));
 
 const SHIPPED_TRACKED = ['CHANGELOG.md', 'LICENSE', 'NOTICE.md', 'README.md', 'THIRD-PARTY-NOTICES.md', 'data/assets.json', 'data/chess.json',
-  'docs/DEPLOY.md', 'docs/PLAYING.md', ...RUNTIME_RESEARCH, 'package-lock.json', 'package.json', 'public/index.html', 'public/js/main.js',
+  'custom_docs/operations/DEPLOY.md', 'docs/PLAYING.md', ...RUNTIME_RESEARCH, 'package-lock.json', 'package.json', 'public/index.html', 'public/js/main.js',
   'public/js/util.js', 'scripts/launch.mjs', 'scripts/start.sh', 'server/index.js', 'server/sim/rng.js', 'shared/constants.js',
   'tools/assets/network.mjs', 'tools/crop-board-atlas.mjs', 'tools/doctor.mjs', 'tools/fetch-assets.mjs', 'tools/local-extract/extract.py',
-  'tools/setup.mjs', 'tools/vendor.mjs'].sort();
+  'tools/setup.mjs', 'tools/vendor.mjs', 'server/release-without-llm'].sort();
 const ART = ['data/local-assets.json', 'public/assets/char/a.png', 'public/assets/local/g/x.png', 'public/assets/local/g/x.webp',
   'public/assets/local/spine/token/token_x/token_x.skel', 'public/assets/ui/b c.png', 'public/fonts/fonts.css', 'public/fonts/x.woff2'];
 
@@ -206,7 +224,7 @@ test('dry-run on a temporary checkout: the full and the lite file lists, the sum
     assert.match(full.stdout, /^checks: ok$/m);
     const lite = runTool(['--root', dir, '--dry-run', '--list', '--lite', '--allow-dirty']);
     assert.equal(lite.status, 0, lite.stdout + lite.stderr);
-    assert.deepEqual(listed(lite.stdout), SHIPPED_TRACKED, 'lite: the same runtime files, no art, fonts or local manifest');
+    assert.deepEqual(listed(lite.stdout).sort(), SHIPPED_TRACKED, 'lite: the same runtime files, no art, fonts or local manifest');
     assert.match(lite.stdout, /^package: lite \(no game art\)/m);
     assert.deepEqual(fs.readdirSync(dir).sort(), before, 'a dry-run writes nothing');
   } finally {
@@ -299,7 +317,7 @@ test('content packs ship: every committed pack of both layouts, never one only o
     const dry = runTool(['--root', dir, '--dry-run', '--list', '--lite', '--allow-dirty']);
     assert.equal(dry.status, 0, dry.stdout + dry.stderr);
     assert.deepEqual(listed(dry.stdout).sort(), [...SHIPPED_TRACKED, ...PACK_FILES, 'packs/index.json'].sort());
-    assert.match(dry.stdout, /^generated: packs\/index\.json \(the pack index of the shipped packs, for a static host\)$/m);
+    assert.match(dry.stdout, /^generated: packs\/index\.json, server\/release-without-llm \(the pack index of the shipped packs, for a static host; the release marker that keeps external AI off the package\)$/m);
     const r = runTool(['--root', dir, '--out', out, '--no-install', '--allow-dirty', '--lite', '--keep-stage']);
     assert.equal(r.status, 0, r.stdout + r.stderr);
     const stage = path.join(out, `${FOLDER}-v9.9.9-lite`, FOLDER);
@@ -322,8 +340,9 @@ test('the stage drops dishonest npm scripts and rewrites unshipped doc links', {
   const readme = '# r\n\n[design](docs/DESIGN.md)\n[play](docs/PLAYING.md)\n[rel](../../releases/latest)\n![shot](docs/img/x.jpg)\n';
   try {
     put('README.md', readme);
+    // The docs this fork ships sit at the mainline paths (docs/PLAYING.md, custom_docs/operations/DEPLOY.md) so the layout matches upstream.
     put('docs/PLAYING.md', '# p\n\n[idx](research/00-INDEX.md)\n[home](../README.md#操作)\n');
-    put('docs/DEPLOY.md', '# d\n\n[packs](PACKS.md)\n[win](WINDOWS.md)\n[notice](../NOTICE.md)\n');
+    put('custom_docs/operations/DEPLOY.md', '# d\n\n[packs](PACKS.md)\n[win](WINDOWS.md)\n[notice](../../NOTICE.md)\n');
     const r = runTool(['--root', dir, '--out', out, '--no-install', '--allow-dirty', '--lite', '--keep-stage']);
     assert.equal(r.status, 0, r.stdout + r.stderr);
     const stage = path.join(out, `${FOLDER}-v9.9.9-lite`, FOLDER);
@@ -337,10 +356,10 @@ test('the stage drops dishonest npm scripts and rewrites unshipped doc links', {
     const playing = fs.readFileSync(path.join(stage, 'docs/PLAYING.md'), 'utf8');
     assert.match(playing, new RegExp(`\\(${host}/blob/v9.9.9/docs/research/00-INDEX.md\\)`));
     assert.match(playing, /\(\.\.\/README\.md#操作\)/);
-    const deploy = fs.readFileSync(path.join(stage, 'docs/DEPLOY.md'), 'utf8');
-    assert.match(deploy, new RegExp(`\\(${host}/blob/v9.9.9/docs/PACKS.md\\)`));
-    assert.match(deploy, new RegExp(`\\(${host}/blob/v9.9.9/docs/WINDOWS.md\\)`));
-    assert.match(deploy, /\(\.\.\/NOTICE\.md\)/);
+    const deploy = fs.readFileSync(path.join(stage, 'custom_docs/operations/DEPLOY.md'), 'utf8');
+    assert.match(deploy, new RegExp(`\\(${host}/blob/v9.9.9/custom_docs/operations/PACKS.md\\)`));
+    assert.match(deploy, new RegExp(`\\(${host}/blob/v9.9.9/custom_docs/operations/WINDOWS.md\\)`));
+    assert.match(deploy, /\(\.\.\/\.\.\/NOTICE\.md\)/);
     const shipped = new Set(plan(dir, { lite: true, allowDirty: true, scan: false, measure: false }).tracked);
     assert.equal(rewritePlayerDoc(readme, 'README.md', shipped, '9.9.9'), got);
     assert.equal(playerPackageJson(JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8')), shipped).scripts.test, undefined);
@@ -361,221 +380,5 @@ test('the personal scan reads bytes, never reports the matched text, and skips f
     assert.deepEqual(scanFiles(dir, ['a.bin', 'c.txt'], { home: false, names: [] }), [], 'node_modules: the names only');
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
-  }
-});
-
-// ---------------------------------------------------------------------------------------------------------------------
-// --assets: the example asset pack for the title screen's 导入素材包 (docs/history/0.3.0.md §32.14.39). The selection is
-// the importer's own plan of the served manifests; the built zip goes through the real importer (assetPack.js) below.
-
-test('importableArt: what the import checks — files, whole Spine models with their default page, local groups and effects; nothing it skips', () => {
-  const art = importableArt({
-    chars: { a: { avatar: '/assets/char/a.png', front: { skel: '/assets/spine/a/a.skel', atlas: '/assets/spine/a/a.atlas', textures: ['/assets/spine/a/a.png', '/assets/spine/a/a_2.png'] } } },
-    tokens: { t: { skel: '/assets/spine/t/t.skel', atlas: '/assets/spine/t/t.atlas' } },   // no textures: the default t.png counts
-    ui: { b: '/assets/ui/b%20c.png', q: '/assets/ui/q.png?v=2', dots: '/assets/ui/../x.png', remote: 'https://cdn.test/assets/y.png' },
-    audio: { bgm: '/assets/audio/bgm/a.mp3' },
-    fonts: { css: '/fonts/fonts.css' },
-  }, {
-    version: 1, stray: '/assets/local/stray.png',                                   // outside groups: the importer never reads it
-    groups: {
-      'spine/token/x': { 'x.skel': { path: '/assets/local/spine/x/x.skel' }, 'x.atlas': { path: '/assets/local/spine/x/x.atlas' } },
-      scene: { a: { path: '/assets/local/scene/a/scene.bin' } },
-    },
-  }, { format: 'fx-manifest', groups: { 'fx/tex': { t: { path: '/assets/local/fx/tex/t.webp' } } } });
-  assert.deepEqual(art, [
-    'public/assets/audio/bgm/a.mp3', 'public/assets/char/a.png',
-    'public/assets/local/fx/tex/t.webp', 'public/assets/local/scene/a/scene.bin',
-    'public/assets/local/spine/x/x.atlas', 'public/assets/local/spine/x/x.skel',
-    'public/assets/spine/a/a.atlas', 'public/assets/spine/a/a.png', 'public/assets/spine/a/a.skel', 'public/assets/spine/a/a_2.png',
-    'public/assets/spine/t/t.atlas', 'public/assets/spine/t/t.png', 'public/assets/spine/t/t.skel',
-    'public/assets/ui/b c.png', 'public/fonts/fonts.css',
-  ]);
-  assert.deepEqual(importableArt(null, null, null), []);
-});
-
-/** fakeCheckout() plus what the asset pack looks at: an effects manifest, a model without textures, leftovers no manifest lists. */
-function assetCheckout() {
-  const co = fakeCheckout();
-  const assets = JSON.parse(fs.readFileSync(path.join(co.dir, 'data/assets.json'), 'utf8'));
-  assets.tokens = { t: { skel: '/assets/spine/t/t.skel', atlas: '/assets/spine/t/t.atlas' } };
-  co.put('data/assets.json', JSON.stringify(assets));
-  co.put('public/assets/spine/t/t.skel', 'token-skel');
-  co.put('public/assets/spine/t/t.atlas', 't.png\nsize: 1,1\n');
-  co.put('public/assets/spine/t/t.png', Buffer.concat([PNG, Buffer.from('t')]));
-  co.put('data/local-fx.json', JSON.stringify({ version: 1, format: 'fx-manifest', groups: { 'fx/prefabs': { hit: { path: '/assets/local/fx/prefabs/hit.json' } } } }));
-  co.put('public/assets/local/fx/prefabs/hit.json', '{"hit":1}');
-  co.put('public/assets/local/fx/prefabs/unused.json', '{"old":1}');                  // extracted, not listed
-  const git = (...args) => spawnSync('git', ['-C', co.dir, ...args], { encoding: 'utf8' });
-  assert.equal(git('add', 'data/assets.json').status, 0);
-  assert.equal(git('-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit', '-qm', 'fake').status, 0);
-  return co;
-}
-
-const PACK_ART = ['public/assets/char/a.png', 'public/assets/local/fx/prefabs/hit.json', 'public/assets/local/g/x.webp',
-  'public/assets/local/spine/token/token_x/token_x.skel', 'public/assets/spine/t/t.atlas', 'public/assets/spine/t/t.png',
-  'public/assets/spine/t/t.skel', 'public/assets/ui/b c.png', 'public/fonts/fonts.css'];
-
-test('asset pack plan: the listed art with the effects and the default page; manifests, leftovers and unlisted fonts stay out', () => {
-  const { dir, put, rm } = assetCheckout();
-  try {
-    const p = assetPackPlan(dir, { env: ENV });
-    assert.deepEqual(p.problems, []);
-    assert.equal(p.name, 'Stronghold-Protocol-v9.9.9-assets');
-    assert.equal(assetPackName('0.3.0'), 'Stronghold-Protocol-v0.3.0-assets');
-    assert.deepEqual(p.files, PACK_ART);
-    assert.deepEqual(p.notListed, ['public/assets/local/fx/prefabs/unused.json', 'public/assets/local/g/x.png', 'public/fonts/x.woff2'],
-      'the full zip ships them; the import would skip them');
-    assert.ok(!p.files.some((f) => f.startsWith('data/')), 'the browser reads the host\'s manifests, never the pack\'s');
-    assert.equal(p.scanned, p.files.length);
-    assert.deepEqual(assetPackPlan(dir, { env: ENV, fx: false, scan: false }).files, PACK_ART.filter((f) => !f.includes('/fx/')), 'FULL_ZIP_FX off');
-    const noJp = assetPackPlan(dir, { env: ENV, scan: false, jpVoice: false });
-    assert.deepEqual(noJp.held, []);
-    // the checks: missing art, personal info in art, an uncommitted manifest
-    rm('public/assets/spine/t/t.png');
-    assert.match(assetPackPlan(dir, { env: ENV }).problems.join('\n'), /^missing art: public\/assets\/spine\/t\/t\.png/);
-    put('public/assets/spine/t/t.png', Buffer.concat([PNG, Buffer.from('..PlantedName..')]));
-    assert.deepEqual(assetPackPlan(dir, { env: ENV }).problems, ['personal info: public/assets/spine/t/t.png (account name)']);
-    put('public/assets/spine/t/t.png', Buffer.concat([PNG, Buffer.from('t')]));
-    put('data/assets.json', `${fs.readFileSync(path.join(dir, 'data/assets.json'), 'utf8')}\n`);
-    assert.deepEqual(assetPackPlan(dir, { env: ENV, scan: false }).problems,
-      ['uncommitted change: data/assets.json (the pack must match the released manifest: commit it, or --allow-dirty)']);
-    assert.deepEqual(assetPackPlan(dir, { env: ENV, scan: false, allowDirty: true }).problems, []);
-  } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
-  }
-});
-
-test('--assets: a dry run lists the pack and writes nothing; it never combines with --lite or --update', () => {
-  const { dir } = assetCheckout();
-  try {
-    const before = fs.readdirSync(dir).sort();
-    const dry = runTool(['--root', dir, '--assets', '--dry-run', '--list']);
-    assert.equal(dry.status, 0, dry.stdout + dry.stderr);
-    assert.deepEqual(listed(dry.stdout), [...PACK_ART, ASSET_PACK_README]);
-    assert.match(dry.stdout, /^asset pack: Stronghold-Protocol-v9\.9\.9-assets\.zip · version 9\.9\.9/m);
-    assert.match(dry.stdout, /^left out: 3 files the full zip ships from public\/ that no manifest lists/m);
-    assert.match(dry.stdout, /^checks: ok$/m);
-    assert.deepEqual(fs.readdirSync(dir).sort(), before, 'a dry-run writes nothing');
-    for (const bad of [['--assets', '--lite'], ['--assets', '--update', '--from', dir]]) {
-      assert.throws(() => parseArgs(bad), /--assets builds the asset pack alone/);
-      assert.equal(runTool(['--root', dir, ...bad, '--dry-run']).status, 2);
-    }
-    assert.equal(parseArgs(['--assets']).assets, true);
-    assert.equal(parseArgs([]).assets, false, 'the normal modes are unchanged');
-  } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
-  }
-});
-
-test('the README names the version, the manifests it matches, how to import, and the notice', () => {
-  const text = assetPackReadme({ version: '0.3.0', files: ['a', 'b'], bytes: { art: 3 * 1048576 }, local: true, fx: true });
-  assert.ok(text.startsWith('\ufeff卫戍协议：盟约 v0.3.0 素材包\n'), 'UTF-8 with a BOM');
-  for (const s of ['data/assets.json、data/local-assets.json、data/local-fx.json', '「导入素材包」', '「选择 zip」', '「跳过 1 个」',
-    'HTTPS', 'localhost', '"Import asset pack"', 'files that version does not list are skipped', '2 files (3.0 MB)',
-    'https://github.com/sganggs/Stronghold-Protocol/blob/v0.3.0/NOTICE.md']) assert.ok(text.includes(s), s);
-  const dev = assetPackReadme({ version: '0.3.1-dev', files: [], bytes: { art: 0 }, local: false, fx: false });
-  assert.ok(dev.includes('/blob/v0.3.1/NOTICE.md') && !dev.includes('local-fx.json'));
-});
-
-/** The served manifests of `dir` as the server builds them (assetViews.js), with the real content hashes of its files. */
-function servedViews(dir) {
-  const hashOf = (rel) => {
-    try { return hash16(fs.readFileSync(path.join(dir, 'public', rel))); } catch { return null; }
-  };
-  const index = {
-    hashOf,
-    modelHash(rels) {
-      const parts = rels.map(hashOf);
-      return parts.every(Boolean) ? hash16(parts.join('\n')) : null;
-    },
-  };
-  const view = (name) => {
-    const file = path.join(dir, 'data', name);
-    return fs.existsSync(file) ? rewriteManifest(JSON.parse(fs.readFileSync(file, 'utf8')), name, index).doc : null;
-  };
-  return { 'assets.json': view('assets.json'), 'local-assets.json': view('local-assets.json'), 'local-fx.json': view('local-fx.json') };
-}
-
-function memoryCaches() {
-  const store = new Map();
-  return {
-    store,
-    caches: {
-      async open(name) {
-        assert.equal(name, IMPORTED_ASSET_CACHE);
-        return {
-          async put(url, response) { store.set(String(url), new Uint8Array(await response.arrayBuffer())); },
-          async keys() { return [...store.keys()].map((url) => ({ url })); },
-        };
-      },
-    },
-  };
-}
-
-test('a --assets build zips exactly the plan and README.txt in one folder, and the real importer accepts every file', { skip: !hasZipTool && 'no zip / tar' }, async () => {
-  const { dir } = assetCheckout();
-  const out = fs.mkdtempSync(path.join(os.tmpdir(), 'sp-package-out-'));
-  try {
-    const r = runTool(['--root', dir, '--assets', '--out', out]);
-    assert.equal(r.status, 0, r.stdout + r.stderr);
-    assert.match(r.stdout, /^not a release asset: offer it for download elsewhere/m);
-    const name = 'Stronghold-Protocol-v9.9.9-assets';
-    const zip = path.join(out, `${name}.zip`);
-    assert.deepEqual(fs.readdirSync(out), [`${name}.zip`], 'the stage is removed after zipping');
-    if (hasUnzip) {
-      const entries = spawnSync('unzip', ['-Z1', zip], { encoding: 'utf8' }).stdout.split('\n').filter((l) => l && !l.endsWith('/'));
-      assert.deepEqual(entries.sort(), [...PACK_ART, ASSET_PACK_README].map((f) => `${name}/${f}`).sort());
-    }
-    const again = runTool(['--root', dir, '--assets', '--out', out]);
-    assert.equal(again.status, 1, 'an existing zip is not replaced without --force');
-    assert.match(again.stderr, /already exists \(--force replaces it\)/);
-    assert.equal(runTool(['--root', dir, '--assets', '--out', out, '--force']).status, 0);
-    const inRepo = runTool(['--root', dir, '--assets', '--out', path.join(dir, 'dist')]);
-    assert.equal(inRepo.status, 1);
-    assert.match(inRepo.stderr, /refusing to write into the repository/);
-
-    // the title screen's import (public/js/assetPack.js) of this zip against the same checkout's served manifests
-    const views = servedViews(dir);
-    const fetched = [];
-    const fetch = async (url) => {
-      fetched.push(url);
-      const name = url.replace(/^\/data\//, '');
-      if (!Object.hasOwn(views, name)) throw new Error(`unexpected fetch ${url}`);
-      return views[name] ? Response.json(views[name]) : new Response('', { status: 404 });
-    };
-    const { caches, store } = memoryCaches();
-    const imp = createAssetImport({ fetch, caches });
-    await imp.start({ type: 'zip', data: new Uint8Array(fs.readFileSync(zip)) });
-    const got = imp.get();
-    assert.deepEqual({ phase: got.phase, accepted: got.accepted, rejected: got.rejected, skipped: got.skipped, failed: got.failed },
-      { phase: 'complete', accepted: PACK_ART.length, rejected: 0, skipped: 1, failed: 0 }, 'every file accepted; the README is the one skip');
-    assert.deepEqual(fetched, ['/data/assets.json', '/data/local-assets.json', '/data/local-fx.json'], 'only the manifests are read');
-    for (const f of PACK_ART) {
-      const hit = [...store.keys()].find((url) => url.endsWith(`/${f.split('/').slice(2).map(encodeURIComponent).join('/')}`)
-        || url.endsWith(`/${f.split('/').slice(2).join('/')}`));
-      assert.ok(hit && /^\/(?:assets|fonts)\/~[0-9a-f]{16}\//.test(hit), `${f} is stored at its hashed URL`);
-    }
-  } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
-    fs.rmSync(out, { recursive: true, force: true });
-  }
-});
-
-test('a --assets build of a development version needs --allow-dev', { skip: !hasZipTool && 'no zip / tar' }, () => {
-  const { dir, put } = assetCheckout();
-  const out = fs.mkdtempSync(path.join(os.tmpdir(), 'sp-package-out-'));
-  try {
-    const pkg = JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8'));
-    put('package.json', JSON.stringify({ ...pkg, version: '9.9.9-dev' }));
-    const refused = runTool(['--root', dir, '--assets', '--out', out]);
-    assert.equal(refused.status, 1);
-    assert.match(refused.stderr, /development version/);
-    assert.deepEqual(fs.readdirSync(out), []);
-    const dev = runTool(['--root', dir, '--assets', '--out', out, '--allow-dev']);
-    assert.equal(dev.status, 0, dev.stdout + dev.stderr);
-    assert.ok(fs.existsSync(path.join(out, 'Stronghold-Protocol-v9.9.9-dev-assets.zip')));
-  } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
-    fs.rmSync(out, { recursive: true, force: true });
   }
 });

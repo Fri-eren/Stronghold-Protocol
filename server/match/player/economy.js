@@ -5,9 +5,7 @@
 // the player state).
 
 import { ERR, PHASE, layerGainRoom } from '../../../shared/constants.js';
-import { ruleOption } from '../../../shared/plugins/rules.js';
-import { freeSlot } from '../board.js';
-import { computeBonds } from '../bondsMeta.js';
+import { freeBenchIndex } from '../../../shared/benchSlots.js';
 import { OK, fail } from './common.js';
 
 export class PlayerEconomy {
@@ -29,6 +27,19 @@ export class PlayerEconomy {
     this.round.spent += v;
     this.dirty();
     return true;
+  }
+
+  /**
+   * Undo spend(n) for an action that produced nothing after all (a purchase whose piece could not be created): the
+   * player keeps the money and the shop slot is offered again. Never called for an action that completed.
+   */
+  _refund(n) {
+    const v = Number.isFinite(n) ? Math.max(0, Math.trunc(n)) : 0;
+    if (!v) return;
+    this.funds += v;
+    this.stats.gold = Math.max(0, this.stats.gold - v);
+    this.round.spent = Math.max(0, this.round.spent - v);
+    this.dirty();
   }
 
   /** onSpend, dispatched once a payment's action is complete (buy / refresh / levelUp / reward / effect). */
@@ -63,26 +74,18 @@ export class PlayerEconomy {
     const ev = { slot, kind: slot.kind, id: slot.id, price: slot.basePrice };
     this.m.dispatch(this, 'onPrice', ev, { quiet: true });
     const p = Number(ev.price);
-    return Number.isFinite(p) ? Math.max(0, Math.round(p)) : slot.basePrice;
+    const discount = slot.kind === 'item' ? this.counters['command:itemDiscount'] || 0 : 0;
+    return Math.max(0, (Number.isFinite(p) ? Math.max(0, Math.round(p)) : slot.basePrice) - discount);
   }
 
   _rollChessSlot() {
     // the slotted 自选 pieces join the draw once the 调度中心 reaches their slot's level (player/diy.js diyRollEntries)
-    const id = this.m.pool.roll(this.m.rngShop, { maxTier: this.shop.level, extra: this.diyRollEntries() });
+    const id = this.pool.roll(this.m.rngShop, { maxTier: this.shop.level, extra: this.diyRollEntries() });
     return id ? { kind: 'chess', id, basePrice: this.gd.chessPrice(id), frozen: false, sold: false } : null;
   }
 
   _rollItemSlot() {
-    // startRound rolls the shop before recompute, so the cached this.bonds can be one round behind.
-    // bondBias therefore calls computeBonds at the roll (no rng). The official rule passes null and
-    // does not call it, so the shop's rng stays today's two draws.
-    let bias = null;
-    if (ruleOption(this.m?.rules, 'shopBias') === 'bondBias') {
-      const bonds = computeBonds(this.gd, this);
-      bias = new Set();
-      for (const [id, st] of Object.entries(bonds)) if (st && st.active) bias.add(id);
-    }
-    const id = this.m.pool.rollItem(this.m.rngShop, this.shop.level, this.m.itemPool, bias);
+    const id = this.pool.rollItem(this.m.rngShop, this.shop.level, this.m.itemPoolFor(this));
     return id ? { kind: 'item', id, basePrice: this.gd.itemPrice(id), frozen: false, sold: false } : null;
   }
 
@@ -91,8 +94,17 @@ export class PlayerEconomy {
    * (manual refresh). Slot counts follow the current level.
    */
   rollShop({ keepFrozen = false } = {}) {
-    if (this._consumeTestShop()) return;
     const { chess: nChess, item: nItem } = this.gd.shopSlots(this.shop.level);
+    if (this._testShopNext) {
+      this.shop.slots = this._testShopNext.map(({ kind, id }) => ({
+        kind, id, basePrice: kind === 'chess' ? this.gd.chessPrice(id) : this.gd.itemPrice(id),
+        frozen: this.shop.frozen, sold: false,
+      }));
+      this._testShopNext = null;
+      this.shop.layout = { chess: nChess, item: nItem };
+      this.dirty();
+      return;
+    }
     const old = this.shop.slots;
     const layout = this.shop.layout || { chess: old.length, item: 0 };
     const oldChess = old.slice(0, layout.chess);
@@ -106,34 +118,6 @@ export class PlayerEconomy {
     this.shop.layout = { chess: nChess, item: nItem };
     for (const s of slots) if (s) s.frozen = this.shop.frozen;
     this.dirty();
-  }
-
-  /**
-   * A test match's queued next shop (g.test shop) replaces this roll once and draws no rng. Queued layouts are validated by the command; level upgrades stay blocked until the roll consumes the queue.
-   * The defensive fallback handles only corrupted internal state.
-   * [ASSUMED] The queue replaces frozen slots too. Absent on a normal match, so this returns false immediately.
-   * @returns {boolean} true when the queue was applied
-   */
-  _consumeTestShop() {
-    const queued = this._testShopNext;
-    if (this.m.test !== true || !queued) return false;
-    this._testShopNext = null;
-    const { chess: nChess, item: nItem } = this.gd.shopSlots(this.shop.level);
-    const ok = Array.isArray(queued) && queued.length === nChess + nItem && queued.every((s, i) => {
-      const kind = i < nChess ? 'chess' : 'item';
-      return !!s && s.kind === kind && (kind === 'chess' ? !!this.gd.chess(s.id) : !!this.gd.item(s.id));
-    });
-    if (!ok) return false;
-    const slots = queued.map((s) => ({
-      kind: s.kind, id: s.id,
-      basePrice: s.kind === 'chess' ? this.gd.chessPrice(s.id) : this.gd.itemPrice(s.id),
-      frozen: false, sold: false,
-    }));
-    this.shop.slots = slots;
-    this.shop.layout = { chess: nChess, item: nItem };
-    for (const s of slots) if (s) s.frozen = this.shop.frozen;
-    this.dirty();
-    return true;
   }
 
   /**
@@ -171,6 +155,31 @@ export class PlayerEconomy {
    * 操作"; BWIKI 盟约 "当整备区达到上限后将无法进行涉及到整备区的操作（购买、撤回等）"; GitHub #82: the reporter's first-hand
    * check in the official game, "哪怕是已经有了两个相同干员情况"). Until 0.1.3 such a purchase was let through.
    */
+  /**
+   * Pay for a shop slot and take its content: the payment and the sale happen only when the piece really appears.
+   * A purchase that throws or yields nothing (a content/data failure inside acquireChess / acquireItem) is undone —
+   * the money returns and the slot is offered again — so a purchase never takes the funds and leaves an empty hand
+   * behind (community report: "money gone, card gone, no operator").
+   * @param {number} price @param {any} slot @param {() => any} acquire
+   * @returns {any | null} the created piece
+   */
+  _paidAcquire(price, slot, acquire) {
+    this.spend(price);
+    slot.sold = true;
+    let piece;
+    try {
+      piece = acquire();
+    } catch (e) {
+      piece = null;
+      this.m.reportError('buy', e);
+    }
+    if (piece) return piece;
+    slot.sold = false;
+    this._refund(price);
+    this.dirty();
+    return null;
+  }
+
   buy(slotIdx) {
     const g = this._gate(); if (g) return g;
     if (!Number.isInteger(slotIdx) || slotIdx < 0 || slotIdx >= this.shop.slots.length) return fail(ERR.BAD_TARGET);
@@ -179,29 +188,33 @@ export class PlayerEconomy {
     if (slot.sold) return fail(ERR.SOLD_OUT);
     const price = this.priceOf(slot);
     if (this.funds < price) return fail(ERR.NO_FUNDS);
-    const handFull = freeSlot(this.hand) < 0;
+    const handFull = freeBenchIndex(this.hand, slot.kind) < 0;
     let piece;
     if (slot.kind === 'chess') {
       const rec = this.gd.chess(slot.id);
       // a DIY slot sells only as this player's own 自选 piece (a slotted slot's record carries `diyFor`)
-      if (!rec || (rec.isDiy && !rec.diyFor)) return fail(ERR.BAD_TARGET);
+      // 规程：本局被禁的干员连已上架的也必须买不到（0.4.0 上游 chessExcluded）。
+      if (!rec || (rec.isDiy && !rec.diyFor) || this.m.chessExcluded?.(rec) === true) return fail(ERR.BAD_TARGET);
       // Already displayed operators stay purchasable after stock runs out (#498; 路标月报#2,
       // BV1eLXXBqEgF 2:50–2:57: nine owned + four shop offers => thirteen owned).
       // acquireChess records every copy, including the deficit; future rolls still exclude empty stock.
       if (handFull) return fail(ERR.HAND_FULL);
-      this.spend(price);
-      slot.sold = true;
-      piece = this.acquireChess(slot.id, { source: 'buy' });
+      piece = this._paidAcquire(price, slot, () => this.acquireChess(slot.id, { source: 'buy' }));
+      if (!piece) return fail(ERR.INTERNAL, 'purchase failed; refunded');
     } else {
       if (!this.gd.item(slot.id)) return fail(ERR.BAD_TARGET);
-      // Already displayed equipment stays purchasable after stock runs out (#624, maintainer 2026-10-14).
-      // acquireItem records the debt. Future rolls still exclude empty stock. SOLD_OUT is only this slot, already sold.
+      if (this.gd.economy.regulationEquipmentStock === true && !this.m.itemPoolFor(this).canGain(slot.id)) return fail(ERR.SOLD_OUT);
+      // Earlier seasons let displayed equipment overdraw (#624); acquireItem records that debt.
       if (handFull) return fail(ERR.HAND_FULL);
-      this.spend(price);
-      slot.sold = true;
-      piece = this.acquireItem(slot.id, { source: 'buy', displayed: true });
+      piece = this._paidAcquire(price, slot, () => this.acquireItem(slot.id, { source: 'buy', displayed: true }));
+      if (!piece) return fail(ERR.INTERNAL, 'purchase failed; refunded');
     }
     this.stats.buys++;
+    if (slot.kind === 'item' && this.counters['command:itemDiscount']) this.counters['command:itemDiscount'] = 0;
+    if (this.gd.raw.config?.season === 'act3autochess' && this.commandBandId() === 'band_ursus'
+      && slot.kind === 'chess' && this.gd.chess(slot.id)?.bonds?.includes('ursusShip')) {
+      const command = this._commandState(); command.discount = (command.discount || 0) + 1;
+    }
     this.round.buys++;
     this.m.dispatch(this, 'onBuy', { piece, slot, price, kind: slot.kind });
     this._afterSpend(price, 'buy');
@@ -237,14 +250,17 @@ export class PlayerEconomy {
   }
 
   levelUp() {
-    if (this.m.test === true && this._testShopNext) return fail(ERR.WRONG_PHASE);
     const g = this._gate(); if (g) return g;
+    if (this._testShopNext) return fail(ERR.WRONG_PHASE);
     if (this.shop.level >= this.gd.maxShopLevel) return fail(ERR.MAX_LEVEL);
-    const price = Math.max(0, this.shop.upgradePrice);
+    // `upgradeDiscount` is a strategy's reduction on the price actually paid (gain_bond_cnt_shop_up_discount); it is kept
+    // apart from shop.upgradePrice, which audit.js checks against the round/level schedule, and is spent by one level-up.
+    const price = Math.max(0, this.shop.upgradePrice - (this.shop.upgradeDiscount || 0));
     if (this.funds < price) return fail(ERR.NO_FUNDS);
     this.spend(price);
     this.shop.level++;
     this.shop.upgradePrice = this.gd.upgradeBase(this.shop.level) ?? 0;
+    this.shop.upgradeDiscount = 0;
     this._openLevelSlots();
     this.m.tickerFor('SHOP_LEVEL', [this.name, String(this.shop.level)], { playerId: this.playerId, param: String(this.shop.level) });
     this.m.dispatch(this, 'onLevelUp', { level: this.shop.level, price });
@@ -265,7 +281,8 @@ export class PlayerEconomy {
     for (const it of piece.items || []) this.stow(it, { allowTemp: true });
     piece.items = [];
     this.returnCopies(piece);
-    const ev = { piece, gain: this.gd.sellPrice(piece.id) };
+    // pieces.js sellPriceOf: the price a 特质 fixed or grew on this piece, else the catalogue price
+    const ev = { piece, gain: this.sellPriceOf(piece), fromBoard: loc.area === 'board' };
     this.m.dispatch(this, 'onSold', ev);
     const gain = Number.isFinite(ev.gain) ? Math.max(0, Math.trunc(ev.gain)) : 1;
     this.addFunds(gain, { reason: 'sell' });

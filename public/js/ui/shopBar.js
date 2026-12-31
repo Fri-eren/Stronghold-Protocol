@@ -1,3 +1,9 @@
+import { ClosureSpine } from './acClosureSpine.js';
+import { ensurePixi } from '../render/app/pixi.js';
+import { AC_THEME, acThemeArt } from './acTheme.js';
+import { getUITheme, hasTerminalTheme, isClosureUI } from './uiThemes.js';
+import { ClosureShop, ClosurePurchaseIcon } from './acClosureShop.js';
+import { useInitialShopMotion } from './themes/initial/shopMotion.js';
 // Bottom shop bar (research 06 §11.2 / D3): LEVEL card (upgrade price hex, 升级), 3–5 operator cards
 // (tier chip, price hex with discount/markup colours, portrait, bonds — a bond the mode never activates struck through,
 // 本局禁用 — class, frozen overlay, sold state,
@@ -27,16 +33,88 @@
 // piece (0.2.0, m.private.diy — a DIY slot the player filled, only ever in its own shop) shows the operator — name,
 // portrait, class, the bonds of its factions, the pick's skill and module — with a mint 「自选」 badge.
 
-import { useEffect, useState } from '../../vendor/hooks.module.js';
-import { html, Icon, HexBadge, TierChip, Tooltip, MicroLabel } from './components.js';
-import { Img, BondGlyph, CoinGlyph, GIcon, RichText } from './gameComponents.js';
+import { useEffect, useId, useRef, useState } from '../../vendor/hooks.module.js';
+import { html, Icon, HexBadge, TierChip, Tooltip, MicroLabel, roman } from './components.js';
+import { Img, OperatorImage, BondGlyph, CoinGlyph, GIcon, RichText } from './gameComponents.js';
 import { priceTone, mergeProgress, mergeTarget, shopBlockReason, chessLoadout, offerHeader, briefingBondTip, ownStandIn, standInLoadout, standInLabel, standInTip, standInForText, ownDiyRecord, diyGetter } from './gameLogic.js';
-import { chessPortraitUrl, itemIconUrl, profIconUrl, uiUrl, skillIconUrl, skillRecordIconUrl, moduleTypeIconUrl } from './assetUrls.js';
+import { itemIconUrl, profCardIconUrl, uiUrl, skillIconUrl, skillRecordIconUrl, moduleTypeIconUrl, initialSpriteUrl } from './assetUrls.js';
+import { garrisonTypeIconKey } from './detailPanel.js';
 import { data } from '../data.js';
+import { recoverImageError } from '../image.js';
+import { store } from '../store.js';
 import { hotkeyLabelOf } from './settings.js';
 import { t } from '../../../shared/i18n.js';
 
 const cx = (...p) => p.flat().filter(Boolean).join(' ');
+
+function FrozenCardArt() {
+  return getUITheme() === 'initial'
+    ? html`<span class="initial-card-frost" aria-hidden="true"></span>
+      <span class="initial-card-frost-icon" aria-hidden="true"></span>
+      <span class="initial-card-frost-icon initial-card-frost-icon--flash" aria-hidden="true"></span>
+      <span class="initial-card-frost-outline" aria-hidden="true"></span>`
+    : html`<span class="scard__ice" aria-hidden="true"><${Icon} name="snow" /></span>`;
+}
+
+/**
+ * 乌萨斯齐心团（ursus profile）的商店柜体：把主题包 js/ui/themes/ursus/acUrsusShop.js 的 .u-shop
+ * （四角铆钉、底部危险条纹、官方节奏的展开/收起）挂到现有商店条的卡片行上。
+ * 只有 ursus 才动态 import 主题包 —— 其他 profile 一行模块也不下载；拿不到时商店条照旧工作。
+ * 展开时 open()（shop_unfold），收起时 close()（shop_fold；宿主换成 .shopbar-tab，柜体随行卸载）。
+ * @param {{ current: HTMLElement|null }} hostRef 商店条里承载柜体的元素（.shopbar__row）
+ * @param {boolean} collapsed 商店条当前是否收起
+ * @returns {{ current: any }} 挂载完成后的柜体 api（供 flashCard 反馈）
+ */
+function useUrsusShopCabinet(hostRef, collapsed) {
+  const apiRef = useRef(null);
+  useEffect(() => {
+    if (collapsed || getUITheme() !== 'ursus') return undefined;
+    const host = hostRef.current;
+    if (!host) return undefined;
+    let dead = false;
+    import('./themes/ursus/acUrsusShop.js').then(({ mountUrsusShop }) => {
+      if (dead || !hostRef.current) return undefined;
+      return mountUrsusShop(host).then((api) => {
+        if (dead) { api.destroy(); return; }
+        apiRef.current = api;
+        api.open(); // 展开：主题的 shop_unfold（收起时下面的清理调 close() / shop_fold）
+      });
+    }).catch(() => {});
+    return () => {
+      dead = true;
+      const api = apiRef.current;
+      apiRef.current = null;
+      if (api) api.close();
+    };
+  }, [collapsed]);
+  return apiRef;
+}
+
+async function loadInitialShopFigure() {
+  const PIXI = await ensurePixi();
+  const res = await PIXI.Assets.load('/assets/ui-share-20261112/theme-library/ac_n_initial/spine/trap_1096_acshopup.json');
+  return { PIXI, res };
+}
+
+function ShopFigure() {
+  if (getUITheme() === 'ursus') {
+    return html`<img class="shop-figure shop-figure--iron" alt="" crossorigin="anonymous" src=${acThemeArt('char', AC_THEME.URSUS)} onError=${recoverImageError} />`;
+  }
+  return html`<${ClosureSpine} cls="shop-figure" load=${loadInitialShopFigure}
+    box=${[174, 196]} fig=${{ scale: 0.4493, flipX: true, x: 118.8, y: 224.2 }} />`;
+}
+
+/** Extract the dark profession glyph; white raster padding must not become a white box. */
+function ShopProfessionIcon({ src }) {
+  const filterId = useId();
+  if (!src) return null;
+  return html`<svg class="scard__prof" viewBox="0 0 64 64" aria-hidden="true">
+    <defs><filter id=${filterId} color-interpolation-filters="sRGB">
+      <feColorMatrix type="matrix" values="0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  -.2126 -.7152 -.0722 1 0" />
+    </filter></defs>
+    <image href=${src} width="64" height="64" preserveAspectRatio="xMidYMid meet" filter=${`url(#${filterId})`} />
+  </svg>`;
+}
 
 function PriceHex({ slot, free, poor = false }) {
   const tone = priceTone(slot);
@@ -70,8 +148,32 @@ export const slotFrozen = (slot, toggle = false) => !!slot?.frozen || !!toggle;
 
 /** The armed (first-tapped) card's confirm strip: 确认购买 / 确认选择, or 无法购买 + why. */
 function ArmedTag({ reason, free }) {
-  if (reason) return html`<span class="scard__confirm is-no" role="status"><b>${t('无法购买')}</b><small>${reason}</small></span>`;
-  return html`<span class="scard__confirm" role="status"><b>${free ? t('确认选择') : t('确认购买')}</b><small>${t('再次点击')}</small></span>`;
+  const title = reason ? t('无法购买') : free ? t('确认选择') : t('确认购买');
+  if (getUITheme() === 'ursus') {
+    // Node IDs from autochess_shop_card_item bind to the pack's btn_double_check clip.
+    const layers = reason
+      ? [[53, 'matte_grey', 'matte'], [54, 'bg_deco_grey', 'deco'], [55, 'char_grey', 'character'], [56, 'bottom_deco_grey', 'trim']]
+      : [[45, 'matte', 'matte'], [46, 'matte_glow', 'glow'], [47, 'bg_deco', 'deco'], [48, 'char', 'character'], [49, 'bottom_deco', 'trim']];
+    return html`<span class=${cx('scard__confirm', 'ursus-confirm', 'u-btn_double_check', reason && 'is-no')} role="status">
+      ${layers.map(([id, asset, part]) => html`<span key=${id} data-u=${id} class=${`ursus-confirm__${part}`} aria-hidden="true">
+        <${Img} src=${acThemeArt(asset, AC_THEME.URSUS)} />
+      </span>`)}
+      <span data-u=${reason ? 57 : 50} class="ursus-confirm__edge" aria-hidden="true"></span>
+      <span data-u=${reason ? 58 : 51} class="ursus-confirm__label">
+        <b>${title}</b>${reason ? html`<small>${reason}</small>` : null}
+      </span>
+    </span>`;
+  }
+  if (reason) return html`<span class="scard__confirm is-no" role="status"><b>${title}</b><small>${reason}</small></span>`;
+  return html`<span class="scard__confirm" role="status">${isClosureUI() ? html`<${ClosurePurchaseIcon} />` : null}<b>${title}</b><small>${t('再次点击')}</small></span>`;
+}
+
+function ShopTier({ tier }) {
+  if (getUITheme() !== 'ursus') return html`<${TierChip} tier=${tier} size="md" art="shop" />`;
+  const level = Math.max(1, Math.min(6, Math.trunc(Number(tier)) || 1));
+  return html`<span class="scard__tier-art">
+    <${Img} src=${acThemeArt(`chess_level_icon_${level}`, AC_THEME.URSUS)} alt=${t('{tier}阶', { tier: level })} />
+  </span>`;
 }
 
 /**
@@ -89,25 +191,45 @@ export function ChessCard({ slot, idx, priv, frozen = false, reason = null, free
   const si = c0 && !dr ? ownStandIn(c0, priv, data.get('backups')) : null;
   const c = dr || si || c0;
   const m = data.get('assets');
+  const initial = getUITheme() === 'initial';
+  const ursus = getUITheme() === 'ursus';
+  // Use the same elite portrait and live outfit component as 干员调配. A stand-in or DIY slot must keep its
+  // effective operator identity when looking up an elite form.
+  const eliteBase = c?.goldenId ? data.lookup('chess', c.goldenId) : null;
+  const elite = dr && eliteBase ? ownDiyRecord(eliteBase, priv, diyData) : si ? null : eliteBase;
+  // The initial and Ursus card masks are laid out for each recruit's base portrait.
+  const picture = initial || ursus ? c : elite?.charId === c?.charId ? elite : c;
+  const pictureOwner = priv?.playerId && priv.playerId !== store.get().me?.playerId ? priv.playerId : undefined;
   const tier = c?.tier ?? 1;
   const prog = mergeProgress(priv, slot.id, (id) => data.lookup('chess', id));
   const hint = mergeHint(priv, slot.id);
   const willMerge = !!hint;
   const bonds = Array.isArray(c?.bonds) ? c.bonds : [];
   const disabled = !!reason;
-  const lo = si ? standInLoadout(si, LOOKUPS.getChess, data.get('backups')) : c ? chessLoadout(c, priv?.loadout, dr ? diyGetter(LOOKUPS.getChess, priv, diyData) : LOOKUPS.getChess, { ops: priv?.ops ?? null, effects: data.get('effects') }) : null;
+  const lo = ursus ? null : si ? standInLoadout(si, LOOKUPS.getChess, data.get('backups')) : c ? chessLoadout(c, priv?.loadout, dr ? diyGetter(LOOKUPS.getChess, priv, diyData) : LOOKUPS.getChess, { ops: priv?.ops ?? null, effects: data.get('effects') }) : null;
   const tap = () => { if (onTap) onTap(idx); else if (!disabled) onBuy(idx); else onDetail(slot.id, 'chess', hint); };
   const name = `${c?.name || t('干员')}${si ? t('（{note}）', { note: standInForText(c0.name) }) : ''}`;
+  // 三个主题按同一特质类型选图。可露希尔使用带底部字样的大图，主题样式裁去字样并叠上自己的装饰。
+  const closure = isClosureUI();
+  const garrison = c?.garrisonIds?.[0] ? data.lookup('garrisons', c.garrisonIds[0]) : null;
+  const iconKey = garrisonTypeIconKey(garrison);
+  const ability = iconKey.replace(/^s_icon_/, '');
+  const watermark = closure ? uiUrl(m, `garrisonTypeIcon/icon_${ability}`)
+    : initial ? initialSpriteUrl(iconKey, initialSpriteUrl('s_icon_bond')) : null;
   const card = html`<button type="button" class=${cx('scard', `scard--t${tier}`, frozen && 'is-frozen', disabled && 'is-disabled', willMerge && 'is-merge', armed && 'is-armed', si && 'is-standin')}
       data-shop-slot=${free ? undefined : idx} aria-keyshortcuts=${free ? undefined : hotkeyLabelOf('buy')}
       title=${free || reason ? undefined : t('购买鼠标指向的商品 · {key}', { key: hotkeyLabelOf('buy') })}
       onClick=${tap} onContextMenu=${(e) => { e.preventDefault(); onDetail(slot.id, 'chess', hint); }}
       aria-label=${`${t('{name}，价格 {price}', { name, price: slot.price })}${armed ? (disabled ? t('，无法购买') : t('，再次点击确认')) : ''}`} aria-pressed=${onTap ? String(!!armed) : undefined}>
     <span class="scard__bg" aria-hidden="true"></span>
-    <span class="scard__water" aria-hidden="true">${bonds[0] ? html`<${BondGlyph} bondId=${bonds[0]} />` : null}</span>
-    <${Img} src=${chessPortraitUrl(m, c)} class="scard__art" />
+    <span class="scard__water" aria-hidden="true" data-ability=${ursus || (closure && watermark) ? ability : undefined}>
+      ${ursus ? null : watermark ? html`<${Img} src=${watermark} />` : html`<svg viewBox="0 0 80 64"><path d="M37 14H23L10 27v11l13 13h14l11-12M32 27l12-13h14l13 13v11L58 51H44L32 39" fill="none" stroke="currentColor" stroke-width="10" stroke-linejoin="bevel" /></svg>`}
+    </span>
+    <span class="scard__portrait">
+      <${OperatorImage} m=${m} chess=${picture} ownerId=${pictureOwner} portrait avatarFallback class="scard__art" loading=${initial ? 'eager' : undefined} />
+    </span>
     <span class="scard__top">
-      <${TierChip} tier=${tier} size="md" />
+      <${ShopTier} tier=${tier} />
       <${PriceHex} slot=${slot} free=${free} poor=${reason === t('资金不足')} />
       ${prog.copies > 0 ? html`<span class="scard__pips" title=${t('已拥有 {copies}/{need}', { copies: prog.copies, need: prog.need })}>
         ${Array.from({ length: prog.need }, (_, i) => html`<i key=${i} class=${i < prog.copies ? 'on' : ''}></i>`)}
@@ -116,22 +238,23 @@ export function ChessCard({ slot, idx, priv, frozen = false, reason = null, free
     ${si ? html`<span class="scard__standin" data-standin=${si.charId} data-for=${c0.chessId} title=${standInTip(si, c0.name)}>${standInLabel(si)}</span>` : null}
     ${dr ? html`<span class="scard__diy" data-diy=${dr.charId} title=${t('自选编队：{name}（只在你的商店出现）', { name: dr.name })}>${t('自选')}</span>` : null}
     <span class="scard__body">
+      <span class="scard__protocol" aria-hidden="true">STRONGHOLD PROTOCOL</span>
       ${lo?.skill ? html`<${SkillBadge} chess=${c} lo=${lo} standIn=${!!si} />` : null}
       <span class="scard__name">${c?.name || slot.id}</span>
-      <span class="scard__bonds">
-        ${bonds.slice(0, 3).map((b) => {
+      <span class="scard__bonds" title=${bonds.length > 2 ? bonds.map((b) => data.lookup('bonds', b)?.name || b).join(' · ') : undefined}>
+        ${bonds.slice(0, 2).map((b) => {
           const name = data.lookup('bonds', b)?.name || b;
           const off = !!(offBonds && offBonds.has(b)); // a bond this mode never activates (gameLogic modeOffBonds)
           return html`<span key=${b} class=${cx('scard__bond', off && 'is-off')} title=${off ? briefingBondTip(name, 'off') : undefined}><${BondGlyph} bondId=${b} /><span>${name}</span></span>`;
         })}
       </span>
       <span class="scard__class">
-        <${Img} src=${profIconUrl(m, c?.profession)} class="scard__prof" />
+        <${ShopProfessionIcon} src=${profCardIconUrl(m, c?.profession)} />
         <span>${c?.subProfessionName || ''}</span>
       </span>
     </span>
     ${willMerge ? html`<span class="scard__mergetag" title=${hint}>${t('可晋升')}</span>` : null}
-    ${frozen ? html`<span class="scard__ice" aria-hidden="true"><${Icon} name="snow" /></span>` : null}
+    ${frozen ? html`<${FrozenCardArt} />` : null}
     ${armed ? html`<${ArmedTag} reason=${reason} free=${free} />` : null}
   </button>`;
   return reason && reason !== t('已售出') && !armed ? html`<${Tooltip} text=${reason} block=${true} class="scard-wrap">${card}<//>` : card;
@@ -170,15 +293,17 @@ export function ItemCard({ slot, idx, frozen = false, reason = null, free = fals
       aria-pressed=${onTap ? String(!!armed) : undefined}>
     <span class="scard__bg" aria-hidden="true"></span>
     <span class="scard__top">
-      <${TierChip} tier=${it?.tier ?? 1} size="md" />
+      <${ShopTier} tier=${it?.tier ?? 1} />
       <${PriceHex} slot=${slot} free=${free} poor=${reason === t('资金不足')} />
     </span>
-    <span class="scard__itemart"><${Img} src=${itemIconUrl(m, it)} fallback=${html`<${GIcon} name="bolt" />`} /></span>
+    <span class="scard__itemart"><${Img} src=${itemIconUrl(m, it)} loading=${hasTerminalTheme() ? 'eager' : undefined} fallback=${html`<${GIcon} name="bolt" />`} /></span>
     <span class="scard__body">
+      <span class="scard__protocol" aria-hidden="true">STRONGHOLD PROTOCOL</span>
+      <${Img} src=${initialSpriteUrl('icon_item', uiUrl(m, 'shopCard/icon_item'))} class="scard__itemmark" />
       <span class="scard__name">${it?.name || slot.id}</span>
       <span class="scard__idesc"><${RichText} text=${it?.descRaw || it?.desc || ''} /></span>
     </span>
-    ${frozen ? html`<span class="scard__ice" aria-hidden="true"><${Icon} name="snow" /></span>` : null}
+    ${frozen ? html`<${FrozenCardArt} />` : null}
     ${armed ? html`<${ArmedTag} reason=${reason} free=${free} />` : null}
   </button>`;
   return reason && reason !== t('已售出') && !armed ? html`<${Tooltip} text=${reason} block=${true} class="scard-wrap">${card}<//>` : card;
@@ -186,7 +311,7 @@ export function ItemCard({ slot, idx, frozen = false, reason = null, free = fals
 
 function SoldCard({ item = false }) {
   return html`<div class=${cx('scard', 'scard--sold', item && 'scard--item')} aria-label=${t('已售出')}>
-    <span class="scard__soldtxt"><${MicroLabel}>SOLD OUT</${MicroLabel}><span>${item ? t('已购买') : t('已招募')}</span></span>
+    <span class="scard__soldtxt"><${MicroLabel}>NO INFO</${MicroLabel}><span>${item ? t('已购买') : t('已招募')}</span></span>
   </div>`;
 }
 
@@ -205,15 +330,27 @@ function LevelCard({ shop, reason, armed = false, onTap }) {
   const lv = shop?.level ?? 1;
   const max = lv >= (shop?.maxLevel ?? 6);
   const price = shop?.upgradePrice ?? 0;
+  const initial = hasTerminalTheme();
+  const ursus = getUITheme() === 'ursus';
+  const numeral = html`<b class="lvcard__num num" aria-label=${String(lv)}>${roman(lv)}</b>`;
   return html`<button type="button" class=${cx('lvcard', max && 'is-max', reason && 'is-disabled', armed && 'is-armed')} onClick=${() => !reason && onTap()}
       title=${reason || (armed ? t('再次点击确认升级（{price} 资金）', { price }) : t('升级调度中心（{price} 资金） · {key}', { price, key: hotkeyLabelOf('levelUp') }))} aria-disabled=${reason ? 'true' : 'false'}
       aria-pressed=${String(!!armed)}>
-    ${!max ? html`<${HexBadge} value=${price} tone=${reason && reason !== t('调度中心已达最高等级') ? 'dark' : 'gold'} size="md" class="lvcard__price" />` : null}
+    ${!max ? html`<${HexBadge} value=${price} tone=${reason && reason !== t('调度中心已达最高等级') ? 'dark' : 'gold'} size="md" class=${cx('lvcard__price', ursus && price === 0 && !reason && 'is-free')} />` : null}
+    ${initial && !reason && !max ? html`<span class="lvcard__watermark" aria-hidden="true"></span>
+      <${Img} src=${initialSpriteUrl('level_2')} class="lvcard__heading" loading="eager"
+      fallback=${html`<span class="lvcard__heading" aria-hidden="true">LEVEL</span>`} />` : null}
     <span class="lvcard__frame">
       <span class="lvcard__micro">LEVEL</span>
-      <b class="lvcard__num num">${lv}</b>
+      ${ursus && !reason && !max && Number.isInteger(lv) && lv >= 1 && lv <= 6
+        ? html`<${Img} src=${acThemeArt(`upgrade_lv_${lv}`, AC_THEME.URSUS)} class="lvcard__num lvcard__num--art" alt=${String(lv)} fallback=${numeral} />`
+        : numeral}
+      ${initial && !max ? html`<b class="lvcard__num lvcard__num--next num" aria-hidden="true">${roman(lv + 1)}</b>` : null}
     </span>
-    <span class="lvcard__label">${max ? t('已满级') : armed ? t('确认升级') : t('升级')}</span>
+    ${ursus ? html`<span class="lvcard__frame1" aria-hidden="true"></span>` : null}
+    <span class="lvcard__label" aria-hidden=${initial && armed}>${max ? t('已满级') : !initial && armed ? t('确认升级') : t('升级')}</span>
+    ${initial && !max ? html`<span class="lvcard__label lvcard__label--ok" aria-hidden=${!armed}>${t('确认升级')}</span>
+      <span class="lvcard__chev" aria-hidden="true"></span>` : null}
     <kbd class="lvcard__key">${hotkeyLabelOf('levelUp')}</kbd>
   </button>`;
 }
@@ -303,8 +440,13 @@ export function ShopBar({ priv, editable, collapsed, refreshBusy = false, onColl
   reward = null, onReward, onRewardLater, onArm = null, offBonds = null }) {
   const shop = priv?.shop || {};
   const slots = Array.isArray(shop.slots) ? shop.slots : [];
-  const chessSlots = slots.map((s, i) => ({ s, i })).filter(({ s }) => !s || s.kind !== 'item');
-  const itemSlots = slots.map((s, i) => ({ s, i })).filter(({ s }) => s && s.kind === 'item');
+  // Empty slots have no kind. In 第一期 the first equipment slot opens empty at level 5; use the server's layout
+  // to keep it in the equipment column. [ASSUMED] Older saved frames / mocks infer kinds from their cards;
+  // their null slots carry no information from which to recover the old equipment position.
+  const layout = Number.isInteger(shop.layout?.chess) && Number.isInteger(shop.layout?.item) ? shop.layout : null;
+  const indexed = slots.map((s, i) => ({ s, i }));
+  const chessSlots = indexed.filter(({ s, i }) => layout ? i < layout.chess : !s || s.kind !== 'item');
+  const itemSlots = indexed.filter(({ s, i }) => layout ? i >= layout.chess && i < layout.chess + layout.item : s && s.kind === 'item');
   const frozen = !!shop.frozen;
   const funds = Number(priv?.funds) || 0;
   const remaining = Math.max(0, (priv?.deployCap ?? 8) - (priv?.deployCount ?? 0));
@@ -325,6 +467,17 @@ export function ShopBar({ priv, editable, collapsed, refreshBusy = false, onColl
     else slots.forEach((s, i) => { if (s && !s.sold) keys.add(armKey(s.kind === 'item' ? 'i' : 'c', i, s)); });
   }
   const [armed, setArmed] = useTwoTap({ editable, keys });
+  useInitialShopMotion(barRef, { owner: priv?.playerId, level: shop.level, collapsed, armed, levelArmed: armed === levelKey,
+    reward: showReward ? JSON.stringify([reward.source, reward.label, reward.queued, reward.slots.map(s => s?.id)]) : '',
+    refreshes: priv?.stats?.refreshes, refreshable: !refReason && !refreshBusy, slots, frozen });
+  // 乌萨斯齐心团：柜体挂在商店条的卡片行上（收起时该行不渲染，effect 清理里 close() 掉）。
+  // 第一击把 LEVEL 卡点亮成「确认升级」时，用主题的 flashCard 给官方 btn_upgrade_doublecheck_in 的反馈。
+  const rowRef = useRef(null);
+  const ursusShop = useUrsusShopCabinet(rowRef, collapsed);
+  useEffect(() => {
+    const api = ursusShop.current;
+    if (api && armed === levelKey) api.flashCard(rowRef.current?.querySelector('.lvcard') || null);
+  }, [armed]);
   // the armed card's slot (game.js lights the tile a merge's elite will take — gameLogic.mergeTarget); kept before the
   // collapsed tab's early return (hook order)
   const armedSlot = armedSlotOf(armed, slots, showReward ? reward.slots : null);
@@ -346,15 +499,66 @@ export function ShopBar({ priv, editable, collapsed, refreshBusy = false, onColl
     onLevel();
   };
 
+  const itemEls = showReward ? null : itemSlots.length
+    ? itemSlots.map(({ s, i }) => {
+      if (!s) return html`<${EmptyCard} key=${`ie${i}`} item=${true} />`;
+      if (s.sold) return html`<${SoldCard} key=${`is${i}`} item=${true} />`;
+      const reason = shopBlockReason('buy', { priv, editable, slot: s, ...LOOKUPS });
+      return html`<${ItemCard} key=${`i${i}:${s.id}`} slot=${s} idx=${i} frozen=${slotFrozen(s, frozen)} onBuy=${onBuy} onDetail=${onDetail} reason=${reason}
+        armed=${armed === armKey('i', i, s)} onTap=${editable ? (idx) => tapCard('i', idx, s, 'item', reason, onBuy) : null} />`;
+    })
+    : layout?.item === 0 ? null : html`<${EmptyCard} item=${true} />`;
+  const cardEls = showReward ? null : chessSlots.map(({ s, i }) => {
+    if (!s) return html`<${EmptyCard} key=${`e${i}`} />`;
+    if (s.sold) return html`<${SoldCard} key=${`s${i}`} />`;
+    // 随机模式 盲盒: no id, no tier, no portrait — its own card (two taps like every other)
+    const reason = shopBlockReason('buy', { priv, editable, slot: s, ...LOOKUPS });
+    return html`<${ChessCard} key=${`c${i}:${s.id}`} slot=${s} idx=${i} priv=${priv} frozen=${slotFrozen(s, frozen)} onBuy=${onBuy} onDetail=${onDetail} offBonds=${offBonds}
+        reason=${reason} armed=${armed === armKey('c', i, s)} onTap=${editable ? (idx) => tapCard('c', idx, s, 'chess', reason, onBuy) : null} />`;
+  });
+  const rewardEl = showReward ? html`<${RewardCards} offer=${reward} priv=${priv} editable=${editable} onPick=${onReward} onDetail=${onDetail} onLater=${onRewardLater}
+      armed=${armed} onTap=${tapCard} offBonds=${offBonds} />` : null;
+
+  if (isClosureUI()) {
+    const hkc = { refresh: hotkeyLabelOf('refresh'), freeze: hotkeyLabelOf('freeze'), level: hotkeyLabelOf('levelUp') };
+    // the operators on offer whose copy completes a triple (晋升机会 line)
+    const promo = slots.filter((s) => s && !s.sold && !s.mystery && s.kind !== 'item' && mergeHint(priv, s.id)).map((s) => s.id);
+    return html`<${ClosureShop} barRef=${barRef} collapsed=${collapsed} onCollapse=${onCollapse} editable=${editable} frozen=${frozen} promo=${promo}
+      armedAny=${!!armed} showReward=${showReward} contract=${null} tracker=${null}
+      remaining=${remaining} funds=${funds} shop=${shop} hotkeys=${hkc} owner=${priv?.playerId} refreshCount=${priv?.stats?.refreshes}
+      level=${{ reason: lvReason, armed: armed === levelKey, onTap: tapLevel }}
+      tools=${{ frzReason, refReason, refreshBusy, free, onFreeze, onRefresh }}
+      itemEls=${itemEls} cardEls=${cardEls} rewardEl=${rewardEl} />`;
+  }
+
+
   if (collapsed) {
+    const initial = hasTerminalTheme();
+    const ursus = getUITheme() === 'ursus';
+    const level = shop.level ?? 1;
+    const numeral = html`<b>${roman(level)}</b>`;
     return html`<div class="shopbar-tab" ref=${barRef}>
-      <div class="shopbar-tab__funds"><${CoinGlyph} /><b class="num">${funds}</b></div>
-      <button type="button" class="shopbar-tab__btn" onClick=${() => onCollapse(false)}><${Icon} name="chevronLeft" />${t('展开商店')}</button>
+      ${initial ? html`<${Img} src=${initialSpriteUrl('bg_open')} class="shopbar-tab__surface" />` : null}
+      <${ShopFigure} />
+      <div class="shopbar-tab__funds funds__hex"><${CoinGlyph} class="funds__coin" /><b class="funds__num num">${funds}</b></div>
+      <div class="shopbar-tab__level" role="img" aria-label=${t('{tier}阶', { tier: level })}>
+        ${initial ? html`<${Img} src=${initialSpriteUrl('level')} class="shopbar-tab__level-art" />`
+          : ursus ? null : html`<span>LEVEL</span>`}
+        ${ursus && Number.isInteger(level) && level >= 1 && level <= 6
+          ? html`<${Img} src=${acThemeArt(`lv_${level}`, AC_THEME.URSUS)} class="shopbar-tab__level-num" fallback=${numeral} />`
+          : numeral}
+      </div>
+      <button type="button" class="shopbar-tab__btn" aria-label=${t('展开商店')} onClick=${() => onCollapse(false)}>
+        <span class="shopbar-tab__caption">${initial
+          ? html`<${Img} src=${initialSpriteUrl('open_arrow')} class="shopbar-tab__open-arrow" fallback=${html`<${Icon} name="chevronLeft" />`} />`
+          : html`<${Icon} name="chevronLeft" />`}${t('展开')}</span><kbd>${hotkeyLabelOf('shopToggle')}</kbd>
+      </button>
     </div>`;
   }
 
   const hk = { refresh: hotkeyLabelOf('refresh'), freeze: hotkeyLabelOf('freeze') }; // the player's keys (设置 → 快捷键)
-  return html`<section class=${cx('shopbar', frozen && 'is-frozen', !editable && 'is-locked', showReward && 'has-reward', armed && 'has-armed')} ref=${barRef} aria-label=${t('调度中心')}>
+  return html`<section class=${cx('shopbar', frozen && 'is-frozen', !editable && 'is-locked', showReward && 'has-reward', armed && 'has-armed')} ref=${barRef} aria-label=${t('调度中心')}
+      style=${`--shop-slot-count:${Math.max(1, showReward ? reward.slots.length : chessSlots.length + itemSlots.length)};--shop-char-count:${Math.max(0, showReward ? 0 : chessSlots.length)}`}>
     <div class="shopbar__tools">
       <span class="shopbar__remain">${t('剩余可放置角色：')}<b class=${cx('num', remaining === 0 && 't-orange')}>${remaining}</b></span>
       <button type="button" class=${cx('toolbtn', 'toolbtn--ice', frozen && 'is-on')} disabled=${!!frzReason} onClick=${onFreeze}
@@ -363,15 +567,29 @@ export function ShopBar({ priv, editable, collapsed, refreshBusy = false, onColl
         <span>${frozen ? t('解冻') : t('冻结')}</span><kbd>${hk.freeze}</kbd>
       </button>
       <button type="button" class="toolbtn toolbtn--amber" disabled=${!!refReason || refreshBusy} onClick=${onRefresh} title=${refReason || (refreshBusy ? t('正在刷新…') : t('刷新商店 · {key}', { key: hk.refresh }))}>
+        ${getUITheme() === 'initial' && !refReason && !refreshBusy ? html`<span class="initial-shop-motion-mask initial-shop-refresh-mask" aria-hidden="true">
+          <span class="initial-shop-refresh-glow"></span><span class="initial-shop-refresh-sweep"></span>
+        </span>` : null}
         <${Img} src=${uiUrl(data.get('assets'), 'shopPanel/refresh_icon')} class="toolbtn__img" fallback=${html`<${Icon} name="refresh" />`} />
         <span>${t('刷新')}</span>
         ${free > 0 ? html`<span class="toolbtn__free">${t('免费 ×{free}', { free })}</span>` : html`<${HexBadge} value=${shop.refreshPrice ?? 1} tone=${refReason || refreshBusy ? 'dark' : 'gold'} size="sm" />`}
         <kbd>${hk.refresh}</kbd>
       </button>
     </div>
-    <div class="shopbar__row">
+    <div class="shopbar__row" ref=${rowRef}>
       <${LevelCard} shop=${shop} reason=${lvReason} armed=${armed === levelKey} onTap=${tapLevel} />
-      ${showReward ? html`<${RewardCards} offer=${reward} priv=${priv} editable=${editable} onPick=${onReward} onDetail=${onDetail} onLater=${onRewardLater}
+      ${showReward ? null : html`<div class="shopbar__item">
+        ${itemSlots.length
+          ? itemSlots.map(({ s, i }) => {
+            if (!s) return html`<${EmptyCard} key=${`ie${i}`} item=${true} />`;
+            if (s.sold) return html`<${SoldCard} key=${`is${i}`} item=${true} />`;
+            const reason = shopBlockReason('buy', { priv, editable, slot: s, ...LOOKUPS });
+            return html`<${ItemCard} key=${`i${i}:${s.id}`} slot=${s} idx=${i} frozen=${slotFrozen(s, frozen)} onBuy=${onBuy} onDetail=${onDetail} reason=${reason}
+              armed=${armed === armKey('i', i, s)} onTap=${editable ? (idx) => tapCard('i', idx, s, 'item', reason, onBuy) : null} />`;
+          })
+          : layout?.item === 0 ? null : html`<${EmptyCard} item=${true} />`}
+      </div>`}
+${showReward ? html`<${RewardCards} offer=${reward} priv=${priv} editable=${editable} onPick=${onReward} onDetail=${onDetail} onLater=${onRewardLater}
           armed=${armed} onTap=${tapCard} offBonds=${offBonds} />`
         : html`<div class="shopbar__cards">
         ${chessSlots.map(({ s, i }) => {
@@ -382,23 +600,14 @@ export function ShopBar({ priv, editable, collapsed, refreshBusy = false, onColl
               reason=${reason} armed=${armed === armKey('c', i, s)} onTap=${editable ? (idx) => tapCard('c', idx, s, 'chess', reason, onBuy) : null} />`;
         })}
       </div>`}
-      ${showReward ? null : html`<div class="shopbar__item">
-        ${itemSlots.length
-          ? itemSlots.map(({ s, i }) => {
-            if (s.sold) return html`<${SoldCard} key=${`is${i}`} item=${true} />`;
-            const reason = shopBlockReason('buy', { priv, editable, slot: s, ...LOOKUPS });
-            return html`<${ItemCard} key=${`i${i}:${s.id}`} slot=${s} idx=${i} frozen=${slotFrozen(s, frozen)} onBuy=${onBuy} onDetail=${onDetail} reason=${reason}
-              armed=${armed === armKey('i', i, s)} onTap=${editable ? (idx) => tapCard('i', idx, s, 'item', reason, onBuy) : null} />`;
-          })
-          : html`<${SoldCard} item=${true} />`}
-      </div>`}
-      <div class="funds">
+            <div class="funds">
+        <${ShopFigure} />
         <div class="funds__hex">
           <${CoinGlyph} class="funds__coin" />
           <b class="funds__num num">${funds}</b>
         </div>
         <span class="funds__label">${t('目前资金')}</span>
-        <button type="button" class="funds__collapse" onClick=${() => onCollapse(true)}><${Icon} name="close" />${t('收起')}</button>
+        <button type="button" class="funds__collapse" onClick=${() => onCollapse(true)}><span class="funds__caption">${t('收起')}<${Icon} name="close" /></span><kbd>${hotkeyLabelOf('shopToggle')}</kbd></button>
       </div>
     </div>
   </section>`;

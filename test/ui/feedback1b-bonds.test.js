@@ -97,6 +97,20 @@ test('shop / reward card: a mode-disabled bond tag is struck through with the �
   assert.ok(tags(null).every((v) => !hasClass(v, 'is-off')), 'no set: as before');
 });
 
+
+test('shop card: two named bonds at most, so the skill badge keeps its height on every card', () => {
+  // 风笛: 维多利亚 / 远见 / 不屈 — a third bond wrapped the strip to two lines, which pushed the body (its skill badge
+  // went up the portrait); the card shows two and keeps the rest in the strip's title (user report 2026-11-05).
+  const id = 'chess_char_4_07_a';
+  const slot = { kind: 'chess', id, price: 3, basePrice: 3 };
+  const card = ChessCard({ slot, idx: 0, priv: { funds: 9, hand: [], board: [], temp: [] }, onBuy() {}, onDetail() {} });
+  const cls = (v) => (typeof v?.props?.class === 'string' ? v.props.class.split(/\s+/) : []);
+  const tags = [...walk(card)].filter((v) => cls(v).includes('scard__bond'));
+  assert.equal(tags.length, 2, 'two named bonds');
+  const strip = [...walk(card)].find((v) => cls(v).includes('scard__bonds'));
+  assert.equal(strip.props.title, '维多利亚 · 远见 · 不屈', 'the third bond stays in the title');
+});
+
 test('bond popup: 本局禁用 instead of 未激活, a note, and no misleading member count or 当前效果 numbers', () => {
   const pop = BondPopup({ bondId: 'arcaneShip', entry: null, priv: { board: [], hand: [] }, onClose() {}, off: true });
   const text = textOf(pop);
@@ -115,10 +129,18 @@ test('bond popup: 本局禁用 instead of 未激活, a note, and no misleading m
 
 test('the game screen hands the mode-disabled set to the shop bar, the detail card and the bond popup', () => {
   const src = read('public/js/screens/game.js');
-  assert.match(src, /const offBonds = modeOffBonds\(getMode\(pub\?\.modeId\)\)/);
+  assert.match(src, /const offBonds = modeOffBonds\(getMode\(pub\?\.modeId\), gd\.config\)/);
   assert.match(src, /<\$\{ShopBar\}[\s\S]*?offBonds=\$\{offBonds\}/);
   assert.match(src, /<\$\{DetailPanel\}[\s\S]*?offBonds=\$\{offBonds\}/);
   assert.match(src, /<\$\{BondPopup\}[\s\S]*?off=\$\{offBonds\.has\(bondPop\.bondId\)\}/);
+});
+
+test('the bond popup closes on outside presses, while its own region and toggle triggers handle themselves', () => {
+  const src = read('public/js/screens/game.js');
+  assert.match(src, /const screen = hudElRef\.current\?\.parentElement/);
+  assert.match(src, /if \(!live\.current\.bondOpen \|\| e\.target\?\.closest\?\.\('\.bpop, \.bpop-nav, \.bslot, \.dbond'\)\) return;\s+setBondOpen\(null\)/);
+  assert.match(src, /screen\.addEventListener\('pointerdown', onDown, true\)/);
+  assert.match(src, /screen\.removeEventListener\('pointerdown', onDown, true\)/);
 });
 
 test('hidden-layer bonds show activation and tiers without a stack badge or layer count', () => {

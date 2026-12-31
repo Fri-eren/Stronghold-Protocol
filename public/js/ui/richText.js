@@ -178,7 +178,10 @@ export function formatBondEffect(bond, layers = 0) {
     // a layer-scaled chance (迅捷 / 不屈 base_prob + prob_per_stack, 奇迹 baseprob + prob) stops at 100 % like the sim's
     // min(1, …) (bonds/addon procChance, meta.js 奇迹) — the card read 124 % at 266 layers (GitHub #108)
     const chance = /prob/i.test(`${p.base}|${p.perStack}`);
-    values[p.index] = chance ? Math.max(0, Math.min(1, base + per * L)) : base + per * L;
+    let value = chance ? Math.max(0, Math.min(1, base + per * L)) : base + per * L;
+    if (Number.isFinite(p.min)) value = Math.max(p.min, value);
+    if (Number.isFinite(p.max)) value = Math.min(p.max, value);
+    values[p.index] = value;
     formats[p.index] = p.format || '0';
   }
   return fillPlaceholders(src, values, formats);

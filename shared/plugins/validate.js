@@ -20,10 +20,11 @@ export function validateReferences(f, { officialOwnedSkills = true } = {}) {
   for (const c of Object.values(chess)) {
     if (!chess[c.baseId]) err(`chess ${c.chessId}: baseId missing`);
     if (c.goldenId && !chess[c.goldenId]) err(`chess ${c.chessId}: goldenId missing`);
-    for (const b of c.bonds) if (!bonds[b]) err(`chess ${c.chessId}: bond ${b} missing`);
-    for (const g of c.garrisonIds) if (!garrisons[g]) err(`chess ${c.chessId}: garrison ${g} missing`);
-    for (const t of c.tokens) if (!tokens[t]) err(`chess ${c.chessId}: token ${t} missing`);
-    for (const t of c.talents || []) if (t.tokenKey && !c.tokens.includes(t.tokenKey)) err(`chess ${c.chessId}: talent token ${t.tokenKey} not in tokens`);
+    for (const b of c.bonds || []) if (!bonds[b]) err(`chess ${c.chessId}: bond ${b} missing`);
+    for (const g of c.garrisonIds || []) if (!garrisons[g]) err(`chess ${c.chessId}: garrison ${g} missing`);
+    // an operator without a summon has no `tokens` list at all (226 of the third season's 310 records): absent = none
+    for (const t of c.tokens || []) if (!tokens[t]) err(`chess ${c.chessId}: token ${t} missing`);
+    for (const t of c.talents || []) if (t.tokenKey && !(c.tokens || []).includes(t.tokenKey)) err(`chess ${c.chessId}: talent token ${t.tokenKey} not in tokens`);
     if (c.isDiy) continue;
     if (!c.stats) err(`chess ${c.chessId}: no stats`);
     if (!c.skill) err(`chess ${c.chessId}: no resolvable skill`);
@@ -71,10 +72,11 @@ export function validateReferences(f, { officialOwnedSkills = true } = {}) {
       // every owned pick: a form at both slot statuses with every skill, and at the elite every module of the character
       for (const p of backups.diy.ownedPool) {
         const u = backups.units[p];
+        const expectedSkills = [5, 'TIER_5'].includes(u?.rarity) ? 2 : 3;
         for (const rec of [slot, golden]) {
           const f = unitForm(backups, p, rec.status);
           if (!f) { err(`DIY slot ${rec.chessId}: owned pick ${p} has no form ${statusKey(rec.status)}`); continue; }
-          if (officialOwnedSkills && f.skills.length !== 3) err(`DIY slot ${rec.chessId}: owned pick ${p} has ${f.skills.length} skills at ${statusKey(rec.status)}`);
+          if (officialOwnedSkills && f.skills.length !== expectedSkills) err(`DIY slot ${rec.chessId}: owned pick ${p} has ${f.skills.length} skills at ${statusKey(rec.status)} (expected ${expectedSkills})`);
           const ids = Object.keys(u.moduleNames).filter((m) => u.moduleNames[m].typeName !== 'ORIGINAL');
           if (rec.status.equipLevel > 0 && JSON.stringify(f.modules.map((m) => m.uniEquipId)) !== JSON.stringify(ids)) err(`DIY slot ${rec.chessId}: owned pick ${p} modules ${f.modules.map((m) => m.uniEquipId)} ≠ ${ids}`);
           for (const t of f.tokens) if (!backups.tokens?.[t]?.variants?.[`${p}@${statusKey(rec.status)}`]) err(`DIY pick ${p}@${statusKey(rec.status)}: summon ${t} has no variant in backups.json tokens`);

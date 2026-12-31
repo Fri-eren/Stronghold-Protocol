@@ -1,0 +1,21 @@
+/* Developer console (同盟设置 → 开发者控制台, off by default): a local read-only diagnostic panel, fixed at the
+   bottom-right of the room and the match screens. Nothing renders while the switch is off. */
+.sdc {
+  position: fixed; right: max(10px, env(safe-area-inset-right)); bottom: max(10px, env(safe-area-inset-bottom));
+  z-index: 60; width: min(560px, calc(100vw - 24px));
+  font: 11px/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  color: #9fe8d4; background: rgba(6, 10, 9, .94); border: 1px solid rgba(120, 255, 220, .35);
+  border-radius: 4px; box-shadow: 0 8px 28px rgba(0, 0, 0, .55);
+}
+.sdc__head { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-bottom: 1px solid rgba(120, 255, 220, .2); }
+.sdc__title { flex: 1 1 auto; letter-spacing: .16em; color: #7dffd0; font-weight: 600; }
+.sdc__btn { padding: 2px 8px; color: #9fe8d4; background: rgba(120, 255, 220, .08); border: 1px solid rgba(120, 255, 220, .3); border-radius: 3px; font: inherit; cursor: pointer; }
+.sdc__btn:hover { background: rgba(120, 255, 220, .18); }
+.sdc__body { display: flex; flex-direction: column; max-height: min(46vh, 420px); }
+.sdc__log { flex: 1 1 auto; min-height: 96px; max-height: 40vh; margin: 0; padding: 8px; overflow: auto; white-space: pre-wrap; word-break: break-word; color: #b9f3e2; }
+.sdc__input { flex: none; margin: 0 8px 8px; padding: 6px 8px; color: #ecfff8; background: rgba(0, 0, 0, .5); border: 1px solid rgba(120, 255, 220, .3); border-radius: 3px; font: inherit; }
+.sdc__input:focus { outline: none; border-color: rgba(120, 255, 220, .7); }
+/* the 同盟设置 row's switch */
+.rs-opts__dev { display: inline-flex; align-items: center; gap: .08rem; }
+.rs-opts__dev button { min-height: max(.32rem, 22px); padding: 0 .1rem; border: 1px solid var(--line-2); background: rgba(0, 0, 0, .35); color: var(--text-lo); font-size: calc(.15 * var(--t)); }
+.rs-opts__dev button[aria-pressed="true"] { color: var(--mint-400); border-color: var(--mint-700); background: var(--mint-a20, rgba(120, 255, 220, .12)); }

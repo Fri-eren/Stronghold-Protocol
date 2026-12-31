@@ -65,9 +65,24 @@ test('① 一场只漏不杀的机器人战场: resolved 由 leakedInTotal 顶�
   assert.equal(h.b.leakedCount, 3, 'counted leaks — the LP charge, unchanged from master');
   const sample = timelineSample(h.b);
   assert.equal(sample[3], 3, 'the timeline sample carries the capsule numerator');
+  assert.equal(sample[4], 3, 'normal timelines also carry counted leaks');
   assert.equal(battleProgress(h.b).resolved, 3, 'b.progress too (what a teammate HUD reads)');
   assert.equal(battleProgress(h.b).total, 3);
   assert.equal(battleProgress(h.b).killed, 0);
+});
+
+test('normal public rows keep the raw leak count separate from the LP cap', () => {
+  const player = { alive: true, playerId: 'p_0' };
+  const field = { kind: 'normal', players: [player.playerId], cc: true, mode: 'server', timeline: [[0, 0, 20, 0, 0], [8, 2, 20, 16, 14]] };
+  const match = { phase: PHASE.COMBAT, gd: { lpCapPerRound: 10 }, fields: [field], lastResults: new Map(),
+    _uniteLeft: () => null, _fieldElapsed: () => 8 };
+  const view = () => MatchViews.prototype._pendingLpView.call(match, player);
+  assert.deepEqual(view(), { leaks: 14, pendingLp: 10 });
+  field.mode = 'client';
+  field.progress = { leaks: 15 };
+  assert.deepEqual(view(), { leaks: 15, pendingLp: 10 });
+  match.phase = PHASE.SETTLE;
+  assert.deepEqual(view(), {});
 });
 
 test('② 上报没有 resolved ⇒ progress.resolved = null，客户端回落到 killed；上报 resolved: 0 ⇒ 采用 0', () => {

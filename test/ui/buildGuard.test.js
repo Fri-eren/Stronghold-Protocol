@@ -6,14 +6,52 @@
 // in a row agree, and a match on screen is never thrown away — the guard waits for it (and its settlement) to end.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { checkBuildOnce, startBuildGuard, fetchBuild, BUILD_CHECK_MS, BUILD_FETCH_TIMEOUT_MS } from '../../public/js/ui/buildGuard.js';
+import { checkBuildOnce, startBuildGuard, fetchBuild, probeGateRequired, BUILD_CHECK_MS, BUILD_FETCH_TIMEOUT_MS,
+  GATE_PROBE_URL, GATE_RELOAD_KEY } from '../../public/js/ui/buildGuard.js';
 
 /** A fake fetch answering /healthz with `build` (null → the frame carries none). */
 const fetchOf = (build) => async (url, init) => {
-  assert.equal(url, '/healthz');
+  assert.equal(url, '/healthz?build=1');
   assert.equal(init.cache, 'no-store');
   return { ok: true, status: 200, json: async () => ({ ok: true, build }) };
 };
+
+test('hidden tabs pause build polling, resume immediately and detach listeners on stop', async () => {
+  const doc = new EventTarget(); doc.hidden = true;
+  const settle = () => new Promise(resolve => setTimeout(resolve, 0));
+  let tick, calls = 0, reloads = 0, build = 'aaa';
+  const guard = startBuildGuard({ document: doc,
+    fetchFn: async () => { calls++; return { ok: true, json: async () => ({ build }) }; },
+    setInterval: fn => { tick = fn; return 1; }, clearInterval: () => {}, reload: () => reloads++,
+  });
+  await settle(); tick(); await settle();
+  assert.equal(calls, 0);
+  assert.equal((await guard.check()).status, 'paused');
+  doc.hidden = false; doc.dispatchEvent(new Event('visibilitychange')); await settle();
+  assert.equal(calls, 1); assert.equal(guard.known(), 'aaa');
+  build = 'bbb'; await guard.check();
+  doc.hidden = true; doc.dispatchEvent(new Event('visibilitychange'));
+  tick(); await settle(); assert.equal(calls, 2);
+  doc.hidden = false; doc.dispatchEvent(new Event('visibilitychange')); await settle();
+  assert.equal(reloads, 0, 'returning to a tab still requires two fresh agreeing checks');
+  await guard.check(); assert.equal(reloads, 1);
+  doc.dispatchEvent(new Event('visibilitychange')); await settle(); assert.equal(calls, 4);
+  guard.stop();
+  doc.dispatchEvent(new Event('visibilitychange')); await settle(); assert.equal(calls, 4);
+});
+
+test('a build request completing after the tab becomes hidden cannot reload it', async () => {
+  const doc = new EventTarget(); doc.hidden = false;
+  let respond, reloads = 0;
+  const guard = startBuildGuard({ document: doc,
+    fetchFn: () => new Promise(resolve => { respond = resolve; }),
+    setInterval: () => 1, clearInterval: () => {}, reload: () => reloads++,
+  });
+  doc.hidden = true; doc.dispatchEvent(new Event('visibilitychange'));
+  respond({ok:true,json:async()=>({build:'aaa'})});
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.equal(guard.known(), null); assert.equal(reloads, 0); guard.stop();
+});
 
 test('fetchBuild: the tag, or null when unreachable / not reported / too slow', async () => {
   assert.equal(await fetchBuild(fetchOf('aaa')), 'aaa');
@@ -137,6 +175,23 @@ test('startBuildGuard: stop() ends the watch', async () => {
   assert.equal(BUILD_CHECK_MS, 60_000);
 });
 
+test('startBuildGuard: the HTML version remains the baseline when deployment precedes the first health check', async () => {
+  const previous = globalThis.__spAssetVersion;
+  globalThis.__spAssetVersion = 'old-page';
+  let reloads = 0;
+  const guard = startBuildGuard({ fetchFn: fetchOf('new-server'), reload: () => { reloads++; }, setInterval: () => 1, clearInterval() {} });
+  try {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.equal(guard.known(), 'old-page');
+    await guard.check();
+    assert.equal(reloads, 1);
+  } finally {
+    guard.stop();
+    if (previous === undefined) delete globalThis.__spAssetVersion;
+    else globalThis.__spAssetVersion = previous;
+  }
+});
+
 test('onHealth: told every /healthz body a check reads — what else the page reads of the server before any hello (DESIGN §32 P1a)', async () => {
   const bodies = [];
   const fetchFn = async () => ({ ok: true, json: async () => ({ build: 'aaa', content: { vanilla: 'c'.repeat(64), sets: 0, plugins: 2 } }) });
@@ -150,21 +205,126 @@ test('onHealth: told every /healthz body a check reads — what else the page re
   g.stop();
   assert.equal(bodies.length, 3, 'the guard\'s first check hands it over');
   const main = (await import('node:fs')).readFileSync(new URL('../../public/js/main.js', import.meta.url), 'utf8');
-  const callback = /onHealth:\s*(\(h\) => \{[\s\S]*?\n\s*\}),/.exec(main)?.[1];
-  assert.ok(callback, 'main wires the health callback');
-  let state = { installedPlugins: 0, installedNotices: false };
-  let writes = 0;
-  // Execute the actual callback with a small store; changes in formatting do not change this contract.
-  const onHealth = new Function('pluginCount', 'store', `return (${callback});`)(
-    (content) => Number.isInteger(content?.plugins) && content.plugins > 0 ? content.plugins : 0,
-    { get: () => state, set: (patch) => { state = { ...state, ...patch }; writes++; } },
-  );
-  onHealth({ content: { plugins: 2, notices: true } });
-  assert.deepEqual(state, { installedPlugins: 2, installedNotices: true });
-  onHealth({ content: { plugins: 2, notices: true } });
-  assert.equal(writes, 1, 'unchanged hints do not notify subscribers');
-  onHealth({ content: { notices: true } });
-  assert.deepEqual(state, { installedPlugins: 0, installedNotices: true }, 'language-only notices reach the title');
-  onHealth({});
-  assert.deepEqual(state, { installedPlugins: 0, installedNotices: false }, 'a notice-free server clears the hint');
+  // 本分支 main.js 的 onHealth 是同一逻辑的多行写法，并在末尾再开一次资源提示（maybeOpenResourceNotice），
+  // 所以正则允许换行与额外语句。
+  assert.match(main, /onHealth: \(h\) => \{\s*const n = pluginCount\(h\.content\);\s*if \(n !== store\.get\(\)\.installedPlugins\) store\.set\(\{ installedPlugins: n \}\);\s*(?:\/\/[^\n]*\n\s*)*maybeOpenResourceNotice\(h\.resources\?\.restricted === true\);\s*\}/);
+});
+
+
+// ---------------------------------------------------------------------------------------------------------------
+// A page the browser gate stopped admitting. nginx answers `return 444` (socket closed, no headers), so a client
+// cannot see WHY `/healthz` failed. The status endpoint must explicitly confirm a missing/invalid cookie.
+// ---------------------------------------------------------------------------------------------------------------
+
+/** A guard whose /healthz and ungated probe fail independently. */
+function gated({ inMatch = false, storage = null, now = () => Date.now() } = {}) {
+  const ticks = [];
+  const calls = { reload: 0, gate: [], recovered: [] };
+  let build = 'aaa';
+  let healthUp = true;
+  let probeUp = true;
+  let busy = inMatch;
+  const guard = startBuildGuard({
+    fetchFn: async (url) => {
+      if (url === GATE_PROBE_URL) {
+        if (!probeUp) throw new Error('offline');
+        return new Response(null, {status: 200, headers: {'X-Gate-Required': '1'}});
+      }
+      assert.equal(url, '/healthz?build=1');
+      if (!healthUp) throw new Error('connection closed without a response (nginx 444)');
+      return { ok: true, status: 200, json: async () => ({ build }) };
+    },
+    reload: () => { calls.reload++; },
+    inMatch: () => busy,
+    storage,
+    now,
+    setInterval: (fn) => { ticks.push(fn); return ticks.length; },
+    clearInterval: () => {},
+    onStale: () => {},
+    onGateLost: (info) => calls.gate.push(info),
+    onGateRecovered: () => calls.recovered.push(1),
+  });
+  return {
+    calls, guard,
+    setHealthUp: (v) => { healthUp = v; },
+    setProbeUp: (v) => { probeUp = v; },
+    setInMatch: (v) => { busy = v; },
+    tick: async () => { for (const fn of ticks) fn(); await new Promise((r) => setTimeout(r, 0)); },
+  };
+}
+
+const settle = () => new Promise((r) => setTimeout(r, 0));
+
+test('probeGateRequired: only the explicit status marker proves lost admission', async () => {
+  assert.equal(await probeGateRequired(async (url) => { assert.equal(url, GATE_PROBE_URL); return new Response(null, {status: 200, headers: {'X-Gate-Required': '1'}}); }), true);
+  assert.equal(await probeGateRequired(async () => ({ ok: false, status: 444 })), false);
+  assert.equal(await probeGateRequired(async () => { throw new Error('offline'); }), false);
+  assert.equal(await probeGateRequired(() => new Promise(() => {}), { timeoutMs: 20 }), false, 'a hanging probe is not an answer');
+  for (const status of [200, 204, 404, 429, 503]) {
+    assert.equal(await probeGateRequired(async () => new Response(null, { status })), false);
+  }
+  assert.equal(await probeGateRequired(async () => new Response(null,
+    { status: 429, headers: { 'X-Gate-Required': '1' } })), false);
+});
+
+test('a lapsed gate cookie reloads the page after two agreeing refusals — the probe confirms lost admission', async () => {
+  const g = gated();
+  await settle();                                     // the immediate first check
+  assert.equal(g.guard.known(), 'aaa');
+  assert.equal(g.guard.gateLost(), false);
+  g.setHealthUp(false);
+  await g.tick();
+  assert.equal(g.calls.reload, 0, 'one refusal is not enough');
+  assert.equal(g.guard.gateLost(), false);
+  await g.tick();
+  assert.equal(g.calls.reload, 1, 'the gate explicitly requires a challenge: reload');
+  assert.deepEqual(g.calls.gate, [{ waiting: false, exhausted: false }]);
+  assert.equal(g.guard.gateLost(), true);
+});
+
+test('a server that is actually down never reloads — the ungated probe fails too', async () => {
+  const g = gated();
+  await settle();
+  g.setHealthUp(false); g.setProbeUp(false);          // restarting / off the air
+  await g.tick(); await g.tick(); await g.tick();
+  assert.equal(g.calls.reload, 0, 'a failed check stays silent, exactly as before');
+  assert.equal(g.guard.gateLost(), false);
+  assert.deepEqual(g.calls.gate, []);
+});
+
+test('a lapsed gate cookie during a match waits for the match, and the banner is told to offer the reload', async () => {
+  const g = gated({ inMatch: true });
+  await settle();
+  g.setHealthUp(false);
+  await g.tick(); await g.tick();
+  assert.equal(g.calls.reload, 0, 'a running game is never thrown away');
+  assert.deepEqual(g.calls.gate, [{ waiting: true, exhausted: false }]);
+  assert.equal(g.guard.gateLost(), true);
+  g.setInMatch(false);                                // the match is over
+  await g.tick();
+  assert.equal(g.calls.reload, 1, 'once nothing is at stake the page reloads itself');
+});
+
+test('the automatic gate reload happens once per backoff window; after that the banner owns it', async () => {
+  const store = new Map([[GATE_RELOAD_KEY, String(Date.now())]]);
+  const storage = { getItem: (k) => (store.has(k) ? store.get(k) : null), setItem: (k, v) => store.set(k, v) };
+  const g = gated({ storage });
+  await settle();
+  g.setHealthUp(false);
+  await g.tick(); await g.tick();
+  assert.equal(g.calls.reload, 0, 'this page already reloaded itself inside the window');
+  assert.deepEqual(g.calls.gate, [{ waiting: false, exhausted: true }], 'so it hands the button to the player');
+});
+
+test('a refusal that clears up by itself never reloads, and clears the gate-lost flag', async () => {
+  const g = gated({ inMatch: true });
+  await settle();
+  g.setHealthUp(false);
+  await g.tick(); await g.tick();
+  assert.equal(g.guard.gateLost(), true);
+  g.setHealthUp(true);
+  await g.tick();
+  assert.equal(g.guard.gateLost(), false);
+  assert.deepEqual(g.calls.recovered, [1]);
+  assert.equal(g.calls.reload, 0);
 });

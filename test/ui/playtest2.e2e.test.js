@@ -57,9 +57,9 @@ describe('user playtest #2 — UI fixes (mock harness, headless Chrome)', { skip
     await srv?.close();
   });
 
-  async function open(query, { w = 1920, h = 1080, render = 'engine' } = {}) {
+  async function open(query, { w = 1920, h = 1080, render = 'engine', touch = false } = {}) {
     const page = await browser.newPage();
-    await page.setViewport({ width: w, height: h });
+    await page.setViewport({ width: w, height: h, isMobile: touch, hasTouch: touch });
     const problems = [];
     page.on('console', (m) => { if (m.type() === 'error') problems.push(`console: ${m.text()}`); });
     page.on('pageerror', (e) => problems.push(`pageerror: ${e.message}`));
@@ -274,6 +274,58 @@ describe('user playtest #2 — UI fixes (mock harness, headless Chrome)', { skip
     }
   });
 
+  test('a landscape touch tap centres the bench underframe on the model with theme CSS and safe-area insets',
+    { skip: skipUnless('bench-anchor'), timeout: 60000 }, async () => {
+      const { page } = await open('phase=PREP&variant=collapsed', { w: 844, h: 390, touch: true });
+      try {
+        const themeCss = await page.addStyleTag({ url: base + '/ui-themes/20261113/initial/css/screens/game.css' });
+        await page.addStyleTag({ content: ':root { --sa-l: 43px; --sa-r: 21px; --sa-t: 11px; --sa-b: 15px }' });
+        await sleep(400);
+        const points = await page.evaluate(() => {
+          const view = globalThis.__SP_VIEW__.raw;
+          const rect = view.debug.app.view.getBoundingClientRect();
+          return globalThis.__MOCK__.S().priv.hand.flatMap((piece, idx) => {
+            if (piece?.kind !== 'chess') return [];
+            const model = view.debug.views.get('p:' + piece.uid);
+            if (!model) return [];
+            const p = view.debug.cam.project(model.x, model.y, model.z);
+            return [{ uid: piece.uid, idx, x: rect.left + p.x, y: rect.top + p.y }];
+          });
+        });
+        const piece = points.find(p => p.x > 330 && p.x < 660 && p.y > 120 && p.y < 330);
+        assert.ok(piece, JSON.stringify(points));
+        await page.touchscreen.tap(piece.x, piece.y);
+        await page.waitForSelector(`.uframe[data-uid="${piece.uid}"]`);
+        await sleep(550);
+        const measure = () => page.evaluate(({ uid, idx }) => {
+          const view = globalThis.__SP_VIEW__.raw;
+          const canvas = view.debug.app.view.getBoundingClientRect();
+          const model = view.debug.views.get('p:' + uid);
+          const p = view.debug.cam.project(model.x, model.y, model.z);
+          const tile = view.tileScreen(7, idx);
+          const selected = document.querySelector(`.uframe[data-uid="${uid}"]`);
+          const frame = selected.getBoundingClientRect();
+          const sell = selected.querySelector('.uframe__btn--sell');
+          const button = sell.getBoundingClientRect();
+          return { model: [canvas.left + p.x, canvas.top + p.y], tile: [tile.x, tile.y],
+            frame: [frame.left + frame.width / 2, frame.top + frame.height / 2],
+            sellHit: sell.contains(document.elementFromPoint(button.left + button.width / 2, button.top + button.height / 2)) };
+        }, piece);
+        const close = (left, right) => left.every((v, i) => Math.abs(v - right[i]) < 2);
+        const aligned = (measured) => {
+          assert.ok(close(measured.frame, measured.model), JSON.stringify(measured));
+          assert.ok(close(measured.tile, measured.model), JSON.stringify(measured));
+          assert.ok(measured.sellHit, JSON.stringify(measured));
+        };
+        aligned(await measure());
+        await themeCss.evaluate(el => el.remove());
+        await sleep(250);
+        aligned(await measure());
+      } finally {
+        await page.close();
+      }
+    });
+
   // ---- 9 -------------------------------------------------------------------------------------------------------------
 
   test('9: the detail card shows the unit\'s bonds under the header, visible without scrolling; the bond popup leads with its facts', { skip: skipUnless('bonds') }, async () => {
@@ -310,7 +362,13 @@ describe('user playtest #2 — UI fixes (mock harness, headless Chrome)', { skip
       }
       await page.screenshot({ path: path.join(OUT, `fix-bonds-${w}.png`) });
       // the chip opens the bond popup; facts + current effect come before the long description
-      await page.click('.dpanel .dbonds--top .dbond');
+      const side = await page.$eval('.dpanel', el => el.dataset.side);
+      const chip = await (await page.$('.dpanel .dbonds--top .dbond')).boundingBox();
+      await page.mouse.move(chip.x + chip.width / 2, chip.y + chip.height / 2);
+      await page.mouse.down(); await sleep(100);
+      assert.equal(await page.$eval('.dpanel', el => el.dataset.side), side, '#792: pointerdown must not move the card before click');
+      assert.ok(await page.$(`.uframe[data-uid="${uid}"]`), 'using the card keeps its piece selected');
+      await page.mouse.up();
       await page.waitForSelector('.bpop', { timeout: 3000 });
       const pop = await page.evaluate(() => {
         const secs = [...document.querySelectorAll('.bpop .bpop__sec')].map((s) => s.querySelector('h4')?.textContent || '');
@@ -336,6 +394,14 @@ describe('user playtest #2 — UI fixes (mock harness, headless Chrome)', { skip
       assert.ok(pop.btnTop.every(Boolean), 'the underframe stays above the bond popup');
       await sleep(450); // the pop-in animation
       await page.screenshot({ path: path.join(OUT, `fix-bondpop-${w}.png`) });
+      await page.click('.bpop__facts');
+      assert.ok(await page.$('.bpop'), 'reading inside the popup keeps it open');
+      assert.ok(await page.$(`.uframe[data-uid="${uid}"]`), 'reading the popup keeps its piece selected');
+      await page.click('.gm__gear'); await page.waitForSelector('.modal');
+      assert.equal(await page.$('.bpop'), null, '#792: another HUD control still dismisses the popup');
+      assert.equal(await page.$('.dpanel'), null, 'another HUD control dismisses the card');
+      assert.equal(await page.$('.uframe'), null, 'another HUD control clears the selection');
+      await page.keyboard.press('Escape');
       assert.deepEqual(problems, []);
       await page.close();
     }

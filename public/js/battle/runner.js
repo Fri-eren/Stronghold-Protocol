@@ -66,6 +66,13 @@
 //                           operators in the battle on screen with their equipment (a teammate's bond popup: the members in
 //                           play, DESIGN §20.15, 变形同构体 wearers included; a 补位 stand-in names the replaced charId,
 //                           a 自选 operator carries its pick like UnitInfo) | []
+//   battleRunner.combatMetrics({ scope, ownerId }) → { rows, damage, healing } the local damage / healing accounting of
+//                           `ownerId`'s operators (battle/metrics.js): `scope: 'battle'` the current battle — or, when a
+//                           teammate's field is on screen, that owner's own field instead — `'match'` (default) every
+//                           battle of this round simulated locally, the snapshots of evicted display replicas included.
+//                           Damage is the enemy HP the source's own counters removed (mitigation, shields, overkill and
+//                           element gauge fill excluded), healing the effective restored HP. Browser-only and read-only
+//                           for the sim (test/match/combat-metrics.test.js); never sent, and a reload starts it over.
 //
 // Content sets (DESIGN §32.6 and §32.11 — cs checks preserved across both hosts): a b.start whose spec names a
 // content set (`spec.cs`) other than the one this page holds — the original content's (welcome.content.vanilla) or the
@@ -74,18 +81,23 @@
 // the server — and so is every spec naming a content while the page does not know the original one's cs. For a room's
 // content set the simulation is loaded on that set's data (content.js contentFor; the next spec of another content
 // loads it again — one at a time), and a b.result names the content the battle was simulated on (`cs`, its
-// simulation's; a vanilla room's sends none, as before).
+// simulation's; a vanilla room's sends none, as before). An official version's set (DESIGN §35.23: content.js
+// loadVersionSet, `version` on simContent) is a content set like any other here, except that it runs on this page's own
+// Battle (its data only, no script) instead of the plugin Worker, so 作战统计 works as on the original content.
+// A plugin set keeps one Worker for that content: `load` once, then `start` each round. `clear` parks it. It stops
+// when the content set changes, the page leaves the room, the Worker fails, or the runner is disposed.
 //
 // createBattleRunner(deps) builds an instance with injectable net / store / clock / frame scheduler / sim loader
 // (test/match/runner.test.js and test/match/runner-pending.test.js drive it under Node).
 
 import { net as appNet } from '../net.js';
 import { store as appStore } from '../store.js';
-import { contentFor as appContentFor, simContent as appSimContent, contentSet as appContentSet } from '../content.js';
 import { fxForm } from '../../../shared/protocol.js';
+import { contentFor as appContentFor, simContent as appSimContent, contentSet as appContentSet } from '../content.js';
 import { spectateEffects } from './observe.js';
 import { recordError, setBattleSource } from '../diag.js';
 import { loadBrowserSim } from './simLoader.js';
+import { data as gameData } from '../data.js';
 import { InPageSimHost, WorkerSimHost } from './simHost.js';
 import { trackCombat, combineCombat } from './metrics.js';
 import { t } from '../../../shared/i18n.js';
@@ -171,7 +183,7 @@ export function createBattleRunner(deps) {
   const clearIv = deps.clearInterval || ((h) => globalThis.clearInterval(h));
   const doc = deps.doc !== undefined ? deps.doc : (typeof document !== 'undefined' ? document : null);
   // `content` (DESIGN §32.6): `{ cs, data }` of a room's content set → the sim on it; null → the original content
-  const loadSim = deps.loadSim || ((content) => (content ? loadBrowserSim({ data: content.data, cs: content.cs, bounds: content.bounds ?? null, scripts:content.scripts || [], hashInput:content.hashInput, nativeVerified:content.nativeVerified }) : loadBrowserSim()));
+  const loadSim = deps.loadSim || ((content) => (content ? loadBrowserSim({ data: content.data, cs: content.cs, bounds: content.bounds ?? null, scripts:content.scripts || [], hashInput:content.hashInput, nativeVerified:content.nativeVerified }) : loadBrowserSim({ reuse: deps.reuseSimData || ((n) => gameData.getRaw(n)), reuseOwner: deps.reuseSimOwner || (() => gameData.contentId()) })));
   const logger = deps.logger || SIM_LOGGER;
   // the content sets (DESIGN §32.6): the room's set the page holds (content.js) and the server's original one
   const contentFor = deps.contentFor || appContentFor;
@@ -179,6 +191,10 @@ export function createBattleRunner(deps) {
   /** the content set the page is downloading now (content.js contentSet: its cs while loading), else null */
   const loadingContent = deps.loadingContent || (() => { const c = appContentSet.get(); return c.status === 'loading' ? c.cs : null; });
   const vanillaCs = deps.vanillaCs || (() => { try { return store?.get?.()?.content?.vanilla ?? null; } catch { return null; } });
+  /** The content cs the page's room plays (`room.content.cs`: another official version's set, or a plugin set), else null. */
+  const roomContentCs = deps.roomContentCs || (() => {
+    try { const cs = store?.get?.()?.room?.content?.cs; return typeof cs === 'string' && cs ? cs : null; } catch { return null; }
+  });
 
   const listeners = new Map();
   const emit = (type, payload) => {
@@ -191,15 +207,29 @@ export function createBattleRunner(deps) {
 
   /** @type {Map<string, any>} battleId → entry */
   const entries = new Map();
-  /** compact combat snapshots of locally simulated battles (battle/metrics.js) for the panel's match totals; `clear`
-   *  drops them when the match really restarts */
+  /** @type {Map<string, any>} battleId → combat snapshot (battle/metrics.js) of a battle this match simulated */
   const combatHistory = new Map();
+  let combatVersion = 0;
+  const combatCache = new Map();
+  /** battleId → the order its snapshot entered combatHistory, so the panel can name the latest one (`上一场战斗`);
+   *  a battle that replaces its snapshot (replayed later with more seconds) takes the latest slot again */
+  const combatOrder = new Map();
+  let combatSeq = 0;
+  /** Keep a battle's snapshot before its entry is dropped (evicted for room, or dropped by clear). */
   const rememberCombat = (e) => {
     if (!e.combatMetrics) return;
     const record = e.combatMetrics();
-    if (!(combatHistory.get(e.battleId)?.seconds > record.seconds)) combatHistory.set(e.battleId, record);
+    // the same battleId is only ever replaced by a longer-running look at it (a replica re-requested, a takeover)
+    if (!(combatHistory.get(e.battleId)?.seconds > record.seconds)) {
+      combatOrder.set(e.battleId, ++combatSeq);
+      combatHistory.set(e.battleId, record);
+      combatVersion++;
+    }
   };
-  // Opt-in (设置「作战统计」, default off). A boolean deps.combatMetrics pins a test and ignores setCombatMetrics.
+  /** Forget every remembered snapshot (a new match starts at zero; the cache version drops the cached lookups). */
+  const forgetCombat = () => { combatHistory.clear(); combatOrder.clear(); combatSeq = 0; combatVersion++; };
+  // Driven by 设置「作战统计」 (on by default; `metricsWanted` still starts false, so nothing attaches until the
+  // screen pushes the store). A boolean deps.combatMetrics pins a test and ignores setCombatMetrics.
   // Otherwise screens/game.js pushes the settings store. A Worker host never attaches: its page battle is wire state.
   let metricsWanted = false;
   const metricsEnabled = () => (typeof deps.combatMetrics === 'boolean' ? deps.combatMetrics : metricsWanted);
@@ -222,6 +252,29 @@ export function createBattleRunner(deps) {
   }
   /** @type {Map<string, any>} battleId → entry of a b.start still being prepared (prepare(); `battle` null until built) */
   const pending = new Map();
+  /** One idle remote host for the content set it loaded. In-page hosts are not parked. */
+  let parked = null;
+  /** Entries clear() removed that still hold a pending or undelivered b.result. */
+  const retained = [];
+  function releaseParked() {
+    if (!parked) return;
+    const host = parked.host;
+    parked = null;
+    try { host.stop(); } catch { /* already stopped */ }
+  }
+  function takeParked(cs) {
+    if (!parked) return null;
+    if (parked.cs !== cs || parked.host.stopped) { releaseParked(); return null; }
+    const host = parked.host;
+    parked = null;
+    return host;
+  }
+  /** Park one healthy remote host. A second idle host for the same set is stopped (two live fields already have their own). */
+  function parkHost(host, cs) {
+    if (!host?.remote || host.stopped || !cs) { try { host?.stop(); } catch { /* ignore */ } return; }
+    if (parked && parked.host !== host) releaseParked();
+    parked = { host, cs };
+  }
   let cur = null;              // entry on screen
   let simP = null;
   /** the content set simP was loaded for (null: the original content) */
@@ -267,12 +320,19 @@ export function createBattleRunner(deps) {
    */
   function ensureSim(cs = null) {
     const vanilla = vanillaCs();
-    const want = typeof cs === 'string' && vanilla != null && cs !== vanilla ? cs : null;
+    // A spec without a content hash (a page and a host of different builds) must not simulate an official version's
+    // room on the vanilla data: the room's own content set is what that battle is played on. A vanilla room's
+    // `room.content.cs` IS the vanilla cs, so its path is unchanged.
+    const picked = typeof cs === 'string' && cs ? cs : roomContentCs();
+    const want = typeof picked === 'string' && vanilla != null && picked !== vanilla ? picked : null;
+    if (parked && parked.cs !== want) releaseParked();
     if (simP && simCs === want) return simP;
     simCs = want;
     const p = (want ? contentFor(want).then((content) => {
       if (!content || content.cs !== want) throw new Error(`the content set ${want.slice(0, 8)} is not loaded on this page`);
-      return deps.loadSim ? loadSim(content) : { content, cs: want, remote: true };
+      // a gameplay plugin set runs in the plugin Worker; an official version's set (DESIGN §35.23: data only, no script)
+      // runs on this page like the original content — 作战统计 included
+      return deps.loadSim || content.version ? loadSim(content) : { content, cs: want, remote: true };
     }) : loadSim(null)).catch((err) => { if (simP === p) { simP = null; simCs = null; } throw err; });
     simP = p;
     return p;
@@ -363,6 +423,7 @@ export function createBattleRunner(deps) {
     if (!b || (b.flags && b.flags.layerGainsEnabled === false) || typeof b.getPlayer !== 'function') return;
     let sum = 0;
     let live = null;
+    let changed = false;
     for (const sp of Array.isArray(e.spec.players) ? e.spec.players : []) {
       const ps = sp && sp.playerId != null ? b.getPlayer(sp.playerId) : null;
       if (!ps || !ps.bonds || typeof ps.bonds !== 'object') continue;
@@ -372,12 +433,13 @@ export function createBattleRunner(deps) {
         const from = Number(start[id] && start[id].layers) || 0;
         if (!(n > from)) continue;
         sum += n - from;
+        if (n !== e.live?.[sp.playerId]?.[id]) changed = true;
         if (!live) live = {};
         if (!live[sp.playerId]) live[sp.playerId] = {};
         live[sp.playerId][id] = n;
       }
     }
-    if (sum === e.layerSum) return;
+    if (sum === e.layerSum && !changed) return;
     e.layerSum = sum;
     e.live = live;
     leaksDirty = true;
@@ -423,7 +485,7 @@ export function createBattleRunner(deps) {
   function frameOf(e) {
     const snap = e.battle.snapshot();
     const { t: gt, ...rest } = snap || {};
-    return { ...rest, t: 'b.snap', fieldId: e.fieldId, gt: Number.isFinite(gt) ? gt : 0 };
+    return { ...rest, t: 'b.snap', fieldId: e.fieldId, battleId: e.battleId, gt: Number.isFinite(gt) ? gt : 0 };
   }
 
   /** The steps' events, each batch with its own game time: the sliced ones (stepEntry), then the rest at `gt`. */
@@ -446,13 +508,13 @@ export function createBattleRunner(deps) {
     let run = null;
     for (const x of held) {
       const at = heldAt.get(x) ?? gt;
-      if (!run || run.gt !== at) { if (run) emit('ev', run); run = { t: 'b.ev', fieldId: e.fieldId, gt: at, ev: [] }; }
+      if (!run || run.gt !== at) { if (run) emit('ev', run); run = { t: 'b.ev', fieldId: e.fieldId, battleId: e.battleId, gt: at, ev: [] }; }
       run.ev.push(x);
     }
     if (run) emit('ev', run);
     for (const s of drainSlices(e, gt)) {
       const list = catchingUp ? s.ev.filter(keepsState) : s.ev;
-      if (list.length) emit('ev', { t: 'b.ev', fieldId: e.fieldId, gt: s.gt, ev: list });
+      if (list.length) emit('ev', { t: 'b.ev', fieldId: e.fieldId, battleId: e.battleId, gt: s.gt, ev: list });
     }
     try { emit('snap', frameOf(e)); } catch (err) { console.warn('[runner] snapshot failed', err); recordError('runner', err, 'snapshot failed'); }
   }
@@ -553,7 +615,7 @@ export function createBattleRunner(deps) {
     const send = (tries) => {
       let req;
       try { req = net.request('b.result', msg, { timeout: 15000 }); } catch (err) { req = Promise.reject(err); }
-      return Promise.resolve(req).then(() => { e.delivery = 'delivered'; }, (err) => {
+      return Promise.resolve(req).then(() => { e.delivery = 'delivered'; dropRetained(e); }, (err) => {
         const code = err && err.code;
         if (code === 'TIMEOUT' && tries > 0) return send(tries - 1);
         if (LOST_RESULT_CODES.includes(code)) {
@@ -561,6 +623,7 @@ export function createBattleRunner(deps) {
           console.warn(`[runner] b.result not delivered (${code}) — sent again when the session resumes`);
         } else {
           e.delivery = 'delivered';
+          dropRetained(e);
           console.warn('[runner] b.result refused', code);
           recordError('runner', code, 'b.result refused');
         }
@@ -570,9 +633,15 @@ export function createBattleRunner(deps) {
     send(1);
   }
 
-  /** The session is back: every result lost with the socket goes out again. */
+  function dropRetained(e) {
+    const i = retained.indexOf(e);
+    if (i >= 0) retained.splice(i, 1);
+  }
+
+  /** The session is back: every result lost with the socket goes out again, including one clear() already dropped. */
   function redeliver() {
     for (const e of entries.values()) if (e.delivery === 'undelivered') deliver(e);
+    for (const e of [...retained]) if (e.delivery === 'undelivered') deliver(e);
   }
 
   /** Solo pause (m.public.paused): freeze / resume every local battle clock. */
@@ -583,8 +652,7 @@ export function createBattleRunner(deps) {
     } else {
       const d = Math.max(0, now() - pausedAt);
       pausedAt = null;
-      // a pending battle not built yet takes its clock when it is built
-      for (const e of [...entries.values(), ...pending.values()]) if (e.t0 != null) { e.t0 += d; e.lastProgressAt += d; }
+      for (const e of [...entries.values(), ...pending.values()]) { e.t0 += d; e.lastProgressAt += d; }
     }
     publishState();
     schedule();
@@ -623,6 +691,7 @@ export function createBattleRunner(deps) {
     const authority = e.authoritative;
     e.failed = true; e.authoritative = false; e.done = true;
     e.host?.stop();
+    if (parked && parked.host === e.host) parked = null;
     stats.errors++;
     recordError('runner', err, 'plugin worker stopped');
     const text = t('插件卡死，本场由服务器接管');
@@ -677,7 +746,7 @@ export function createBattleRunner(deps) {
     try { meta = e.battle.fieldMeta(); } catch { meta = { units: [] }; }
     const field = {
       t: 'm.field', ...meta, fieldId: e.fieldId, kind: e.kind, rect: meta.rect ?? e.spec.rect, stageId: meta.stageId ?? e.spec.stageId,
-      live: !e.done, battleId: e.battleId, players: e.members.slice(), local: true, speed: e.speed,
+      live: !e.done, battleId: e.battleId, round: e.spec.round, players: e.members.slice(), local: true, speed: e.speed,
       // the watched player's effects column (user playtest #2; undefined for 联防 / boss pairs and server-run fields)
       effects: spectateEffects(e.spec, e.members),
       // which half each player holds (联防: the first helper takes the right half; boss pairs: L / R)
@@ -707,22 +776,24 @@ export function createBattleRunner(deps) {
   async function onStart(msg) {
     if (!msg || typeof msg !== 'object' || !msg.spec || typeof msg.battleId !== 'string') return;
     const speed = Number(msg.speed) > 0 ? Number(msg.speed) : 2;
+    const t0 = clock() - ((Number(msg.elapsed) || 0) / speed) * 1000;
     const seq = ++startSeq;
     const prep = pending.get(msg.battleId);
     const existing = entries.get(msg.battleId) || prep;
     if (existing) {
       existing.seq = seq;
       const was = existing.authoritative;
+      existing.assignedAuthority = !!msg.authoritative;
       existing.authoritative = !!msg.authoritative && !existing.failed && !existing.resultSent && csAccepted(existing.spec.cs, { loading: !existing.battle });
       existing.watch = !!msg.watch;
       // the server still waits for this finished battle's result (lost with the socket, or its answer was): again
       if (msg.authoritative && existing.resultSent) deliver(existing);
       if (!existing.battle) {
         // still loading: it starts from the latest field clock
-        existing.elapsed = Number(msg.elapsed) || 0;
+        existing.t0 = t0;
       } else if (existing.authoritative && !was) {
         // handover (the partner left): continue from the field's clock and report from now on
-        existing.t0 = clock() - ((Number(msg.elapsed) || 0) / speed) * 1000;
+        existing.t0 = t0;
         existing.lastProgressAt = -Infinity;
         if (existing.battle.finished) { existing.done = false; finished(existing); }
       }
@@ -741,13 +812,14 @@ export function createBattleRunner(deps) {
     }
     const e = {
       battleId: msg.battleId, fieldId: msg.fieldId || msg.spec.fieldId, kind: msg.kind || msg.spec.kind, spec: msg.spec,
-      // built by prepare(); `seq` = its latest b.start, `elapsed` = the field clock to start from, `endReason` = the first
+      // built by prepare(); `seq` = its latest b.start, `endReason` = the first
       // forced / timeout b.end (applied once the Battle exists), `ready` = the preparation (a promise)
-      sim: null, battle: null, meter: null, seq, elapsed: Number(msg.elapsed) || 0, endReason: null, ready: null,
+      sim: null, battle: null, meter: null, seq, endReason: null, ready: null,
       // (a spec of another content than the page's: a display replica only — see the header)
-      authoritative: !!msg.authoritative && csAccepted(msg.spec.cs, { loading: true }), watch: !!msg.watch, own: !msg.watch, speed,
+      assignedAuthority: !!msg.authoritative, authoritative: !!msg.authoritative && csAccepted(msg.spec.cs, { loading: true }),
+      watch: !!msg.watch, own: !msg.watch, speed,
       members: (msg.spec.players || []).map((p) => p && p.playerId).filter(Boolean),
-      t0: null, lastProgressAt: -Infinity, done: false, resultSent: false,
+      t0, lastProgressAt: -Infinity, done: false, resultSent: false,
       result: null, delivery: null,
       // local-only combat accounting (battle/metrics.js), attached once the Battle exists; the 作战统计 panel reads
       // it on demand — never sent to the server
@@ -780,8 +852,7 @@ export function createBattleRunner(deps) {
     try {
       let sim;
       try { sim = await ensureSim(e.spec.cs); } catch (err) {
-        console.warn('[runner] simulation unavailable', err);
-        recordError('runner', err, 'simulation unavailable');
+        if (pending.get(e.battleId) === e) simulationUnavailable(e, err);
         return;
       }
       if (!wanted()) return;
@@ -789,18 +860,26 @@ export function createBattleRunner(deps) {
       if (!csAccepted(e.spec.cs)) e.authoritative = false;
       let battle;
       try {
-        e.host = deps.createHost ? deps.createHost(sim, err => failWorker(e, err)) : sim.remote
-          ? new WorkerSimHost({ onFailure: err => failWorker(e, err), timeoutMs: deps.workerTimeoutMs })
-          : new InPageSimHost();
+        const reused = sim.remote ? takeParked(sim.cs) : null;
+        if (reused) {
+          reused.onFailure = (err) => failWorker(e, err);
+          e.host = reused;
+        } else {
+          e.host = deps.createHost ? deps.createHost(sim, err => failWorker(e, err)) : sim.remote
+            ? new WorkerSimHost({ onFailure: err => failWorker(e, err), timeoutMs: deps.workerTimeoutMs })
+            : new InPageSimHost();
+        }
         if (e.host.remote) {
-          await e.host.load(sim.cs, sim.content);
-          if (!wanted()) return;
+          if (!reused) {
+            await e.host.load(sim.cs, sim.content);
+            if (!wanted()) return;
+          }
           await e.host.start(e.spec);
         } else { e.host.sim = sim; e.host.start(e.spec, { logger }); }
         battle = e.host.battle;
       } catch (err) {
         if (e.host?.remote) failWorker(e, err);
-        else { console.warn('[runner] battle construction failed', err); recordError('runner', err, 'battle construction failed'); }
+        else if (pending.get(e.battleId) === e) simulationUnavailable(e, err);
         return;
       }
       if (!wanted() || e.failed) return;
@@ -808,12 +887,13 @@ export function createBattleRunner(deps) {
       e.sim = sim;
       e.battle = battle;
       e.meter = e.host.meter;
-      // The Worker page holds wire state only (time, ids): no `damaged` hook and no `heal`, so trackCombat cannot
-      // run there. An in-page Battle gets the meter only when 作战统计 is on (default off; a test may pin it).
+      // attached before the first tick, the silent catch-up below included: the local damage / healing accounting
+      // (metrics.js) reads the sim's own counters, so it must be in place before a single one moves. The Worker page
+      // holds wire state only (time, ids): no `damaged` hook and no `heal`, so trackCombat cannot run there.
       if (metricsEnabled() && !e.host.remote) e.combatMetrics = trackCombat(battle);
-      e.t0 = clock() - (e.elapsed / e.speed) * 1000;
       if (lastPool) await e.host.syncPool(lastPool.hp, lastPool.acked ? lastPool.acked[e.fieldId] : undefined);
       if (e.endReason) await endBattle(e);
+      if (!wanted() || e.failed) return;
       // silent catch-up to the field's clock before it is shown (a reconnect / observing a running field) — for the view
       // asked for; a superseded authority catches up in the background (advance)
       while (!battle.finished && e.seq === startSeq && targetTick(e, clock()) - battle.tickCount > ticksPerFrameCap(e.speed)) {
@@ -837,9 +917,26 @@ export function createBattleRunner(deps) {
     } catch (err) {
       if (e.host?.remote) failWorker(e, err); else throw err;
     } finally {
-      if (entries.get(e.battleId) !== e) e.host?.stop();
+      // A host parked by clear() is still the next round's worker. Anything else this prepare no longer owns stops.
+      if (entries.get(e.battleId) !== e && parked?.host !== e.host) e.host?.stop();
       if (pending.get(e.battleId) === e) pending.delete(e.battleId);
       if (loading === e) { loading = null; publishState(); }
+    }
+  }
+
+  function simulationUnavailable(e, error) {
+    stats.errors++;
+    console.warn('[runner] simulation unavailable', error);
+    const runtime = globalThis.__spRuntimeVersion;
+    recordError('runner', error, `simulation unavailable (round ${e.spec.round ?? '?'}, ${e.kind ?? '?'}, runtime ${runtime || 'unversioned'})`);
+    if (e.assignedAuthority && !e.endReason) {
+      // Leave scoring to the server. A genuine load failure carries no battle result.
+      void net.request('b.unavailable', { battleId: e.battleId }).catch(() => {});
+    }
+    if (e.seq === startSeq) {
+      const text = t('战斗模拟加载失败，可继续等待本轮结算。');
+      if (deps.toast) deps.toast(text, 'warn');
+      else if (typeof document !== 'undefined') import('../ui/toasts.js').then(m => m.toast(text, 'warn')).catch(() => {});
     }
   }
 
@@ -857,6 +954,7 @@ export function createBattleRunner(deps) {
     const e = msg && (entries.get(msg.battleId) || pending.get(msg.battleId));
     if (!e || e.failed) return;
     if (msg.reason === 'takeover') {
+      e.assignedAuthority = false;
       e.authoritative = false;
       if (e === cur) publishState();
       schedule();
@@ -870,7 +968,7 @@ export function createBattleRunner(deps) {
   /** End an entry's battle with its b.end reason; an authority reports it at once. */
   function endBattle(e) {
     if (e.host.remote) return e.host.forceEnd(e.endReason).then(() => {
-      if (e.failed || (!entries.has(e.battleId) && !pending.has(e.battleId))) return;
+      if (e.failed || (entries.get(e.battleId) !== e && pending.get(e.battleId) !== e)) return;
       e.meter = e.host.meter;
       if (e === cur) emitFrame(e, false);
       finished(e); flushLeaks(); schedule();
@@ -885,25 +983,44 @@ export function createBattleRunner(deps) {
   }
 
   /**
-   * Drop every battle (a new round's prep, the match ended, the player left). Each dropped battle keeps its last
-   * combat snapshot in combatHistory for the panel's match totals; `keepMetrics` false (a new match) starts over.
+   * Drop every battle (a new round's prep, the match ended, the player left). Every dropped battle's combat snapshot is
+   * kept in combatHistory for the match's statistics (combatMetrics) unless the round itself ended (keepMetrics: false):
+   * a new match's numbers start at zero, the previous one's do not leak into them.
+   * A healthy plugin Worker stays parked for the next round of the same content set. Results not yet delivered stay
+   * in `retained` so a later resume can send them.
    */
   function clear({ keepMetrics = false } = {}) {
     ++startSeq;
     loading = null;
     for (const e of entries.values()) {
       // never drop an unreported authoritative result (the round already moved on: the server has its own).
-      // A Worker battle is ended by stopping its host below, not by forceEnd on the page-side stub.
+      // An in-page battle forceEnds here. A Worker battle is not forceEnded: the server takes an unfinished one,
+      // and a finished one's result is retained below.
       if (!e.host?.remote && e.authoritative && !e.resultSent && e.battle && !e.battle.finished) { try { e.battle.forceEnd('forced'); } catch { /* ignore */ } }
       rememberCombat(e);
     }
     // a battle still being prepared too: its preparation finds itself gone and stops (prepare). Snapshot first:
     // host.stop() drops the in-page Battle the meter reads.
     for (const e of pending.values()) rememberCombat(e);
-    for (const e of [...entries.values(), ...pending.values()]) e.host?.stop();
+    const dropped = [...entries.values(), ...pending.values()];
+    for (const e of dropped) {
+      if (e.result && (e.delivery === 'pending' || e.delivery === 'undelivered')) retained.push(e);
+    }
+    let keep = null;
+    for (const e of dropped) {
+      const host = e.host;
+      if (!host) continue;
+      // Only a host that already started a battle is reusable. One still inside load stays with prepare's finally.
+      if (host.remote && !host.stopped && !e.failed && e.battle && (e.sim?.cs || host.cs) && keep == null) {
+        keep = e;
+        continue;
+      }
+      try { host.stop(); } catch { /* already stopped */ }
+    }
+    if (keep) parkHost(keep.host, keep.sim?.cs || keep.host.cs);
     pending.clear();
     entries.clear();
-    if (!keepMetrics) combatHistory.clear();
+    if (!keepMetrics) forgetCombat();
     cur = null;
     lastPool = null;
     if (rafH != null) { caf(rafH); rafH = null; }
@@ -921,15 +1038,16 @@ export function createBattleRunner(deps) {
   }
   // phase changes: combat fields live until the next prep; leaving the match drops everything
   let lastPhase = null;
+  // the local combat statistics span a round: a new match starts at zero (or a fresh set would inherit the old one's)
   let lastRound = 0;
   if (store && typeof store.subscribe === 'function') {
     offs.push(store.subscribe((s) => {
       const pub = s && s.match && s.match.public ? s.match.public : null;
+      // leaving the match, a round count that went backwards (a new match) or a phase a round starts from
       const round = Number(pub?.round) || 0;
-      // a fresh match (m.public gone), a rewound round or a return to a lobby-like phase resets the combat totals
       const resetMetrics = (!pub && lastPhase != null) || round < lastRound
         || (pub?.phase !== lastPhase && ['LOBBY', 'INFO_CHECK', 'BAND_DRAFT', 'BATTLE_CHECK'].includes(pub?.phase));
-      if (resetMetrics) combatHistory.clear();
+      if (resetMetrics) forgetCombat();
       lastRound = round;
       // solo pause (DESIGN §14): the local battle clocks follow m.public.paused
       setPaused(!!(pub && pub.paused));
@@ -939,9 +1057,11 @@ export function createBattleRunner(deps) {
       if (!phase || ['PREP', 'ROUND_START', 'SP_DRAFT', 'RESULT', 'LOBBY', 'INFO_CHECK', 'BAND_DRAFT', 'BATTLE_CHECK'].includes(phase)) {
         if (entries.size || pending.size) clear({ keepMetrics: !resetMetrics });
       }
+      // Leaving the room drops the parked Worker even when RESULT already cleared the entries.
+      if (!pub || phase === 'LOBBY') releaseParked();
       // warm the simulation up as soon as a match runs (the first b.start then starts at once) — on the room's content set
-      // when it plays one (DESIGN §32.6)
-      const roomCs = s && s.room && s.room.content && s.room.content.vanilla === false ? s.room.content.cs : null;
+      // when it plays one (DESIGN §32.6), or its official version's (§35.23)
+      const roomCs = s && s.room && s.room.content && (s.room.content.vanilla === false || typeof s.room.version === 'string') ? s.room.content.cs : null;
       if (phase && phase !== 'LOBBY' && (!simP || simCs !== (roomCs || null))) ensureSim(roomCs).catch(() => {});
     }));
   }
@@ -965,24 +1085,53 @@ export function createBattleRunner(deps) {
     setCombatMetrics,
     /**
      * Local-only damage/healing accounting (battle/metrics.js) for the 作战统计 panel: the own current battle
-     * (`battle`) or every battle simulated so far in this match (`match`), each restricted to `ownerId` when given.
-     * Read on demand by the panel — never sent to the server.
-     * @param {{ scope?: 'battle'|'match', ownerId?: string|null }} [opts]
+     * (`battle`), every battle simulated so far in this match (`match`) or the most recent battle that ended (`last`),
+     * each restricted to `ownerId` when given. Read on demand by the panel — never sent to the server. The result is
+     * cached per (scope, ownerId) until a battle's tick count or the entry list changes.
+     * @param {{ scope?: 'battle'|'match'|'last', ownerId?: string|null }} [opts]
+     * @returns {{ rows: any[], damage: number, healing: number }}
      */
     combatMetrics({ scope = 'match', ownerId = null } = {}) {
+      const key = JSON.stringify([scope, ownerId]);
+      const version = [combatVersion, cur, ...[...entries.values()].flatMap((e) => [e, e.battle?.tickCount])];
+      const cached = combatCache.get(key);
+      if (cached && version.length === cached.version.length && version.every((v, i) => v === cached.version[i])) return cached.result;
+      const remember = (result) => {
+        if (combatCache.size >= 8) combatCache.clear();
+        combatCache.set(key, { version, result }); return result;
+      };
       const localEntries = [...entries.values(), ...pending.values()];
       if (scope === 'battle') {
         // scouting another field must not replace the player's own current battle statistics
-        const e = ownerId == null ? cur : localEntries.filter((entry) => entry.members.includes(ownerId))
+        const e = ownerId == null || cur?.members.includes(ownerId) ? cur
+          : localEntries.filter((entry) => entry.members.includes(ownerId)).sort((a, b) => b.seq - a.seq)[0];
+        return remember(combineCombat(e?.combatMetrics ? [e.combatMetrics()] : [], ownerId));
+      }
+      if (scope === 'last') {
+        // 上一场战斗: the most recent battle that ended — a battle still on screen at RESULT keeps precedence over the
+        // snapshots an earlier round's prep remembered; a running battle is 当前战斗, never 上一场.
+        const own = (entry) => ownerId == null || entry.members.includes(ownerId);
+        const ended = localEntries.filter((entry) => entry.combatMetrics && own(entry) && entry.battle?.finished)
           .sort((a, b) => b.seq - a.seq)[0];
-        return combineCombat(e?.combatMetrics ? [e.combatMetrics()] : [], ownerId);
+        if (ended?.combatMetrics) return remember(combineCombat([ended.combatMetrics()], ownerId));
+        let best = null;
+        let bestOrder = -1;
+        for (const [id, record] of combatHistory) {
+          if (localEntries.some((entry) => entry.battleId === id)) continue;
+          // A watched (spectated / evicted replica) snapshot does not list the own player: it is skipped here instead
+          // of winning the order race and leaving the row list empty.
+          if (ownerId != null && !(record.owners || []).includes(ownerId)) continue;
+          const order = combatOrder.get(id) ?? 0;
+          if (order > bestOrder) { bestOrder = order; best = record; }
+        }
+        return remember(combineCombat(best ? [best] : [], ownerId));
       }
       const records = new Map(combatHistory);
       for (const e of localEntries) if (e.combatMetrics) {
         const record = e.combatMetrics();
         if (!(records.get(e.battleId)?.seconds > record.seconds)) records.set(e.battleId, record);
       }
-      return combineCombat(records.values(), ownerId);
+      return remember(combineCombat(records.values(), ownerId));
     },
     /**
      * The battle on screen as a report attaches it (diag.js): its b.start fields and its game time; null without one.
@@ -1039,7 +1188,11 @@ export function createBattleRunner(deps) {
     _frame: frame,
     _pump: pump,
     onStart, onPool, onEnd, clear, ensureSim, redeliver, setPaused,
-    dispose() { clear(); for (const off of offs) { try { off?.(); } catch { /* ignore */ } } },
+    dispose() {
+      clear();
+      releaseParked();
+      for (const off of offs) { try { off?.(); } catch { /* ignore */ } }
+    },
   };
 }
 

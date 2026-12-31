@@ -17,6 +17,12 @@ import { t } from '../../../shared/i18n.js';
 
 const cx = (...p) => p.flat().filter(Boolean).join(' ');
 
+/** @param {{ previous?: boolean, onClick: () => void }} props */
+export function SpectatorArrow({ previous = false, onClick }) {
+  return html`<button type="button" class="vswitch__arrow" aria-label=${previous ? t('上一个观战玩家') : t('下一个观战玩家')}
+    onClick=${onClick}><${Icon} name=${previous ? 'chevronLeft' : 'chevronRight'} /></button>`;
+}
+
 /** Teammates' progress under the waiting pill (css/screens/game.css .chud__progress / .chud__prog). */
 function ProgressList({ list }) {
   if (!Array.isArray(list) || !list.length) return null;
@@ -31,47 +37,73 @@ function ProgressList({ list }) {
 }
 
 /**
- * @param {{ pub:any, myId:string, watching:string|null, hud:any, myDone:boolean, onWatch:(fieldId:string)=>void, spectating?: boolean,
- *   client?: null | { progress?: any[]|null, observing?: { name: string }|null, onBack?: () => void,
- *                     layers?: Array<{ key: string, label: string, self: boolean, watch: boolean }>, layer?: string, onLayer?: (k: string) => void } }} props
+ * @param {{ pub:any, myId:string, watching:string|null, hud:any, myDone:boolean, onWatch:(fieldId:string)=>void, spectating?: boolean, spectator?: boolean,
+ *   client?: null | { progress?: any[]|null, observing?: { name: string }|null, onBack?: () => void },
+ *   follow?: null | { name: string|null, onPrev?: () => void, onNext?: () => void },
+ *   camera?: null | { layers?: Array<{ key: string, label: string, self: boolean, watch: boolean }>, layer?: string, onLayer?: (k: string) => void } }} props
  */
-export function CombatHud({ pub, myId, watching, hud, myDone, onWatch, spectating = false, spectator = false, client = null }) {
+export function CombatHud({ pub, myId, watching, hud, myDone, onWatch, spectating = false, spectator = false, client = null, camera = null, follow = null }) {
+  if (follow) return html`<div class="chud">
+    <${DpCounter} dp=${hud?.dp} progress=${hud?.dpProgress} />
+    <div class="chud__bottom">
+      ${follow.name || follow.onNext ? html`<div class="vswitch chud__observe">
+        ${follow.onPrev ? html`<${SpectatorArrow} previous onClick=${follow.onPrev} />` : null}
+        <span class="vswitch__label" role="status"><${GIcon} name="eye" /><span>${follow.name || t('观战中')}</span></span>
+        ${follow.onNext ? html`<${SpectatorArrow} onClick=${follow.onNext} />` : null}
+      </div>` : html`<div class=${cx('chud__msg', !spectator && 'chud__msg--dead')} role="status">
+        ${spectator ? t('观战中') : t('你已被淘汰，正在观战')}</div>`}
+      ${camera?.layers?.length ? CameraSwitcher({ camera }) : null}
+    </div>
+  </div>`;
   // `spectator`: a spectator seat (community report #26) watches like an eliminated player, under its own caption
-  if (client) return ClientHud({ hud, myDone, spectating, spectator, client });
+  if (client) return ClientHud({ hud, myDone, spectating, spectator, client, camera });
   const fields = (Array.isArray(pub?.fields) ? pub.fields : []).filter((f) => f && f.live !== false);
   // the watched field may already have finished (not live): still name it
   const label = switcherLabel(pub, watching, myId, spectating);
   const canCycle = fields.length > 1;
+  const halves = !!camera?.layers?.length;
   return html`<div class="chud">
-    <${DpCounter} dp=${hud?.dp} />
+    <${DpCounter} dp=${hud?.dp} progress=${hud?.dpProgress} />
     <div class="chud__bottom">
       ${myDone ? html`<div class="chud__msg" role="status"><${Icon} name="hourglass" /><span>${t('作战结束，等待队友完成作战')}</span></div>` : null}
       ${spectating ? (spectator ? html`<div class="chud__msg" role="status"><${GIcon} name="eye" /><span>${t('观战中')}</span></div>`
         : html`<div class="chud__msg chud__msg--dead" role="status"><${Icon} name="close" /><span>${t('你已被淘汰，正在观战')}</span></div>`) : null}
-      ${fields.length ? html`<div class=${cx('vswitch', !canCycle && 'is-single')}>
+      ${fields.length && (canCycle || !halves) ? html`<div class=${cx('vswitch', !canCycle && 'is-single')}>
         <button type="button" class="vswitch__arrow" disabled=${!canCycle} aria-label=${t('上一个战场')}
           onClick=${() => { const n = cycleField(fields, watching, -1); if (n && n !== watching) onWatch(n); }}><${Icon} name="chevronLeft" /></button>
         <span class="vswitch__label">${label}</span>
         <button type="button" class="vswitch__arrow" disabled=${!canCycle} aria-label=${t('下一个战场')}
           onClick=${() => { const n = cycleField(fields, watching, 1); if (n && n !== watching) onWatch(n); }}><${Icon} name="chevronRight" /></button>
       </div>` : null}
+      ${halves ? CameraSwitcher({ camera }) : null}
     </div>
   </div>`;
 }
 
-function ClientHud({ hud, myDone, spectating, spectator = false, client }) {
-  const layers = Array.isArray(client.layers) ? client.layers : [];
-  const idx = Math.max(0, layers.findIndex((l) => l.key === (client.layer || 'ALL')));
+function CameraSwitcher({ camera, observing = null, onBack = null }) {
+  const { layers, layer, onLayer } = camera;
+  const idx = Math.max(0, layers.findIndex((l) => l.key === (layer || 'ALL')));
   const cur = layers[idx] || null;
   const step = (d) => {
-    if (!layers.length || !client.onLayer) return;
+    if (!onLayer) return;
     const n = Math.min(layers.length - 1, Math.max(0, idx + d));
-    if (n !== idx) client.onLayer(layers[n].key);
+    if (n !== idx) onLayer(layers[n].key);
   };
+  return html`<div class=${cx('vswitch', 'chud__layers', observing && 'is-observing')}>
+    <button type="button" class="vswitch__arrow" disabled=${idx <= 0} aria-label=${t('左侧战场')} onClick=${() => step(-1)}><${Icon} name="chevronLeft" /></button>
+    <span class="vswitch__label">
+      ${cur && cur.watch ? html`<${GIcon} name="eye" />` : null}<span>${cur ? cur.label : t('全景')}</span></span>
+    <button type="button" class="vswitch__arrow" disabled=${idx >= layers.length - 1} aria-label=${t('右侧战场')} onClick=${() => step(1)}><${Icon} name="chevronRight" /></button>
+    ${observing && onBack ? html`<button type="button" class="btn btn--secondary btn--sm chud__back" onClick=${() => onBack()}>
+      <span class="btn__label">${t('返回战场')}</span></button>` : null}
+  </div>`;
+}
+
+function ClientHud({ hud, myDone, spectating, spectator = false, client, camera }) {
   const observing = client.observing;
-  const halves = layers.length > 0;
+  const halves = !!camera?.layers?.length;
   return html`<div class="chud">
-    <${DpCounter} dp=${hud?.dp} />
+    <${DpCounter} dp=${hud?.dp} progress=${hud?.dpProgress} />
     <div class="chud__bottom">
       ${myDone && !observing ? html`<div class="chud__msg chud__wait" role="status"><${Icon} name="hourglass" /><span>${t('作战结束，等待队友完成作战')}</span></div>
         <${ProgressList} list=${client.progress} />` : null}
@@ -82,14 +114,7 @@ function ClientHud({ hud, myDone, spectating, spectator = false, client }) {
         ${client.onBack ? html`<button type="button" class="btn btn--secondary btn--sm chud__back" onClick=${() => client.onBack()}>
           <span class="btn__label">${t('返回战场')}</span></button>` : null}
       </div>` : null}
-      ${halves ? html`<div class=${cx('vswitch', 'chud__layers', observing && 'is-observing')}>
-        <button type="button" class="vswitch__arrow" disabled=${idx <= 0} aria-label=${t('左侧战场')} onClick=${() => step(-1)}><${Icon} name="chevronLeft" /></button>
-        <span class="vswitch__label">
-          ${cur && cur.watch ? html`<${GIcon} name="eye" />` : null}<span>${cur ? cur.label : t('全景')}</span></span>
-        <button type="button" class="vswitch__arrow" disabled=${idx >= layers.length - 1} aria-label=${t('右侧战场')} onClick=${() => step(1)}><${Icon} name="chevronRight" /></button>
-        ${observing && client.onBack ? html`<button type="button" class="btn btn--secondary btn--sm chud__back" onClick=${() => client.onBack()}>
-          <span class="btn__label">${t('返回战场')}</span></button>` : null}
-      </div>` : null}
+      ${halves ? CameraSwitcher({ camera, observing, onBack: client.onBack }) : null}
     </div>
   </div>`;
 }

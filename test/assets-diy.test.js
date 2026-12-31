@@ -82,6 +82,8 @@ test('module type icons: one lower-case file per type, so the official \'dec-X\'
   };
   walk(m);
   assert.deepEqual(orphanFiles(['module/WAH-Y.png', 'module/old.png', 'local/x.png', 'char/a.png'], new Set(['module/wah-y.png', 'char/a.png'])), ['module/old.png']);
+  // a <listed>.webp is the optimizer's derived copy (server/http/files.js webpSibling), not an orphan; one without its PNG is
+  assert.deepEqual(orphanFiles(['char/a.png', 'char/a.png.webp', 'char/b.png.webp'], new Set(['char/a.png'])), ['char/b.png.webp']);
 });
 
 test('--add-only: parsed, refused with --prune / --force; its downloader keeps every existing file and records what it wrote', async () => {
@@ -99,7 +101,9 @@ test('--add-only: parsed, refused with --prune / --force; its downloader keeps e
 test('the committed data/assets.json lists every 自选 operator\'s avatar, portrait, Front Spine and skill icons, and a type icon per module (files on disk when public/assets is here)', () => {
   const m = load('assets');
   const disk = existsSync(join(ROOT, 'public', 'assets', 'char'));
-  const onDisk = (u) => !disk || existsSync(join(ROOT, 'public', u));
+  // a manifest URL may carry a cache-busting query ('…png?v=12', the CDN's per-file key) or a fragment: neither is part
+  // of the file name (tools/setup.mjs checkAssets strips them the same way).
+  const onDisk = (u) => !disk || existsSync(join(ROOT, 'public', String(u).replace(/[?#].*$/, '')));
   for (const id of BACKUPS.diy.ownedPool) {
     const c = m.chars[id];
     assert.ok(c && c.avatar && c.portrait && c.spine?.front?.skel, `${id}: art`);

@@ -1,0 +1,3 @@
+import { N_ } from '../../../shared/i18n.js';
+
+export const AC_TERMINAL_THEME_ID="ac_s_closur";export const AC_TERMINAL_THEME_ZH=N_("全能的可露希尔");export function applyAcTerminalTheme(r=document.documentElement){r.setAttribute('data-ac-terminal-theme',"ac_s_closur");}if(typeof document!=='undefined'){if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',()=>applyAcTerminalTheme(),{once:true});else applyAcTerminalTheme();import('./acClosureVoice.js').catch(e=>console.warn('[acTerminalTheme] vo',e&&e.message));import('./acClosureChrome.js').catch(e=>console.warn('[acTerminalTheme] chrome',e&&e.message));import('./acThemeAudio.js').catch(e=>console.warn('[acTerminalTheme] audio',e&&e.message));}

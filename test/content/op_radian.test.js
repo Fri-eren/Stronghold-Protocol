@@ -301,9 +301,7 @@ test('modules SO-A / SO-B: only their attributes act — the 集成战略 parts 
     const sp0 = u.skill.sp;
     h.b.kill(t, null);
     assert.equal(u.skill.sp, sp0, `${mod}: no SP`);
-    h.run(19.5);
-    assert.equal(t.alive, false, `${mod}: its full redeploy time (20 s)`);
-    assert.ok(h.runUntil(() => t.alive, 1), `${mod}: back after 20 s`);
+    assert.ok(h.runUntil(() => t.alive, 1), `${mod}: back at once (立即 — the data redeploy time is not waited for)`);
     done(h);
   }
 });

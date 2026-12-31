@@ -37,104 +37,21 @@
 // Facing: board pieces carry `dir` ∈ UP|RIGHT|DOWN|LEFT (server/sim/dir.js); `pieceDir` reads it (absent ⇒ RIGHT),
 // `parseDir` validates an intent's optional direction.
 
-import { GEO } from '../../shared/constants.js';
 import { meleeOnHighGround } from '../../shared/highGround.js';
 import { DEFAULT_DIR, isDir, rotateOffset } from '../sim/dir.js';
-import { BOSS_ROW_OFFSET, COLS } from '../sim/constants.js';
+// The deploy map and the board/field tile mapping live in shared/deployMap.js, where the browser preview reads the
+// same functions (public/js/ui/gameLogic/placement.js) — a rule change can no longer reach one side only. They are
+// re-exported here because the match, the bots, the audit and the tests import them from './board.js'.
+import {
+  BOARD_ROWS_ABOVE_BOSS, BOSS_MIRROR_COL, DEPLOY_FIELDS, FIELD, buildDeployMap, inField, parseKey, tileKey,
+} from '../../shared/deployMap.js';
+export { BOARD_ROWS_ABOVE_BOSS, BOSS_MIRROR_COL, DEPLOY_FIELDS, FIELD, buildDeployMap, inField, parseKey, tileKey };
+export { boardTileOf, fieldTile } from '../../shared/deployMap.js';
 
-export const FIELD = GEO.FIELD; // { r0: 9, r1: 12, c0: 2, c1: 10 }
-export const tileKey = (r, c) => `${r},${c}`;
-export const parseKey = (k) => { const [r, c] = String(k).split(',').map(Number); return [r, c]; };
 /** A board piece's direction (default RIGHT). */
 export const pieceDir = (piece) => (piece && isDir(piece.dir) ? piece.dir : DEFAULT_DIR);
 /** An intent's optional direction: undefined / null ⇒ RIGHT, a direction name ⇒ itself, anything else ⇒ null (invalid). */
 export const parseDir = (d) => (d === undefined || d === null ? DEFAULT_DIR : isDir(d) ? d : null);
-export const inField = (r, c) => Number.isInteger(r) && Number.isInteger(c) && r >= FIELD.r0 && r <= FIELD.r1 && c >= FIELD.c0 && c <= FIELD.c1;
-
-const OBSTACLE_ROLES = new Set(['crate', 'mound']);
-const PLATFORM_ROLES = new Set(['platform']);
-/** 特制水上平台 (act1 m05, weight 0 this season): its tile takes any unit. */
-const WATER_PLATFORM_ROLES = new Set(['waterPlatform']);
-
-/** Deploy fields: the own normal board, or the player's half of the boss field (left / mirrored right). */
-export const DEPLOY_FIELDS = Object.freeze(['normal', 'bossL', 'bossR']);
-/**
- * How many rows a board row lies below its boss-field row: board row = boss-field row + 7 (official
- * player_map_ud_offset 7; = −sim BOSS_ROW_OFFSET). Note the sign: render/prepfield.js BOSS_ROW_SHIFT is −7 (board →
- * display row), the opposite direction.
- */
-export const BOARD_ROWS_ABOVE_BOSS = -BOSS_ROW_OFFSET;
-/** Mirror column of the right boss half: board col c ↔ field col 20 − c (sim Battle.mapTile). */
-export const BOSS_MIRROR_COL = COLS - 1;
-const fieldOf = (f) => (DEPLOY_FIELDS.includes(f) ? f : 'normal');
-
-/** The stage tile [row, col] a board tile (r, c) stands on in deploy field `field`. */
-export function fieldTile(field, r, c) {
-  const f = fieldOf(field);
-  if (f === 'normal') return [r, c];
-  return [r - BOARD_ROWS_ABOVE_BOSS, f === 'bossR' ? BOSS_MIRROR_COL - c : c];
-}
-
-/** Inverse of fieldTile: the board tile of stage tile (r, c) in deploy field `field`. */
-export function boardTileOf(field, r, c) {
-  const f = fieldOf(field);
-  if (f === 'normal') return [r, c];
-  return [r + BOARD_ROWS_ABOVE_BOSS, f === 'bossR' ? BOSS_MIRROR_COL - c : c];
-}
-
-/**
- * @param {object|null} stage data/stages.json entry
- * @param {{ deviceOverrides?: Record<string, boolean>, tileOverrides?: Record<string, string>, field?: 'normal'|'bossL'|'bossR' }} [opts]
- * @returns {Map<string, 'melee'|'ranged'>} keyed by BOARD tile 'r,c' (rows 9–12, cols 2–10)
- */
-export function buildDeployMap(stage, { deviceOverrides = {}, tileOverrides = {}, field = 'normal' } = {}) {
-  /** @type {Map<string, 'melee'|'ranged'>} */
-  const map = new Map();
-  const rows = stage && Array.isArray(stage.rows) ? stage.rows : null;
-  const legend = stage && stage.tiles && typeof stage.tiles === 'object' ? stage.tiles : {};
-  for (let r = FIELD.r0; r <= FIELD.r1; r++) {
-    for (let c = FIELD.c0; c <= FIELD.c1; c++) {
-      const [sr, sc] = fieldTile(field, r, c);
-      const line = rows && typeof rows[sr] === 'string' ? rows[sr] : null;
-      let cls = null;
-      if (line) {
-        const g = line[sc];
-        const t = g != null && Object.hasOwn(legend, g) ? legend[g] : null;
-        if (t) {
-          const b = t.buildable;
-          if (t.height === 'LOW' && (b === 'ALL' || b === 'MELEE')) cls = 'melee';
-          else if ((t.height === 'HIGH' && (b === 'ALL' || b === 'RANGED')) || (t.height === 'LOW' && b === 'RANGED')) cls = 'ranged';
-        }
-      } else if (!stage) {
-        // no stage data at all: an open board (tests / degraded data) — everything melee-deployable except col 9
-        cls = c === 9 ? null : 'melee';
-      }
-      if (cls) map.set(tileKey(r, c), cls);
-    }
-  }
-  const devices = stage && Array.isArray(stage.devices) ? stage.devices : [];
-  for (const d of devices) {
-    if (!d || !Array.isArray(d.pos)) continue;
-    const [r, c] = boardTileOf(field, d.pos[0], d.pos[1]);
-    if (!inField(r, c)) continue;
-    let active;
-    if (d.alias != null && deviceOverrides && Object.hasOwn(deviceOverrides, d.alias)) active = !!deviceOverrides[d.alias];
-    else if (typeof d.active === 'boolean') active = d.active;
-    else active = !d.hidden;
-    if (!active) continue;
-    const k = tileKey(r, c);
-    if (OBSTACLE_ROLES.has(d.role)) map.delete(k);
-    else if (PLATFORM_ROLES.has(d.role)) map.set(k, 'ranged');
-    else if (WATER_PLATFORM_ROLES.has(d.role)) map.set(k, 'melee');
-  }
-  for (const [k, v] of Object.entries(tileOverrides || {})) {
-    const [r, c] = parseKey(k);
-    if (!inField(r, c)) continue;
-    if (v === 'melee' || v === 'ranged') map.set(tileKey(r, c), v);
-    else if (v === 'none') map.delete(tileKey(r, c));
-  }
-  return map;
-}
 
 /**
  * Placement class of a chess / token record: 'melee' | 'ranged' | 'all' | 'high'. A MELEE chess whose trait reads

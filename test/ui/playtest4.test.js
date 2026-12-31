@@ -154,7 +154,7 @@ describe('2: 机变 cards take two taps (select → confirm), like buying in the
 
   test('the overlay keeps the selection itself and drops it on Esc / a tap elsewhere (source contract)', () => {
     const src = read('public/js/ui/choiceOverlay.js');
-    assert.match(src, /export function ChoiceOverlay\(props\) \{[\s\S]*useState\(null\)[\s\S]*armedCard\(sel, sp/);
+    assert.match(src, /export function ChoiceOverlay\(props\) \{[\s\S]*useState\(null\)[\s\S]*armedCard\(sel, (?:viewSp|sp)/);
     assert.match(src, /e\.key === 'Escape'/);
     assert.match(src, /closest\('\.spcard, \.spov__confirm'\)/);
     const css = read('public/css/screens/game-panels.css');
@@ -245,7 +245,7 @@ describe('7: the detail card shows live stats against the base', () => {
     assert.match(src, /battleRunner\.unitStats\(uid, fid\)/);
     assert.match(src, /live=\$\{liveStats\}/);
     const panel = read('public/js/ui/detailPanel.js');
-    assert.match(panel, /useTicker\(detail && getter \? 250 : 0\)/, 'a getter is re-read 4× a second');
+    assert.match(panel, /useTicker\(detail && \(getter \|\| bondTimers\) \? 250 : 0\)/, 'a getter is re-read 4× a second');
     // an own board piece's card opened in prep and left open into the battle turns live (its unit found by uid)
     assert.match(src, /battleRunner\.unitIdOf\(pieceUid, myId, fid\)/);
   });

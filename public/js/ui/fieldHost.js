@@ -16,12 +16,15 @@ import { store } from '../store.js';
 import { settingsStore } from './settings.js';
 
 const LOAD_TIMEOUT_MS = 12000;
+// [ASSUMED] Two automatic retries; keep the existing two event retries available for a later network/tab recovery.
+const RECOVERY_DELAYS_MS = [2000, 8000];
+const EVENT_RETRY_LIMIT = 2;
 const METHODS = ['setStage', 'setCamera', 'setPrep', 'enterBattle', 'pushSnapshot', 'pushEvents', 'highlightTiles', 'on', 'resize', 'destroy'];
 // direction-step hooks (ui/facingWheel.js): optional — the wheel falls back to the engine's dev hooks when absent;
 // setPen (enemy preview pen list), prepField ({ kind, side, mirror } of the Final Assault prep), stripesUnder (the view
 // stripes range previews under the units itself), replayDeploys (the round start's Start-clip replay, PR #416) —
 // render/app.js; the DOM fallback lacks them (→ null)
-const OPTIONAL = ['pieceScreenRect', 'pieceAtClientPoint', 'setSettings', 'setMe', 'setSkins', 'off', 'tileScreen', 'holdPiece', 'setPieceDir', 'setPen', 'prepField', 'stripesUnder', 'replayDeploys'];
+const OPTIONAL = ['finishBattle', 'pieceScreenRect', 'pieceAtClientPoint', 'focusOperator', 'setSettings', 'setMe', 'setSkins', 'off', 'tileScreen', 'holdPiece', 'settlePending', 'cancelPending', 'setPieceDir', 'setPen', 'prepField', 'commandCue', 'stripesUnder', 'replayDeploys'];
 
 /**
  * Camera padding (px) that keeps the field clear of the DOM HUD (top bar + bond strip, team panel, shop bar /
@@ -43,8 +46,9 @@ export function hudPadding(kind, size) {
 
 /**
  * HUD geometry (rem) the prep cameras keep clear (they mirror the CSS; test/ui/playtest5-ui.test.js checks the rules):
- * the bond strip's bottom edge (css/screens/game.css .gm__bonds top 1.36rem + a .bslot: disc .52rem + name ≈
- * 2.15rem measured) and the shop bar's top edge above the viewport's bottom (css/screens/game-shop.css .shopbar
+ * the bond scroller's bottom edge (css/screens/game.css .gm__bonds top 1.36rem + a .bslot's disc and name ≈
+ * .8rem, or its 44 px arrow height, whichever is taller; negative margins offset the clip padding) and the shop bar's top edge
+ * above the viewport's bottom (css/screens/game-shop.css .shopbar
  * bottom .2rem + .shopbar__row padding .1rem ×2 + card height 2.24rem, plus its 2 px + 1 px borders). The shop bar
  * sits on the viewport's bottom edge even on a notched phone (css/devices.css, DESIGN §18.1).
  * The folded shop (public issue #5): the tab's top edge (.shopbar-tab bottom .2rem + padding .08rem ×2 + its .44rem
@@ -54,7 +58,10 @@ export function hudPadding(kind, size) {
  * css/devices.css).
  */
 export const HUD_REM = Object.freeze({
-  bondStripBottom: 2.16, shopBarTop: 2.64, shopBarBorderPx: 3, shopTabTop: 0.8, shopTabBorderPx: 3, cornerTop: 0.8,
+  // bondArrowPx: the 44 px arrow buttons of the bond strip are gone (滑动, 2026-10-29 — the strip is dragged now), so the
+  // band only has to clear the strip itself; kept as a named 0 so callers and tests can see the arrow is accounted for
+  bondStripTop: 1.36, bondStripBottom: 2.16, bondArrowPx: 0,
+  shopBarTop: 2.64, shopBarBorderPx: 3, shopTabTop: 0.8, shopTabBorderPx: 3, cornerTop: 0.8,
 });
 
 /**
@@ -84,16 +91,23 @@ export function hudBands(kind, size, opts) {
   const folded = !!opts && opts.shop === false;
   const h = size?.height || 1080;
   let rem = 100;
+  // 异形屏适配 (ui/screenFit.js): the board's host may not start at the viewport's top — the HUD rects are measured from it
+  let oy = 0;
   let safeTop = 0;
   let safeBottom = 0;
   let corner = 0;
+  let bondsBottom = 0;
   try {
     rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 100;
     // 异形屏适配 (ui/screenFit.js): the board's host may not start at the viewport's top — the HUD rects are measured from it
-    const oy = document.querySelector('.gm__field')?.getBoundingClientRect()?.top || 0;
+    oy = document.querySelector('.gm__field')?.getBoundingClientRect()?.top || 0;
     // the HUD layer starts below the top safe-area inset and ends above the bottom one (css/devices.css .gm__hud)
     const hud = document.querySelector('.gm__hud')?.getBoundingClientRect();
     safeTop = Math.max(0, (hud?.top || 0) - oy);
+    // #678 added 44 px arrows (gone since 2026-10-29, 滑动); a native scrollbar can still make the strip taller.
+    // Keep the same minimum band before mount and while collapsed, so toggling cannot shrink it.
+    const bonds = document.querySelector('.gm__bonds')?.getBoundingClientRect();
+    if (bonds?.height > 0) bondsBottom = Math.max(0, bonds.bottom - oy);
     if (folded) {
       if (hud && hud.bottom - oy > 0) safeBottom = Math.max(0, h - (hud.bottom - oy));
       corner = cornerBand(h, oy);
@@ -101,9 +115,10 @@ export function hudBands(kind, size, opts) {
   } catch { /* ignore */ }
   const bottom = folded
     ? Math.max(safeBottom + rem * HUD_REM.shopTabTop + HUD_REM.shopTabBorderPx, corner || safeBottom + rem * HUD_REM.cornerTop)
-    : rem * HUD_REM.shopBarTop + HUD_REM.shopBarBorderPx;
+    : rem * HUD_REM.shopBarTop + HUD_REM.shopBarBorderPx;   // a constant: the bar's fold transition must not be measured
   return {
-    top: Math.min(h * 0.4, safeTop + rem * HUD_REM.bondStripBottom),
+    top: Math.min(h * 0.4, Math.max(bondsBottom, safeTop + Math.max(rem * HUD_REM.bondStripBottom,
+      rem * HUD_REM.bondStripTop + HUD_REM.bondArrowPx))),
     bottom: Math.min(h * 0.4, bottom),
   };
 }
@@ -158,7 +173,7 @@ function withTimeout(p, ms, what, signal) {
     };
     const onAbort = () => finish(reject, abortError(signal));
     signal?.addEventListener('abort', onAbort, { once: true });
-    timer = setTimeout(() => finish(reject, new Error(`${what} timed out`)), ms);
+    timer = setTimeout(() => finish(reject, new DOMException(`${what} timed out`, 'TimeoutError')), ms);
     // Keep a rejection handler attached even when cancellation wins before this promise settles.
     Promise.resolve(p).then((value) => finish(resolve, value), (err) => finish(reject, err));
     if (signal?.aborted) onAbort();
@@ -217,14 +232,16 @@ export function seedAssets(store) {
 /**
  * Create a field view in `host`: the render engine when available, else the DOM fallback.
  * @param {HTMLElement} host
- * @param {{ signal?: AbortSignal }} [options] Cancels a pending mount without creating a fallback.
+ * @param {{ signal?: AbortSignal, fallback?: ReturnType<typeof guardView>, onRenderFailure?: () => void,
+ *           runtimeFallback?: boolean }} [options]
  * @returns {Promise<ReturnType<typeof guardView>>}
  */
-export async function mountFieldView(host, { signal } = {}) {
+export async function mountFieldView(host, { signal, fallback, onRenderFailure, runtimeFallback = false } = {}) {
   checkActive(signal);
   const pref = renderPref();
+  let fallbackReason = runtimeFallback ? 'runtime' : 'explicit';
   const opts = { data, assets: data.get('assets'), audio, settings: settingsStore.get(), padding: hudPadding, hud: hudBands };
-  if (pref !== 'fallback') {
+  if (pref !== 'fallback' && !runtimeFallback) {
     const controller = new AbortController();
     const onAbort = () => controller.abort(abortError(signal));
     signal?.addEventListener('abort', onAbort, { once: true });
@@ -234,20 +251,20 @@ export async function mountFieldView(host, { signal } = {}) {
     try {
       checkActive(controller.signal);
       // the shared asset store (public/js/assets.js) keeps its Spine cache across remounts (next match, reconnect)
-      const am = await withTimeout(import('../assets.js'), LOAD_TIMEOUT_MS, 'asset store import', controller.signal).catch(() => {
+      const engine = withTimeout(import('../render/app.js'), LOAD_TIMEOUT_MS, 'render engine import', controller.signal);
+      const assetStore = withTimeout(import('../assets.js'), LOAD_TIMEOUT_MS, 'asset store import', controller.signal).catch(() => {
         checkActive(controller.signal);
         return null;
       });
+      const [mod, am] = await Promise.all([engine, assetStore]);
       checkActive(controller.signal);
       if (am?.assets && typeof am.assets.ready === 'function') {
         opts.assets = am.assets;
         seedAssets(am.assets);
       }
-      const mod = await withTimeout(import('../render/app.js'), LOAD_TIMEOUT_MS, 'render engine import', controller.signal);
-      checkActive(controller.signal);
       if (typeof mod?.createFieldView !== 'function') throw new Error('createFieldView missing');
       // A factory that ignores cancellation still belongs to this attempt when it eventually returns.
-      const pending = Promise.resolve(mod.createFieldView(host, { ...opts, signal: controller.signal })).then((view) => {
+      const pending = Promise.resolve(mod.createFieldView(host, { ...opts, signal: controller.signal, onRenderFailure })).then((view) => {
         if (controller.signal.aborted) dispose(view); else engineView = view;
         return view;
       });
@@ -257,6 +274,7 @@ export async function mountFieldView(host, { signal } = {}) {
       if (missing.length) throw new Error(`view lacks ${missing.join(', ')}`);
       return guardView(view, 'engine');
     } catch (err) {
+      fallbackReason = err?.name === 'TimeoutError' ? 'timeout' : 'error';
       controller.abort();
       dispose(engineView);
       checkActive(signal);
@@ -266,7 +284,7 @@ export async function mountFieldView(host, { signal } = {}) {
     }
   }
   checkActive(signal);
-  return guardView(createFallbackView(host, { ...opts, assets: data.get('assets') }), 'fallback');
+  return Object.assign(fallback || guardView(createFallbackView(host, { ...opts, assets: data.get('assets') }), 'fallback'), { fallbackReason });
 }
 
 /**
@@ -277,54 +295,75 @@ export function useFieldView(hostRef) {
   const [state, setState] = useState({ view: null, kind: 'loading' });
   const [attempt, setAttempt] = useState(0);
   const retries = useRef(0);
+  const automaticRetries = useRef(0);
   const viewRef = useRef(null);
+  useEffect(() => () => {
+    if (globalThis.__SP_VIEW__ === viewRef.current) globalThis.__SP_VIEW__ = null;
+    viewRef.current?.destroy();
+    viewRef.current = null;
+  }, []);
   useEffect(() => {
     let dead = false, retrying = false;
+    let retryTimer = null;
     const host = hostRef.current;
     if (!host) return undefined;
-    setState({ view: null, kind: 'loading' });
     const controller = new AbortController();
-      mountFieldView(host, { signal: controller.signal }).then((view) => {
-        if (dead) { view.destroy(); return; }
-        viewRef.current = view;
-        if (view.kind === 'engine') retries.current = 0;
-        // 设置「显示其他玩家的皮肤」 (docs/SKINS.md) needs to know which pieces are this page's own: the identity is on the
-        // app store (`me.playerId`, set by welcome), so the view is told it rather than resolving it per frame. Told
-        // before the first board arrives — the mount waits for `enterBattle`/`setPrep`, which the game screen calls after.
-        view.setMe?.(store.get().me?.playerId || null);
-        view.setSkins?.(store.get().match?.public?.players);
-        globalThis.__SP_VIEW__ = view; // dev / E2E introspection (view.raw.stats?.())
-        setState({ view, kind: view.kind });
-      }, (err) => { if (!dead && !controller.signal.aborted) console.error('[field] mount failed', err); });
+    const retry = (automatic) => {
+      const budget = automatic ? automaticRetries : retries;
+      const limit = automatic ? RECOVERY_DELAYS_MS.length : EVENT_RETRY_LIMIT;
+      if (dead || retrying || viewRef.current?.kind !== 'fallback' || renderPref() === 'fallback'
+        || viewRef.current.fallbackReason === 'runtime'
+        || document.visibilityState !== 'visible' || globalThis.navigator?.onLine === false || budget.current >= limit) return;
+      retrying = true; budget.current++; setAttempt((n) => n + 1);
+    };
+    const onRetry = () => retry(false);
+    const publish = (view) => {
+      if (dead) { view.destroy(); return; }
+      if (viewRef.current && viewRef.current !== view) viewRef.current.destroy();
+      viewRef.current = view;
+      if (view.kind === 'engine') { retries.current = 0; automaticRetries.current = 0; }
+      // 设置「显示其他玩家的皮肤」 needs to know which pieces are this page's own: the identity is on the
+      // app store (`me.playerId`, set by welcome), so the view is told it rather than resolving it per frame. Told
+      // before the first board arrives — the mount waits for `enterBattle`/`setPrep`, which the game screen calls after.
+      view.setMe?.(store.get().me?.playerId || null);
+      view.setSkins?.(store.get().match?.public?.players);
+      globalThis.__SP_VIEW__ = view; // dev / E2E introspection (view.raw.stats?.())
+      setState({ view, kind: view.kind });
+      // A page reopened directly into a match has no pre-game time to warm its renderer. The shared imports/Pixi
+      // download can finish after the first 12 s timeout: recover without requiring a tab switch or window restore.
+      if (view.kind === 'fallback' && view.fallbackReason === 'timeout' && renderPref() !== 'fallback'
+        && automaticRetries.current < RECOVERY_DELAYS_MS.length) {
+        retryTimer = setTimeout(() => retry(true), RECOVERY_DELAYS_MS[automaticRetries.current]);
+      }
+    };
+    const mountFailed = (err) => { if (!dead && !controller.signal.aborted) console.error('[field] mount failed', err); };
+    const onRenderFailure = () => {
+      if (dead || viewRef.current?.kind !== 'engine') return;
+      // The match screen binds the replacement to its current prep state or battle feed. Keep the same session.
+      void mountFieldView(host, { signal: controller.signal, runtimeFallback: true }).then(publish, mountFailed);
+    };
+    void mountFieldView(host, { signal: controller.signal, onRenderFailure,
+      fallback: viewRef.current?.kind === 'fallback' ? viewRef.current : undefined }).then(publish, mountFailed);
     const unsub = settingsStore.subscribe((s) => viewRef.current?.setSettings?.(s));
-    // room.skins is accepted in every phase: update the current field without restarting its battle runner.
+    // the page's player may be named late (welcome): the field re-decides whose skins are "other"
     const unsubSkins = store.subscribe((s, prev) => {
       if (s.me?.playerId !== prev.me?.playerId) viewRef.current?.setMe?.(s.me?.playerId || null);
-      if (s.match?.public?.players !== prev.match?.public?.players) viewRef.current?.setSkins?.(s.match?.public?.players);
     });
     const onResize = () => viewRef.current?.resize();
-    // A temporary network/vendor failure must not pin this mounted match to fallback forever. Retry on a useful
-    // user event, at most twice in succession; the effect cleanup disposes the old view before creating its successor.
-    const onRetry = () => {
-      if (dead || retrying || viewRef.current?.kind !== 'fallback' || renderPref() === 'fallback'
-        || document.visibilityState !== 'visible' || globalThis.navigator?.onLine === false || retries.current >= 2) return;
-      retrying = true; retries.current++; setAttempt((n) => n + 1);
-    };
+    // Events can retry sooner than the timer, but never race it into duplicate mounts. Automatic failures must not
+    // consume the two existing user-event retries before a long outage ends or the player returns to the tab.
     window.addEventListener('resize', onResize);
     window.addEventListener('online', onRetry);
     document.addEventListener('visibilitychange', onRetry);
     return () => {
       dead = true;
+      if (retryTimer !== null) clearTimeout(retryTimer);
       controller.abort();
       unsub();
       unsubSkins();
       window.removeEventListener('resize', onResize);
       window.removeEventListener('online', onRetry);
       document.removeEventListener('visibilitychange', onRetry);
-      // the dev hook must not keep the destroyed view — and through its host the whole detached match screen — alive
-      if (viewRef.current && globalThis.__SP_VIEW__ === viewRef.current) globalThis.__SP_VIEW__ = null;
-      viewRef.current?.destroy();
-      viewRef.current = null;
     };
   }, [attempt]);
   return state;

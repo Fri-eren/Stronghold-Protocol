@@ -331,7 +331,11 @@ test('audit: every WALK leg of every wave template (normal / 联防 / boss / hid
   assert.ok(n > 200, `${n} legs audited (${extra} unavoidable non-blockable crossings)`);
   // (16 with D5's official diagonals alone; 战场#08's 深水区 is non-blockable since player report #3 after 0.1.0, so on its
   // boss field the two +2 detours around the arena floor cross the water as well and are no longer exceptions)
-  assert.equal(accepted.length, 14, `accepted boss-arena exceptions (update the count only after reviewing a new one):\n${accepted.join('\n')}`);
+  // 2026-12-10（+4 → 18，逐条复核）：首领路线落点拟合（tools/repair-boss-route-fit.mjs）把 h07_02 的等待点挪到 (4,9) / (4,11)、
+  // h08_01 的两只手挪到 (3,9) / (3,11)，新增的腿全部落在本条规则已经接受的范围里 —— 终点在首领战场中央地面（行 3–5 × 列 9–11）
+  // 或紧邻它，绕开那间房要多走 2 格以上。逐条核对过新增项：h07_02 (2,10)→(4,11) / (2,10)→(4,9)、h08_01 (3,11)→(1,3) /
+  // (3,9)→(1,3) 以及它们与既有腿合并后落在同一键上的条目，跨过的都只有 3,9 / 3,10 / 3,11 / 4,9 / 4,11 这些中央房间格。
+  assert.equal(accepted.length, 18, `accepted boss-arena exceptions (update the count only after reviewing a new one):\n${accepted.join('\n')}`);
 });
 
 // ---------------------------------------------------------------------------------------------------------------

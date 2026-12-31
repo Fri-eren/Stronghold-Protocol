@@ -16,7 +16,7 @@
 //   onBattleStart onBattleResult onChoicePick onEquip onArt onDestroy onLayers onActiveBonds
 // (onActiveBonds: the set of active bonds changed — PlayerState.recompute, player/round.js _reportActiveBonds.)
 // Garrisons fire only on the hook of their eventType (SERVER_GAIN→onGain of the gained piece, SERVER_PREP_START→
-// onRoundStart, SERVER_PREP_FIN→onPrepEnd, SERVER_CHESS_SOLD→onSold of the sold piece, SERVER_PRICE→onPrice of the
+// onPrepStart — 「进入休整期时」, after a 机变 draft (DESIGN §35.53; the strategies' grants §35.24) —, SERVER_PREP_FIN→onPrepEnd, SERVER_CHESS_SOLD→onSold of the sold piece, SERVER_PRICE→onPrice of the
 // slot's chess, SERVER_REFRESH_SHOP→onRefresh); the dispatcher calls `handler[hook] ?? handler.run`. A handler may
 // widen that per garrison with `garrisonHooks(garrison) → hook[]` (e.g. "<进入休整期时><休整期结束时>"). Owned-piece
 // garrisons fire for board pieces, and for hand pieces unless bbStr.conditionkey is 'character_target_inboard'. A
@@ -39,10 +39,9 @@
 // An eliminated player gets no dispatch, except the persistent effects whose handler sets `afterElimination: true`
 // (onRoundStart, EffectDispatcher.dispatchEliminated: 信标's gift — GitHub #86).
 
-import { dispatchOperatorTraits, operatorTraitHandler } from './operatorTraits.js';
 import { itemKey } from './gamedata.js';
 import { boardOrder, parseKey, tileKey } from './board.js';
-import { pieceBonds as bondsOfPiece } from './bondsMeta.js';
+import { computeBonds, pieceBonds as bondsOfPiece, effectiveBondEffectKey } from './bondsMeta.js';
 import { charge } from '../sim/content/dsl/budget.js';
 import { registerExtensionMeta, extensionMetaOwner } from '../sim/content/extensions.js';
 import { registerAllMeta } from '../sim/content/index.js';
@@ -50,6 +49,7 @@ import { registerBuiltins } from './builtinMeta.js';
 import { msg, dn } from '../../shared/i18n.js';
 import { onGiftTicker } from './botEmotes.js';
 import { previewContext } from './preview.js';
+import { deriveSeed } from '../sim/rng.js';
 
 export const HOOKS = Object.freeze([
   'onRoundStart', 'onIncome', 'onPrepStart', 'onPrepEnd', 'onGain', 'onSold', 'onRefresh', 'onPrice', 'onBuy',
@@ -62,8 +62,9 @@ const HANDLER_EXTRAS = new Set(['run', 'garrisonHooks']);
 /** Garrison eventType → dispatcher hook. */
 export const GARRISON_HOOK = Object.freeze({
   SERVER_GAIN: 'onGain',
-  SERVER_PREP_START: 'onRoundStart',
+  SERVER_PREP_START: 'onPrepStart',   // 「进入休整期时」: PREP opens, after the 机变 draft (DESIGN §35.53; was onRoundStart)
   SERVER_PREP_FIN: 'onPrepEnd',
+  SERVER_BATTLE_FIN: 'onBattleResult',
   SERVER_CHESS_SOLD: 'onSold',
   SERVER_PRICE: 'onPrice',
   SERVER_REFRESH_SHOP: 'onRefresh',
@@ -71,11 +72,32 @@ export const GARRISON_HOOK = Object.freeze({
 
 const KEY_RE = /^(garrison|band|bond|item|choice|effect|global):[A-Za-z0-9_\-.:#]+$/;
 export const MAX_DEPTH = 6;
+/** Shared answer of _hookKindsFor for a hook nothing implements (never mutated). */
+const EMPTY_KINDS = new Set();
 
 export class MetaRegistry {
   constructor() {
     /** @type {Map<string, object>} */
     this._h = new Map();
+    this._globals = new Map();
+    /** The global handlers as [key, handler] pairs, rebuilt on registration (globals() hands this out read-only). */
+    this._globalsList = [];
+    /**
+     * key prefix ('bond', 'item', 'garrison' …) → (id → handler). The dispatcher runs on every player action, view
+     * build and bot decision, so it looks a handler up by kind and id instead of building a `kind:id` key string for
+     * every candidate (the string hash dominated its profile).
+     * @type {Map<string, Map<string, object>>}
+     */
+    this._byPrefix = new Map();
+    /**
+     * hook → Set of handler kinds that implement it, rebuilt lazily after a registration change. Letting the
+     * dispatcher skip a whole walk (the 23 bonds, the equipped items, the persistent effects) when no handler of that
+     * kind implements the hook — the answer is identical, only the work is not done.
+     * @type {Map<string, Set<string>> | null}
+     */
+    this._hookKinds = null;
+    /** A garrison handler with a bare `run` (dispatch's fallback) makes every hook reachable for garrisons. */
+    this._garrisonRun = false;
     /** registration problems that do not throw (unknown hook names — usually a typo) */
     this.warnings = [];
   }
@@ -95,13 +117,92 @@ export class MetaRegistry {
       }
     }
     this._h.set(key, h);
+    const colon = key.indexOf(':');
+    const kind = key.slice(0, colon);
+    let byKind = this._byPrefix.get(kind);
+    if (!byKind) this._byPrefix.set(kind, (byKind = new Map()));
+    byKind.set(key.slice(colon + 1), h);
+    this._hookKinds = null;
+    if (kind === 'global') {
+      this._globals.set(key, h);
+      this._globalsList = [...this._globals];
+    }
     return this;
   }
 
-  unregister(key) { return this._h.delete(key); }
+  unregister(key) {
+    if (typeof key === 'string') {
+      const colon = key.indexOf(':');
+      if (colon > 0) {
+        const kind = key.slice(0, colon);
+        const byKind = this._byPrefix.get(kind);
+        if (byKind) {
+          byKind.delete(key.slice(colon + 1));
+          if (!byKind.size) this._byPrefix.delete(kind);
+        }
+      }
+      if (key.startsWith('global:')) {
+        this._globals.delete(key);
+        this._globalsList = [...this._globals];
+      }
+    }
+    this._hookKinds = null;
+    return this._h.delete(key);
+  }
   get(key) { return this._h.get(key) ?? null; }
   has(key) { return this._h.has(key); }
   keys() { return [...this._h.keys()]; }
+
+  /** The handler registered under `${kind}:${id}` without building that string (get() with the same answer). */
+  handler(kind, id) {
+    const byKind = this._byPrefix.get(kind);
+    return (byKind && byKind.get(id)) || null;
+  }
+
+  /**
+   * Does any handler of `kind` implement `hook`? A false answer lets the dispatcher skip a whole walk (the bonds,
+   * the equipped items, the persistent effects) — the answer is the same one `_call` would reach, only the work is
+   * not done. A garrison handler may carry a bare `run` instead of the hook (dispatch's fallback), so one such
+   * handler makes every hook reachable for garrisons.
+   */
+  hasHook(kind, hook) {
+    const byHook = this._hookKindsFor(hook); // rebuilds the index (and _garrisonRun) after a registration change
+    if (kind === 'garrison' && this._garrisonRun) return true;
+    return byHook.has(kind);
+  }
+
+  /** @returns {Set<string>} the kinds that implement `hook` (empty when none), rebuilt after a registration change. */
+  _hookKindsFor(hook) {
+    if (!this._hookKinds) {
+      const byHook = new Map();
+      const add = (name, kind) => {
+        let set = byHook.get(name);
+        if (!set) byHook.set(name, (set = new Set()));
+        set.add(kind);
+      };
+      let garrisonRun = false;
+      for (const [key, h] of this._h) {
+        const colon = key.indexOf(':');
+        const kind = colon > 0 ? key.slice(0, colon) : key;
+        // Every function member is a hook to _call, whatever its name (content may dispatch its own), except the
+        // two non-hook extras it also looks for. A method on the prototype of a class-instance handler counts too.
+        const scan = (obj) => {
+          // getOwnPropertyNames: a class's methods are non-enumerable, and a class-instance handler is legal here.
+          for (const name of Object.getOwnPropertyNames(obj)) {
+            if (name === 'run' || name === 'garrisonHooks' || name === 'constructor' || typeof obj[name] !== 'function') continue;
+            add(name, kind);
+          }
+        };
+        scan(h);
+        const proto = Object.getPrototypeOf(h);
+        if (proto && proto !== Object.prototype) scan(proto);
+        if (kind === 'garrison' && typeof h.run === 'function') garrisonRun = true;
+      }
+      this._hookKinds = byHook;
+      this._garrisonRun = garrisonRun;
+    }
+    return this._hookKinds.get(hook) || EMPTY_KINDS;
+  }
 
   // sugar
   garrison(effectKey, h) { return this.register(`garrison:${effectKey}`, h); }
@@ -113,10 +214,15 @@ export class MetaRegistry {
   global(name, h) { return this.register(`global:${name}`, h); }
 
   globals() {
-    const out = [];
-    for (const [k, h] of this._h) if (k.startsWith('global:')) out.push([k, h]);
-    return out;
+    // Snapshot only global handlers; registration during dispatch takes effect on the next call.
+    return [...this._globalsList];
   }
+
+  /**
+   * The global handlers as [key, handler] pairs, without the per-call copy — the dispatcher's read-only view
+   * (register/replace/unregister rebuild the list, so an in-flight iteration keeps the set it started with).
+   */
+  globalPairs() { return this._globalsList; }
 }
 
 let defaultRegistry = null;
@@ -246,40 +352,52 @@ export class EffectDispatcher {
       // 0. onPrice: the priced chess's own 特质 first — 购买价格为N defines the price every other modifier acts on
       if (hook === 'onPrice') this._garrisons(ps, hook, ev);
       // 1. globals
-      for (const [key, h] of reg.globals()) this._call(ps, key, h, hook, { kind: 'global', key }, ev);
+      if (reg.hasHook('global', hook)) {
+        for (const [key, h] of reg.globalPairs()) this._call(ps, key, h, hook, { kind: 'global', key }, ev);
+      }
       // 2. band
-      if (ps.bandId) {
-        const key = `band:${ps.bandId}`;
-        const h = reg.get(key) ?? reg.get(`band:${this.m.gd.band(ps.bandId)?.effectRef}`);
-        if (h) this._call(ps, key, h, hook, { kind: 'band', key, bandId: ps.bandId, band: this.m.gd.band(ps.bandId) }, ev);
+      const bandId = ps.effectBandId();
+      if (bandId) {
+        const band = this.m.gd.band(bandId);
+        const key = `band:${bandId}`;
+        const h = reg.get(key) ?? reg.get(`band:${band?.effectRef}`);
+        if (h) this._call(ps, key, h, hook, { kind: 'band', key, bandId, band }, ev);
       }
-      // 3. bonds
-      for (const bondId of this.m.gd.bondIds) {
-        const key = `bond:${bondId}`;
-        const h = reg.get(key);
-        if (h) this._call(ps, key, h, hook, { kind: 'bond', key, bondId, bond: ps.bonds[bondId] ?? null }, ev);
+      // 3. bonds (looked up by id: no key string for a bond that has no handler, no walk when none has this hook)
+      if (reg.hasHook('bond', hook)) {
+        for (const bondId of this.m.gd.bondIds) {
+          const h = reg.handler('bond', bondId);
+          if (h) this._call(ps, `bond:${bondId}`, h, hook, { kind: 'bond', key: `bond:${bondId}`, bondId, bond: ps.bonds[bondId] ?? null }, ev);
+        }
       }
-      dispatchOperatorTraits(this, ps, hook, ev);
       // 4. garrisons (onPrice: already run as step 0)
       if (hook !== 'onPrice') this._garrisons(ps, hook, ev, refreshed);
       // 5. equipped items (not for the item-specific hooks): every [holder, item] pair of the owned chess, taken before
       // the first item runs; each runs only while still equipped on its still-owned holder — handlers move / destroy
       // pieces (header). Taking the pairs per holder as the walk reached it ran an item equipped meanwhile onto a later
       // holder, and twice an item moved from a holder already walked to a later one.
-      if (hook !== 'onEquip' && hook !== 'onArt' && hook !== 'onDestroy') {
+      if (hook !== 'onEquip' && hook !== 'onArt' && hook !== 'onDestroy' && reg.hasHook('item', hook)) {
         const pairs = [];
         for (const holder of ownedChess(ps)) for (const it of holder.items || []) pairs.push([holder, it]);
         for (const [holder, it] of pairs) {
-          const key = `item:${itemKey(this.m.gd.item(it.id)?.effectRef ?? it.id)}`;
-          const h = reg.get(key);
-          if (h && stillEquipped(ps, holder, it)) this._call(ps, key, h, hook, { kind: 'item', key, piece: it, holder, item: this.m.gd.item(it.id) }, ev);
+          const id = itemKey(this.m.gd.item(it.id)?.effectRef ?? it.id);
+          const h = reg.handler('item', id);
+          if (h && stillEquipped(ps, holder, it)) {
+            const key = `item:${id}`;
+            this._call(ps, key, h, hook, { kind: 'item', key, piece: it, holder, item: this.m.gd.item(it.id) }, ev);
+          }
         }
       }
       // 6. persistent effects
-      for (const ref of ps.effects.slice()) {
-        if (!ref || typeof ref.key !== 'string' || ref.key === skipKey) continue;
-        const h = reg.get(ref.key);
-        if (h) this._call(ps, ref.key, h, hook, { kind: 'effect', key: ref.key, ref }, ev);
+      // An EffectRef may carry a `choice:<effectId>` key (a tactic card's own ref: choices.js TACTIC re-evaluates its bench
+      // condition at every prep end through the ref's dispatch), so a `choice:` handler implementing the hook must not be
+      // skipped by this short-circuit. The walk itself still matches the exact ref key.
+      if (ps.effects.length && (reg.hasHook('effect', hook) || reg.hasHook('choice', hook))) {
+        for (const ref of ps.effects.slice()) {
+          if (!ref || typeof ref.key !== 'string' || ref.key === skipKey) continue;
+          const h = reg.get(ref.key);
+          if (h) this._call(ps, ref.key, h, hook, { kind: 'effect', key: ref.key, ref }, ev);
+        }
       }
     } finally {
       if (deferItems) ps._deferItemMerge--;
@@ -308,6 +426,17 @@ export class EffectDispatcher {
     return ev;
   }
 
+  /** Whether garrison handler `h` runs `hook` for garrison `g` — _garrisonHooks(h, g).includes(hook) without the array. */
+  _runsGarrisonOn(h, g, hook) {
+    if (typeof h.garrisonHooks === 'function') {
+      try {
+        const list = h.garrisonHooks(g);
+        if (Array.isArray(list) && list.length) return list.includes(hook);
+      } catch (e) { this._report(`garrison:${g.effectKey}`, 'garrisonHooks', e); }
+    }
+    return GARRISON_HOOK[g.eventType] === hook;
+  }
+
   /** Hooks a garrison handler runs on: its eventType's hook, or what `handler.garrisonHooks(garrison)` returns. */
   _garrisonHooks(h, g) {
     if (typeof h.garrisonHooks === 'function') {
@@ -327,6 +456,7 @@ export class EffectDispatcher {
    * meanwhile does not run, nor one that left otherwise (sold, moved to the 临时整备区).
    */
   _garrisons(ps, hook, ev, refreshed = null) {
+    if (!this.registry.hasHook('garrison', hook)) return;
     const gd = ps.gd || this.m.gd;
     const run = (piece, where) => {
       const rec = gd.chess(piece.id);
@@ -334,11 +464,11 @@ export class EffectDispatcher {
       for (const gid of rec.garrisonIds) {
         const g = gd.garrison(gid);
         if (!g) continue;
-        const key = `garrison:${g.effectKey}`;
-        const h = this.registry.get(key);
-        if (!h || !this._garrisonHooks(h, g).includes(hook)) continue;
+        const h = this.registry.handler('garrison', g.effectKey);
+        if (!h || !this._runsGarrisonOn(h, g, hook)) continue;
         if (where === 'hand' && g.bbStr && g.bbStr.conditionkey === 'character_target_inboard') continue;
         const repeat = hook === 'onGain' ? this.investRepeat(ps) : 1;
+        const key = `garrison:${g.effectKey}`;
         this._call(ps, key, h, hook, { kind: 'garrison', key, piece, garrisonId: gid, garrison: g, bb: g.bb || {}, bbStr: g.bbStr || {}, where }, ev, repeat);
       }
     };
@@ -350,7 +480,7 @@ export class EffectDispatcher {
       if (ev && ev.slot && ev.slot.kind === 'chess') run({ uid: 0, kind: 'chess', id: ev.slot.id, items: [] }, 'shop');
       return;
     }
-    if (hook !== 'onRoundStart' && hook !== 'onPrepEnd' && hook !== 'onRefresh') return;
+    if (hook !== 'onPrepStart' && hook !== 'onRoundStart' && hook !== 'onPrepEnd' && hook !== 'onRefresh' && hook !== 'onBattleResult') return;
     if (refreshed) {
       for (const { piece, area } of refreshed) {
         const loc = ps.find(piece.uid);
@@ -381,8 +511,7 @@ export class EffectDispatcher {
         const g = gd.garrison(gid);
         if (!g || g.eventType !== eventType) continue;
         const key = `garrison:${g.effectKey}`;
-        const h = g.operatorTrait && eventType === 'SERVER_GAIN'
-          ? operatorTraitHandler(g.operatorTrait, hook) : this.registry.get(key);
+        const h = this.registry.get(key);
         if (!h) continue;
         const ev = hook === 'onGain' ? { piece: self, kind: 'chess', source: 'trigger' }
           : hook === 'onSold' ? { piece: self, gain: 0 }
@@ -498,6 +627,7 @@ export function makeCtx(m, ps, source, hook, ev = null, preview = null) {
   // The roll helpers only read pools/data; shadow their RNG receiver without replacing the live match stream.
   const rolls = preview ? Object.assign(Object.create(m), { rngMeta: rng }) : m;
   const view = (p) => (p ? ps.pieceView(p) : null);
+  let saleBonds;
   // the piece whose per-round counters a handler reads: an owned one, or the handler's own source copy that a merge
   // consumed during this refresh dispatch — it still witnessed the refresh (EffectDispatcher._garrisons, GitHub #627)
   const counted = (uid) => {
@@ -518,22 +648,44 @@ export function makeCtx(m, ps, source, hook, ev = null, preview = null) {
     difficulty: m.difficulty,
     isSolo: m.isSolo,
     isCoop: !m.isSolo,
+    /** 「鸭爵重复生效」: true only for a 5+ seat co-op room that opted in (band meta duckGlobal). */
+    duckStack: () => m.duckStack === true,
     data: gd.raw,
     gd,
     rng,
+    /**
+     * A uint32 derived from the match seed and `salt`: the same for every player, dispatch and preview, consuming no
+     * stream — for a draw that every player of a round must share (鸭爵's swaps, GitHub #839: createRng(seedFor(…))).
+     */
+    seedFor: (salt) => deriveSeed(m.seed, `meta:${String(salt)}`),
     log: (msg) => m.log.info?.(`[meta ${m.roomCode}] ${ps.playerId}: ${msg}`),
 
     // ---- reads
     funds: () => ps.funds,
     lp: () => ps.lp,
     alive: () => ps.alive,
-    bandId: () => ps.bandId,
+    bandId: () => ps.effectBandId(),
     teamMedicGranted: () => m.teamMedicGranted(),
     shopLevel: () => ps.shop.level,
+    offerCommandReplacement: count => ps.offerCommandReplacement(count),
+    refreshMainBondShop: bondId => {
+      ps.rollShop();
+      for (let i = 0; i < ps.shop.slots.length; i++) {
+        if (ps.shop.slots[i]?.kind !== 'chess') continue;
+        const id = ps.pool.roll(rng, { maxTier: ps.shop.level, extra: ps.diyRollEntries(), filter: id => (gd.chess(id)?.bonds || gd.chess(id)?.bondIds || []).includes(bondId) });
+        if (id) ps.shop.slots[i] = { kind: 'chess', id, basePrice: gd.chessPrice(id), sold: false, frozen: false };
+      }
+      m.dispatch(ps, 'onRefresh', { free: true, special: true, slots: ps.shop.slots, price: 0 });
+      ps.dirty();
+    },
     bond: (id) => (ps.bonds[id] ? { ...ps.bonds[id] } : null),
     bonds: () => Object.fromEntries(Object.entries(ps.bonds).map(([k, v]) => [k, { ...v }])),
     bondActive: (id) => !!(ps.bonds[id] && ps.bonds[id].active),
-    bondCount: (id) => (ps.bonds[id] ? ps.bonds[id].count : 0),
+    bondCount: (id) => {
+      // A board sale has already removed the piece when the trait runs, but recompute follows the payout.
+      const bonds = ev?.fromBoard && hook === 'onSold' ? (saleBonds ??= computeBonds(gd, ps)) : ps.bonds;
+      return bonds[id]?.count ?? 0;
+    },
     layers: (id) => ps.layers[id] || 0,
     board: () => boardOrder(ps.board).map(({ r, c, piece }) => ps.pieceView(piece, [r, c])),
     hand: () => ps.hand.map(view),
@@ -553,11 +705,7 @@ export function makeCtx(m, ps, source, hook, ev = null, preview = null) {
     pieceAt: (row, col) => { const p = Number.isInteger(row) && Number.isInteger(col) ? ps.board.get(tileKey(row, col)) : null; return p ? ps.pieceView(p, [row, col]) : null; },
     chessRecord: (id) => gd.chess(id),
     /** Bonds a chess piece counts for: its own + those granted by 变形同构体 pairings. */
-    pieceBonds: (uid, fallbackPiece = null) => {
-      const piece = ps.find(uid)?.piece || (source?.piece?.uid === uid ? source.piece : null)
-        || (fallbackPiece?.uid === uid ? fallbackPiece : null);
-      return piece?.kind === 'chess' ? bondsOfPiece(gd, piece, ps.m?.rules) : [];
-    },
+    pieceBonds: (uid) => { const l = ps.find(uid); return l && l.piece.kind === 'chess' ? bondsOfPiece(gd, l.piece) : []; },
     /** 特质 of a chess piece: [{ garrisonId, effectKey, eventType, bb, bbStr, desc }]. */
     garrisonsOf: (uid) => {
       const l = ps.find(uid);
@@ -571,6 +719,10 @@ export function makeCtx(m, ps, source, hook, ev = null, preview = null) {
     shopSlots: () => ps.shop.slots.map((s) => (s ? { kind: s.kind, id: s.id, basePrice: s.basePrice, sold: !!s.sold, frozen: !!s.frozen } : null)),
 
     // ---- counters (player scope, persistent)
+    sellPrice: (uid) => {
+      const p = counted(uid);
+      return p ? ps.sellPriceOf(p) : 0;
+    },
     counter: (k) => (Number.isFinite(ps.counters[k]) ? ps.counters[k] : 0),
     setCounter: (k, v) => { if (typeof k === 'string' && Number.isFinite(v)) ps.counters[k] = v; return ps.counters[k] ?? 0; },
     incCounter: (k, n = 1) => { if (typeof k !== 'string' || !Number.isFinite(n)) return 0; ps.counters[k] = (Number.isFinite(ps.counters[k]) ? ps.counters[k] : 0) + n; return ps.counters[k]; },
@@ -586,6 +738,30 @@ export function makeCtx(m, ps, source, hook, ev = null, preview = null) {
     grantFreeRefresh: (n = 1) => { const v = finiteInt(n); if (v > 0) { ps.shop.freeRefreshes += v; ps.dirty(); } return ps.shop.freeRefreshes; },
 
     // ---- prices (onPrice only; the same as writing ev.price)
+    /**
+     * A strategy's reduction of the price actually paid for a shop level-up (`gain_bond_cnt_shop_up_discount`): it
+     * accumulates and one level-up spends it (economy.js levelUp), so `shop.upgradePrice` keeps the schedule audit.js
+     * checks. Returns the accumulated reduction.
+     */
+    shopUpgradeDiscount: (n) => {
+      const v = finiteInt(n);
+      if (v > 0) { ps.shop.upgradeDiscount = Math.max(0, (ps.shop.upgradeDiscount || 0) + v); ps.dirty(); }
+      return ps.shop.upgradeDiscount || 0;
+    },
+    clearShopUpgradeDiscount: () => { ps.shop.upgradeDiscount = 0; ps.dirty(); return 0; },
+    /**
+     * A strategy's bond effect replacement (`auto_chess_effect_replace`, third season): `from`/`to` are effect ids
+     * (`bondeffect_yan_2` → `bondeffect_yan`). The battle input carries the effective record, so the sim installs the
+     * other variant for this player (docs/SIM.md §7.2). Idempotent.
+     */
+    replaceBondEffect: (from, to) => {
+      if (typeof from !== 'string' || !from || typeof to !== 'string' || !to) return null;
+      ps.bondEffectOverrides[from] = to;
+      ps.dirty();
+      return to;
+    },
+    /** The effect record this player plays for `bondId`, replacement included. */
+    bondEffectKey: (bondId) => effectiveBondEffectKey(gd, ps.bondEffectOverrides, bondId),
     modifyPrice: (delta) => { if (hook === 'onPrice' && ev && Number.isFinite(delta)) ev.price = Math.max(0, (Number(ev.price) || 0) + delta); return ev ? ev.price : null; },
     setPrice: (v) => { if (hook === 'onPrice' && ev && Number.isFinite(v)) ev.price = Math.max(0, v); return ev ? ev.price : null; },
 
@@ -601,7 +777,7 @@ export function makeCtx(m, ps, source, hook, ev = null, preview = null) {
       const base = gd.baseIdOf(id);
       // "some effects fail when the cap is hit" (research 06 §7): by default a chess of the pool needs a free copy (a
       // 自选 piece: one of the player's own stock — player/diy.js poolOf)
-      const pool = typeof ps.poolOf === 'function' ? ps.poolOf(base) : m.pool;
+      const pool = typeof ps.poolOf === 'function' ? ps.poolOf(base) : ps.pool;
       if (opts.requirePool !== false && pool.has(base) && pool.left(base) < 1) return null;
       const p = ps.acquireChess(id, { source: opts.source || source.key || 'effect', toTemp: !!opts.toTemp, fromPool: opts.fromPool !== false });
       // 「歌蕾蒂娅：获得斯卡蒂」 — every silent grantChess (a 特质, 余 SERVER_MOST_BOND, a band, an item, a choice).
@@ -618,28 +794,39 @@ export function makeCtx(m, ps, source, hook, ev = null, preview = null) {
     },
     grantItem: (itemId, opts = {}) => {
       if (!ps.alive || !gd.item(itemId)) return null;
+      const fixedGift = gd.economy.regulationEquipmentStock === true && opts.requirePool === false
+        && source.garrison?.effectKey === 'SERVER_GAIN_EQUIP' && source.garrison.bbStr?.chess === itemId;
       const p = ps.acquireItem(itemId, {
         source: opts.source || source.key || 'effect',
         toTemp: !!opts.toTemp,
         deferMerge: ps._deferItemMerge > 0,
         requirePool: opts.requirePool !== false,
+        fromPool: !fixedGift,
       });
       return p ? view(p) : null;
     },
     /**
      * Random chess id from the shared pool (copy-weighted) — and the player's own 自选 stock (player/diy.js
-     * diyStockEntries, 0.2.0: 「自选干员放入后模拟中的补给池随机范围也将被相应扩大」). opts: { maxTier, tier, bond, filter(id) };
-     * bonds are read through the player's data view (a slotted slot: its operator's).
+     * diyStockEntries, 0.2.0: 「自选干员放入后模拟中的补给池随机范围也将被相应扩大」). opts: { maxTier, tier, bond, filter(id),
+     * extraIds }; bonds are read through the player's data view (a slotted slot: its operator's).
+     * `extraIds`: further candidates that are in no pool (hidden operators a band / strategy grants — 暴躁铁皮,
+     * 盟约·辅助干员), one nominal copy each so they compete with the pool's copies. A caller that must not let them past a
+     * cap keeps its own level check in `filter` (maxTier still applies to their record tier).
      */
     rollChess: (opts = {}) => {
       const f = (id) => {
         if (opts.bond) { const c = gd.chess(id); if (!c || !Array.isArray(c.bonds) || !c.bonds.includes(opts.bond)) return false; }
         return typeof opts.filter === 'function' ? !!opts.filter(id) : true;
       };
-      const extra = typeof ps.diyStockEntries === 'function' ? ps.diyStockEntries() : null;
-      return m.pool.roll(rng, { maxTier: Number.isInteger(opts.maxTier) ? opts.maxTier : 6, tier: Number.isInteger(opts.tier) ? opts.tier : null, filter: f, extra, ignoreCounts: opts.ignoreCounts === true });
+      let extra = typeof ps.diyStockEntries === 'function' ? ps.diyStockEntries() : null;
+      if (Array.isArray(opts.extraIds) && opts.extraIds.length) {
+        const add = opts.extraIds.map((id) => [id, { left: 1, tier: Number.isInteger(gd.chess(id)?.tier) ? gd.chess(id).tier : 6 }]);
+        extra = extra ? extra.concat(add) : add;
+      }
+      return ps.pool.roll(rng, { maxTier: Number.isInteger(opts.maxTier) ? opts.maxTier : 6, tier: Number.isInteger(opts.tier) ? opts.tier : null, filter: f, extra, ignoreCounts: opts.ignoreCounts === true });
     },
-    rollItem: (opts = {}) => rolls.rollItemId(opts),
+    rollItem: (opts = {}) => rolls.rollItemId({ ...opts, player: ps }),
+    canGainItem: (id) => m.itemPoolFor(ps).canGain(id),
     /**
      * Roll a choices.json pool: equip pools → { kind: 'item', id }; chess pools (items / weighted / shopEligible with
      * tier, minTier, bond, golden) → { kind: 'chess', id, golden } (a pool chess needs a free copy). null when empty.
@@ -647,7 +834,7 @@ export function makeCtx(m, ps, source, hook, ev = null, preview = null) {
     rollPool: (poolId, opts = {}) => rolls.rollPool(poolId, {
       shopLevel: ps.shop.level,
       // a shared-pool draw also takes the player's 自选 stock, its bonds read through the player's view (rollChess)
-      extra: typeof ps.diyStockEntries === 'function' ? ps.diyStockEntries() : null, chessOf: (id) => gd.chess(id),
+      extra: typeof ps.diyStockEntries === 'function' ? ps.diyStockEntries() : null, chessOf: (id) => gd.chess(id), player: ps,
       ...opts,
     }),
     /**
@@ -702,11 +889,23 @@ export function makeCtx(m, ps, source, hook, ev = null, preview = null) {
     offerChess: (ids, opts = {}) => !!ps.pushRewardOffer(opts.source || source.key || 'effect', { ids, tier: opts.tier ?? null, label: opts.label ?? offerLabel(gd, source) }),
     /** Queue a free pick-one offer of items (shop.rewardOffer with slots of kind 'item'). */
     offerItems: (ids, opts = {}) => !!ps.pushItemOffer(ids, { source: opts.source || source.key || 'effect', tier: opts.tier ?? null, label: opts.label ?? offerLabel(gd, source) }),
+    /**
+     * Queue one more 「晋升奖励」-style pick-one (复奏【二重奏】, data/versions/act3autochess-v3_1/bands.json band_bonus,
+     * effectId aceffect_band_76: 「被动效果：每回合首次晋升精锐干员时，获得1次额外的晋升奖励」).
+     * Why this exists: that strategy's record carries no buff key ("buffs": []), so bandMetaHandler() builds no handler for
+     * it and the effect has to be implemented in code — server/sim/content/bands/meta.js's band_bonus handler calls this.
+     * It is the ordinary merge reward again: ids = null makes PlayerState.pushRewardOffer roll a reward tier (调度中心等级 +
+     * rewardOffer().tierOffset, capped at maxTier) with the player's 自选 stock entries, exactly like _mergeChess's own
+     * pushRewardOffer('merge'); the offer queues in ps.offers (the client shows it as a queued shop.rewardOffer). source
+     * stays 'merge' and no label is given, so the shop bar keeps the promotion header (晋升奖励 / PROMOTION) and the
+     * promotion cue — offerLabel is for offers that are NOT a promotion reward (ui/gameLogic/shop.js offerHeader).
+     */
+    offerMergeReward: (opts = {}) => !!ps.pushRewardOffer(opts.source || 'merge', { tier: opts.tier ?? null, label: typeof opts.label === 'string' && opts.label ? opts.label : null }),
     setShopSlot: (i, slot) => {
       if (!Number.isInteger(i) || i < 0 || i >= ps.shop.slots.length) return false;
       if (slot == null) { ps.shop.slots[i] = null; ps.dirty(); return true; }
       const kind = slot.kind === 'item' ? 'item' : 'chess';
-      if (kind === 'chess' ? !gd.chess(slot.id) : !gd.item(slot.id)) return false;
+      if (kind === 'chess' ? (!gd.chess(slot.id) || m.chessExcluded?.(gd.chess(slot.id)) === true) : !gd.item(slot.id)) return false;
       const basePrice = Number.isFinite(slot.price) ? Math.max(0, Math.trunc(slot.price)) : kind === 'chess' ? gd.chessPrice(slot.id) : gd.itemPrice(slot.id);
       ps.shop.slots[i] = { kind, id: slot.id, basePrice, frozen: !!slot.frozen, sold: false };
       ps.dirty();

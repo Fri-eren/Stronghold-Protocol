@@ -6,9 +6,8 @@ const CAMERA_MS = 750;
 export const PEN_CAMERA_MS = 250;
 
 /**
- * The quick zoom between the shop camera and the shop-collapsed prep camera (收起/展开, 准备就绪, and the temporary
- * deploy fold of public issue #602): shorter than the ordinary camera flight — the board should be big to aim on the
- * moment a piece is picked up. [ASSUMED] the duration: no source gives the official timing, tuned to feel snappy
+ * The quick zoom between the shop camera and the shop-collapsed prep camera (收起/展开, 准备就绪): shorter than the
+ * ordinary camera flight. [ASSUMED] the duration: no source gives the official timing, tuned to feel snappy
  * without a visible cut (the pen's pan is 250 ms, a generic flight 750 ms).
  */
 export const FOLD_CAMERA_MS = 350;
@@ -31,14 +30,26 @@ export const LEADER_HIT_STYLE = Object.freeze({ group: 'leaderHit', color: 0xff3
 /** atk projectile kinds whose first id is the previous bounce target (sim ai.js), not the attacker. */
 const CHAIN_KINDS = new Set(['chain', 'chainHeal']);
 
+/**
+ * A dropped piece stays on its slot until the state shows it there (render/app/pendingDrop.js). DROP_PENDING_MS is the
+ * safety net for an answer that never confirms the slot (a rejected drop, a swap that put the piece elsewhere);
+ * DROP_SETTLE_MS is the shorter net once the server answered the drop (`ok`, render/app.js settlePending): the state
+ * that carries it was written to this socket before the reply, so a few frames are enough — a bigger figure only keeps
+ * a wrong slot on screen longer.
+ */
 const DROP_PENDING_MS = 1300;
+const DROP_SETTLE_MS = 400;
 
 /**
- * A dragged unit over no legal target is held with its drawn feet this many tiles below the pointer — the pointer on its
- * body, the model under the finger / mouse (user playtest #4 item 1: as in v2.1; mouse and touch alike); over a legal
- * target it stands on that tile (render/drag.js dragStandTile). An item plate is centred on the pointer.
+ * A dragged unit is held with its drawn feet this many tiles below a finger — the finger on its body, the model under
+ * it (user playtest #4 item 1: as in v2.1) — and DRAG_HOLD_MOUSE_TILES below a mouse or pen, which hides nothing. It is
+ * never snapped to a tile (the free deploy drag, 2026-10-15): it follows the pointer, closing the gap at
+ * DRAG_FOLLOW_RATE per second (1 − e^(−rate·dt) a frame, the same feel at 60 and 120 Hz). An item plate is centred on
+ * the pointer.
  */
 export const DRAG_HOLD_TILES = 0.45;
+export const DRAG_HOLD_MOUSE_TILES = 0.12;
+export const DRAG_FOLLOW_RATE = 22;
 
 /**
  * The round start's replay of the own board (view.replayDeploys, PR #416 by @Cromemadnd): ms between two pieces' Start
@@ -47,4 +58,4 @@ export const DRAG_HOLD_TILES = 0.45;
  */
 export const DEPLOY_REPLAY_MS = 50;
 
-export { CAMERA_MS, BOARD3D_RETRY_MS, BOARD3D_STABLE_MS, RANGE_GROUPS, CHAIN_KINDS, DROP_PENDING_MS };
+export { CAMERA_MS, BOARD3D_RETRY_MS, BOARD3D_STABLE_MS, RANGE_GROUPS, CHAIN_KINDS, DROP_PENDING_MS, DROP_SETTLE_MS };

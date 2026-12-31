@@ -215,10 +215,9 @@ test('S2 “执行” + “监工专员”: deployed at 3 / 8 HP, +1 HP every 6 
     approx(yak.findBuff(`nasti:shield:${u.id}`)?.shield ?? 0, 8 * each, `T${tier}: 8 pulses of ${v.skill.bb['talent@shield_each_hp_rate'] * 100} % of her max HP`, 1e-3);
     assert.equal(h.hooksOf('spGain').filter((c) => c.unit === yak && c.reason === 'device').length, 8, `T${tier}: 8 SP`);
     approx(u.findBuff('nasti:s2shield').shield, u.s.maxHp * sk.bb['attack@nasti_s2[update_shield].shield_max_hp_rate'], `T${tier}: her barrier at the cap`, 1e-3);
-    assert.equal(d.alive, false, `T${tier}: the device spent (8 HP) / left at the end`);
-    assert.equal(st(u).stock, 2, `T${tier}: +1 stock at the end (the device not back yet)`);
-    assert.ok(h.runUntil(() => d.alive, 10), `T${tier}: back after 4 s`);
-    assert.deepEqual([d.hp, st(u).stock], [3, 1]);
+    // the device is spent at the end of S2 and the mode's summon rule brings it back at once (立即: no redeploy-time wait)
+    assert.ok(h.runUntil(() => d.alive, 2), `T${tier}: the device left at the end and is back at once`);
+    assert.equal(st(u).stock, 1, `T${tier}: +1 stock at the end, one spent on the return`);
     // she leaves: every barrier of her S2 goes
     h.b.kill(u, null);
     assert.ok(!yak.findBuff(`nasti:shield:${u.id}`) && !u.findBuff('nasti:s2shield'), `T${tier}: barriers gone with her`);

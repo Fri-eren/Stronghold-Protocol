@@ -14,12 +14,13 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { startServer, parseRange, acceptsGzip, pickEncoding, parseTrustProxy } from '../server/index.js';
 import { loadData, lookup, getChess, getBond, getBand, getMode, getConfig, INDEXED_FILES } from '../server/data.js';
 import * as dataModule from '../server/data.js';
-import { CODE_ALPHABET, BOT_NAMES } from '../server/lobby.js';
+import { CODE_ALPHABET, BOT_NAMES, DEFAULT_DIFFICULTY } from '../server/lobby.js';
 import { sanitizeName, TokenBucket, SessionRegistry, clientAddress, normalizeIp, isLocalIp, limitKeyOf } from '../server/net.js';
 import { StubMatch as Match } from '../server/match/StubMatch.js';
 import { Match as RealMatch } from '../server/match/Match.js';
 import { TestClient } from './helpers/wsClient.js';
 import { ERR, MAX_SEATS, MAX_SPECTATORS, PHASE, EMOTES } from '../shared/constants.js';
+import { DEFAULT_VERSION, VERSIONS } from '../shared/versions.js';
 
 const CODE_RE = new RegExp(`^[${CODE_ALPHABET}]{4}$`);
 const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
@@ -52,9 +53,9 @@ function clientPool(getUrl) {
       return c;
     },
     /** Connect + hello; the client gets `.id` and `.token`. */
-    async player(name, token) {
+    async player(name, token, extra) {
       const c = await this.connect();
-      const w = await c.hello(name, token);
+      const w = await c.hello(name, token, extra);
       c.id = w.playerId;
       c.token = w.token;
       c.welcome = w;
@@ -141,10 +142,7 @@ describe('static http server', () => {
     srv = await startServer({
       port: 0, host: '127.0.0.1', quiet: true,
       publicDir: path.join(tmp, 'public'), dataDir: path.join(tmp, 'data'), sharedDir: path.join(tmp, 'shared'),
-      assetIndex: { delayMs: 0 },
     });
-    // the content hashes of public/assets + public/fonts (the ETags of those files): ready before the first request
-    await srv.assetIndex.whenReady();
   });
 
   after(async () => {
@@ -260,19 +258,25 @@ describe('static http server', () => {
     assert.equal((await httpReq(srv.port, '/js/app.js', { headers: { 'accept-encoding': 'br', 'if-none-match': brEtag } })).status, 304);
     assert.equal((await httpReq(srv.port, '/js/app.js', { headers: { 'accept-encoding': 'gzip', 'if-none-match': brEtag } })).status, 200, 'not the gzip variant');
 
-    // unversioned art/fonts/vendor: cached for a day (files can be rewritten in place by the asset tools); the art and
-    // fonts carry their content hash as ETag (server/http/assetIndex.js), so a rewrite with the same bytes is a 304
+    // unversioned art/fonts/vendor: cached for a day (files can be rewritten in place by the asset tools); the ETag is
+    // size + mtime here — the per-file content hash lives on the CDN (shared/assetCdn.js ?v=) and the whole-release
+    // hashes on the validated /_v/<tag>/ paths below, never in an unversioned URL
     const asset = await httpReq(srv.port, '/assets/img/a.png');
     assert.equal(asset.headers['cache-control'], 'public, max-age=86400');
-    assert.match(asset.headers.etag, /^"[0-9a-f]{16}"$/);
+    assert.match(asset.headers.etag, /^"[0-9a-f]+-[0-9a-f]+"$/);
     const font = await httpReq(srv.port, '/fonts/f.woff2');
     assert.equal(font.headers['cache-control'], 'public, max-age=86400');
     const assetV = await httpReq(srv.port, '/assets/img/a.png?v=abc');
-    assert.match(assetV.headers['cache-control'], /immutable/);
+    assert.equal(assetV.headers['cache-control'], 'public, max-age=86400', 'arbitrary query versions cannot pin bytes for a year');
     const assetRoot = await httpReq(srv.port, '/assets');
     assert.equal(assetRoot.status, 301, 'directory redirect, not cached content');
-    const versioned = await httpReq(srv.port, '/js/app.js?v=123');
+    const tag = JSON.parse((await httpReq(srv.port, '/healthz')).body).build;
+    const versioned = await httpReq(srv.port, `/_v/${tag}/js/app.js`);
     assert.match(versioned.headers['cache-control'], /immutable/);
+    assert.equal(versioned.body.toString(), js);
+    const wrong = await httpReq(srv.port, '/_v/0000000000000000/js/app.js');
+    assert.equal(wrong.status, 404);
+    assert.equal(wrong.headers['cache-control'], 'no-store');
     const html = await httpReq(srv.port, '/index.html?v=1');
     assert.equal(html.headers['cache-control'], 'no-cache');
   });
@@ -539,7 +543,17 @@ describe('websocket lobby', () => {
   const cap = captureLog();
 
   before(async () => {
-    srv = await startServer({ port: 0, host: '127.0.0.1', log: cap.log, MatchClass: Match });
+    // The healthz case below pins the unset default (every official version). Read that, then put the environment back.
+    const saved = ['SP_VERSIONS', 'SP_VERSION_DEFAULT', 'SP_MAX_VERSION_HOSTS'].map((k) => [k, process.env[k]]);
+    for (const [k] of saved) delete process.env[k];
+    try {
+      srv = await startServer({ port: 0, host: '127.0.0.1', log: cap.log, MatchClass: Match });
+    } finally {
+      for (const [k, v] of saved) {
+        if (v === undefined) delete process.env[k];
+        else process.env[k] = v;
+      }
+    }
     pool = clientPool(() => `ws://127.0.0.1:${srv.port}/ws`);
   });
   afterEach(async () => { await pool.closeAll(); });
@@ -597,11 +611,12 @@ describe('websocket lobby', () => {
     }
     await expectError(c, { t: 'room.create', mode: 'pvp', difficulty: 'NORMAL' }, ERR.BAD_MSG);
     await expectError(c, { t: 'room.create', mode: 'coop', difficulty: 'EASY' }, ERR.BAD_MSG);
-    await expectError(c, { t: 'room.create', mode: 'coop' }, ERR.BAD_MSG);
+    await expectError(c, { t: 'room.create', mode: 'coop', difficulty: null }, ERR.BAD_MSG);
+    await expectError(c, { t: 'room.create', difficulty: 'NORMAL' }, ERR.BAD_MSG);
     await expectError(c, { t: 'room.join', code: 'AB CD' }, ERR.BAD_MSG);
     await expectError(c, { t: 'room.join', code: { $gt: '' } }, ERR.BAD_MSG);
     await expectError(c, { t: 'room.ready', ready: 'yes' }, ERR.BAD_MSG);
-    await expectError(c, { t: 'room.removeBot', seat: 9 }, ERR.BAD_MSG);
+    await expectError(c, { t: 'room.removeBot', seat: MAX_SEATS }, ERR.BAD_MSG);
     await expectError(c, { t: 'g.buy', slot: -1 }, ERR.BAD_MSG);
     await expectError(c, { t: 'g.move', uid: 1, to: { area: 'moon' } }, ERR.BAD_MSG);
     await expectError(c, { t: 'ping', c: 'x' }, ERR.BAD_MSG);
@@ -654,21 +669,15 @@ describe('websocket lobby', () => {
     assert.ok(c.isOpen);
   });
 
-  test('flooding far beyond the limit closes the socket (1008)', { timeout: 60000 }, async (t) => {
+  test('flooding far beyond the limit closes the socket (1008)', { timeout: 10000 }, async (t) => {
     const now = Date.now();
     t.mock.method(srv.network, 'now', () => now);
     const c = await pool.player('Flood');
     // Keep one rate window and await replies instead of building a compressed send queue ahead of the close frame.
-    // A slow runner (Windows, Node 24) took more than the client's 2 s default for one of the ~430 round trips, so each
-    // waits up to 10 s; and the drops stop short of the 400 budget so a frame more or less cannot move the boundary.
-    for (let i = 0; i < 39; i++) assert.equal((await c.request({ t: 'ping', c: i }, 10_000)).t, 'pong');
-    for (let i = 0; i < 390; i++) {
-      const r = await c.request({ t: 'ping', c: i }, 10_000);
-      assert.equal(r.t, 'error'); assert.equal(r.code, ERR.RATE);
-    }
-    assert.ok(c.isOpen, '390 drops do not close the socket');
-    // past the budget (400 drops a second) the server closes the socket instead of answering
-    for (let i = 0; i < 40 && c.isOpen; i++) c.send({ t: 'ping', c: 400 + i, rid: null });
+    for (let i = 0; i < 39; i++) assert.equal((await c.request({ t: 'ping', c: i })).t, 'pong');
+    for (let i = 0; i < 400; i++) await expectError(c, { t: 'ping', c: i }, ERR.RATE);
+    assert.ok(c.isOpen, '400 drops do not close the socket');
+    c.send({ t: 'ping', c: 400, rid: null });
     const info = await c.closed;
     assert.equal(info.code, 1008);
     assert.equal(info.reason, 'rate limit');
@@ -681,7 +690,8 @@ describe('websocket lobby', () => {
     assert.equal(st.mode, 'coop');
     assert.equal(st.difficulty, 'HARD');
     assert.equal(st.inMatch, false);
-    assert.equal(st.seats.length, MAX_SEATS);
+    assert.equal(st.seats.length, st.capacity);
+    assert.ok(MAX_SEATS >= st.capacity && st.capacity >= 1);
     assert.deepEqual(st.seats[0], { seat: 0, playerId: host.id, name: 'Host', isBot: false, ready: false, connected: true });
     assert.deepEqual(st.seats.slice(1), [null, null, null]);
 
@@ -721,6 +731,30 @@ describe('websocket lobby', () => {
     // last human leaving disposes the room
     await expectOk(guest, { t: 'room.leave' });
     await expectError(host, { t: 'room.join', code: own.code }, ERR.ROOM_NOT_FOUND);
+  });
+
+  test('room.create without a difficulty: the room starts at the default (终极), the host changes it in the room', async () => {
+    // the event's 联合模拟 creates the room first and its creator changes the difficulty there (research 06 §3.2)
+    const host = await pool.player('Host');
+    const r = await host.request({ t: 'room.create', mode: 'coop' });
+    assert.equal(r.t, 'ok', JSON.stringify(r));
+    const st = await host.waitFor('room.state', (s) => s.hostId === host.id && s.mode === 'coop');
+    assert.equal(st.difficulty, DEFAULT_DIFFICULTY);
+    assert.equal(DEFAULT_DIFFICULTY, 'ABYSS', 'a room created without a difficulty falls back to 终极 (2026-10-30)');
+    const guest = await pool.player('Guest');
+    await joinRoom(guest, st.code);
+    await expectOk(guest, { t: 'room.ready', ready: true });
+    await host.waitFor('room.state', (s) => seatOf(s, guest.id)?.ready === true);
+    await expectError(guest, { t: 'room.setDifficulty', difficulty: 'NORMAL' }, ERR.NOT_HOST);
+    await expectOk(host, { t: 'room.setDifficulty', difficulty: 'NORMAL' });
+    const changed = await guest.waitFor('room.state', (s) => s.difficulty === 'NORMAL');
+    assert.equal(seatOf(changed, guest.id).ready, false, 'the change un-readies the guest');
+    const solo = await pool.player('Solo');
+    assert.equal((await solo.request({ t: 'room.create', mode: 'solo' })).t, 'ok');
+    assert.equal((await solo.waitFor('room.state', (s) => s.hostId === solo.id)).difficulty, DEFAULT_DIFFICULTY);
+    await expectOk(guest, { t: 'room.leave' });
+    await expectOk(host, { t: 'room.leave' });
+    await expectOk(solo, { t: 'room.leave' });
   });
 
   test('room full, solo rooms admit one human and no AI', async () => {
@@ -996,6 +1030,21 @@ describe('websocket lobby', () => {
     await solo.waitFor('room.state', (s) => !s.inMatch && s.mode === 'solo');
   });
 
+  test('room seats share each player’s selected UI theme and update on reconnect', async () => {
+    const host = await pool.player('Host', undefined, { uiTheme: 'initial' });
+    const peer = await pool.player('Peer', undefined, { uiTheme: 'closure' });
+    const room = await createRoom(host);
+    assert.equal(seatOf(room, host.id).uiTheme, 'initial');
+    await joinRoom(peer, room.code);
+    await host.waitFor('room.state', (state) => seatOf(state, peer.id)?.uiTheme === 'closure');
+
+    await peer.close();
+    const resumed = await pool.player('Peer', peer.token, { uiTheme: 'ursus' });
+    assert.equal(resumed.id, peer.id);
+    const updated = await host.waitFor('room.state', (state) => seatOf(state, peer.id)?.uiTheme === 'ursus');
+    assert.equal(seatOf(updated, host.id).uiTheme, 'initial');
+  });
+
   test('reconnect with token in LOBBY restores the seat', async () => {
     const host = await pool.player('Host');
     const st = await createRoom(host);
@@ -1109,7 +1158,7 @@ describe('websocket lobby', () => {
     const clients = [];
     for (let i = 0; i < 5; i++) clients.push(await pool.player(`F${i}`));
     const codes = () => [...srv.lobby.rooms.keys()];
-    const gTypes = ['g.infoReady', 'g.band', 'g.bandSkip', 'g.buy', 'g.refresh', 'g.freeze', 'g.levelUp', 'g.sell', 'g.move', 'g.equip', 'g.unequip', 'g.art', 'g.destroy', 'g.reward', 'g.choice', 'g.ready', 'g.emote', 'g.watch', 'g.autoplay', 'g.leave'];
+    const gTypes = ['g.infoReady', 'g.band', 'g.bandSkip', 'g.buy', 'g.refresh', 'g.freeze', 'g.levelUp', 'g.sell', 'g.move', 'g.equip', 'g.art', 'g.destroy', 'g.reward', 'g.choice', 'g.ready', 'g.emote', 'g.watch', 'g.autoplay', 'g.leave'];
     const junk = [1, -1, 1.5, 'x', '', null, true, [], {}, { area: 'board', row: 1, col: 1 }, 'A'.repeat(70), 2 ** 40];
     const gen = () => {
       const r = rnd();
@@ -1249,6 +1298,11 @@ describe('websocket lobby', () => {
     assert.ok(h.rooms >= 1);
     assert.ok(h.sockets >= 1);
     assert.ok(h.sessions >= 1);
+    assert.deepEqual(h.versions.enabled, VERSIONS.map((v) => v.id), 'nothing set enables every version (DESIGN §35.23.11)');
+    assert.equal(h.versions.default, DEFAULT_VERSION);
+    assert.equal(h.versions.hosts.workers, 0, 'an idle server has forked no version match host');
+    assert.equal(h.versions.hosts.matches, 0);
+    assert.equal(srv.versionHosts.stats().workers, 0);
   });
 });
 
@@ -1692,8 +1746,9 @@ describe('match result replay', () => {
     return { host, guest, st, hostResult };
   }
 
-  /** Frames of a resumed socket in arrival order (types + phase), after welcome. */
-  const order = (c) => c.log.filter((m) => m.t !== 'welcome' && m.t !== 'pong').map((m) => m.t + (m.t === 'm.public' ? `:${m.phase}` : ''));
+  /** Frames of a resumed socket in arrival order (types + phase), after welcome; chat state is ancillary. */
+  const order = (c) => c.log.filter((m) => m.t !== 'welcome' && m.t !== 'pong' && m.t !== 'm.chatState')
+    .map((m) => m.t + (m.t === 'm.public' ? `:${m.phase}` : ''));
 
   for (const unicast of [true, false]) {
     test(`a human disconnected when the match ends gets room.state, the final m.public and m.result on resume (${unicast ? 'per-player' : 'broadcast'} result)`, async () => {
@@ -1765,7 +1820,7 @@ describe('match result replay', () => {
     await back.terminate();
     const again = await pool.connect();
     await again.hello('Guest', guest.token);
-    await again.expectNone(null, (m) => m.t !== 'welcome', 300);
+    await again.expectNone(null, (m) => m.t !== 'welcome' && m.t !== 'm.chatState', 300);
   });
 
   test('real Match: a human who is away when the match finishes gets its m.result on resume', async () => {
@@ -1883,7 +1938,8 @@ describe('per-network limits', () => {
   test('creating a room from your only room does not count the room being left', async () => {
     const B = '203.0.113.99';
     const c = await netPlayer('hopper', B);
-    for (let i = 0; i < 6; i++) await expectOk(c, { t: 'room.create', mode: 'coop', difficulty: 'NORMAL' });
+    for (let i = 0; i < 4; i++) await expectOk(c, { t: 'room.create', mode: 'coop', difficulty: 'NORMAL' });
+    await expectError(c, { t: 'room.create', mode: 'coop', difficulty: 'NORMAL' }, ERR.RATE);
   });
 
   test('per-network socket cap is enforced at upgrade (429); other networks and local peers are unaffected', async () => {
@@ -2188,6 +2244,19 @@ describe('platform units', () => {
     const swept = reg.sweep();
     assert.deepEqual(swept, [c]);
     assert.equal(reg.size, 1);
+  });
+
+  test('SessionRegistry: onlineCount counts live sockets, not reconnectable sessions', () => {
+    const reg = new SessionRegistry({ reconnectWindowMs: 10_000 });
+    const a = reg.create('A');
+    const b = reg.create('B');
+    assert.equal(reg.onlineCount(), 0);
+    a.connected = true;
+    assert.equal(reg.onlineCount(), 1);
+    b.connected = true;
+    assert.equal(reg.onlineCount(), 2);
+    b.connected = false;
+    assert.equal(reg.onlineCount(), 1, 'a session kept for its reconnect window is not online');
   });
 
   test('SessionRegistry: a session may extend (never shorten) its own reconnect window', () => {

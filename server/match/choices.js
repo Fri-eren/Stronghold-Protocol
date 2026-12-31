@@ -99,7 +99,15 @@ export function bountyText(text, c) {
 }
 
 function scheduleFor(gd, round) {
-  const sch = gd.choices.schedule && gd.choices.schedule[gd.modeId];
+  const schedules = gd.choices.schedule || {};
+  // Third-season modes were cloned from these tiers by import-third-modes / restore-third-abyss.
+  // Their newly named modes must keep that draft schedule instead of becoming supply-only.
+  const level = gd.mode?.protocolLevel;
+  const alias = gd.raw.config?.season === 'act3autochess'
+    ? gd.modeId === 'mode_multi_abyss' ? 'mode_multi_hard'
+      : Number.isInteger(level) ? `mode_single_${level <= 8 ? 'normal' : 'hard'}` : null
+    : null;
+  const sch = schedules[gd.modeId] || schedules[alias];
   const r = sch && sch.rounds && sch.rounds[String(round)];
   if (r && typeof r === 'object') return r;
   // fallback: a supply draft
@@ -137,10 +145,10 @@ function itemCard(gd, id) {
  * Build the draft cards for an SP round.
  * @returns {{ family: string, name: string, desc: string, eventId: string|null, cards: object[] } | null}
  */
-export function generateDraft(gd, rng, round, { stageId = null, bondAvailable = null, itemAvailable = null } = {}) {
+export function generateDraft(gd, rng, round, { stageId = null, bondAvailable = null, itemAvailable = null, family: forcedFamily = null } = {}) {
   const sch = scheduleFor(gd, round);
   const fams = Array.isArray(sch.families) && sch.families.length ? sch.families.map((f) => [f.family, f.weight]) : [['supply', 1]];
-  let family = weightedPick(rng, fams) || 'supply';
+  let family = forcedFamily ?? (weightedPick(rng, fams) || 'supply');
   const n = Number.isInteger(sch.cards) && sch.cards > 0 ? Math.min(sch.cards, 6) : formatCount(gd);
   const opts = { stageId, bondAvailable, round, itemAvailable };
   let cards = buildCards(gd, rng, family, n, sch, opts);
@@ -151,6 +159,34 @@ export function generateDraft(gd, rng, round, { stageId = null, bondAvailable = 
   const events = sch.events && Array.isArray(sch.events[family]) ? sch.events[family] : [];
   const eventId = events.length ? events[Math.floor(rng() * events.length)] : null;
   return { family, name: famInfo && famInfo.name ? famInfo.name : FAMILY_NAMES[family] || family, desc: famInfo && famInfo.desc ? famInfo.desc : '', eventId, cards };
+}
+
+/**
+ * Independent 机变 pages for the supplied active fixed pool groups, preserving their order and ids. The whole match
+ * rolls its event family once; each group draws its own six cards with the ordinary rules.
+ * @param {object} gd @param {Function} rng @param {number} round
+ * @param {{ id: number, playerIds: string[] }[]} groups
+ * @param {{ stageId?: string|null, bondAvailable?: ((bondId: string, group: object) => boolean)|null,
+ *   itemAvailable?: ((itemId: string, group: object) => boolean)|null }} [opts]
+ * @returns {{ id: number, family: string, name: string, desc: string, eventId: string|null, cards: object[] }[]}
+ */
+export function generateGroupDrafts(gd, rng, round, groups, { stageId = null, bondAvailable = null, itemAvailable = null } = {}) {
+  if (!groups.length) return [];
+  const sch = scheduleFor(gd, round);
+  const fams = Array.isArray(sch.families) && sch.families.length ? sch.families.map((f) => [f.family, f.weight]) : [['supply', 1]];
+  const family = weightedPick(rng, fams) || 'supply';
+  const drafts = [];
+  for (const group of groups) {
+    const draft = generateDraft(gd, rng, round, {
+      family,
+      stageId,
+      bondAvailable: typeof bondAvailable === 'function' ? (bondId) => bondAvailable(bondId, group) : null,
+      itemAvailable: typeof itemAvailable === 'function' ? (id) => itemAvailable(id, group) : null,
+    });
+    if (!draft) continue;
+    drafts.push({ id: group.id, ...draft });
+  }
+  return drafts;
 }
 
 /** Bond granted by a 驰援 tactic card (effect buff single_special_choice_gain_bond_chess), else null. */
@@ -457,7 +493,7 @@ function applyDefault(m, ps, card) {
       case 'global_special_choice_gain_equip': {
         const gain = Math.min(PLUGIN_GAIN_COUNT_MAX, count);
         for (let i = 0; i < gain; i++) {
-          const id = m.rollItemId({ pool: bs.pool });
+          const id = m.rollItemId({ pool: bs.pool, player: ps });
           if (id) ps.acquireItem(id, { source: 'choice' });
         }
         handled = true;
@@ -493,8 +529,8 @@ function applyDefault(m, ps, card) {
         const gain = Math.min(PLUGIN_GAIN_COUNT_MAX, count);
         for (let i = 0; i < gain; i++) {
           const extra = typeof ps.diyStockEntries === 'function' ? ps.diyStockEntries() : null;
-          const id = m.pool.roll(m.rngMeta, { maxTier: Math.max(1, ps.shop.level), filter: hasBond, extra })
-            || m.pool.roll(m.rngMeta, { maxTier: 6, filter: hasBond, extra });
+          const id = ps.pool.roll(m.rngMeta, { maxTier: Math.max(1, ps.shop.level), filter: hasBond, extra })
+            || ps.pool.roll(m.rngMeta, { maxTier: 6, filter: hasBond, extra });
           if (id) ps.acquireChess(id, { source: 'choice' });
         }
         handled = true;

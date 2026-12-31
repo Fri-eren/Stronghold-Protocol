@@ -66,6 +66,7 @@ export const COLORS = Object.freeze({
   sp: 0x6fd3ff,
   spReady: 0xffe066,
   spActive: 0xffb347,
+  spOverload: 0xff4b3e,   // 过载: the SP bar of a skill in its overdrive half (塔露拉 S3)
   // the ammo bar's yellow cells (b.snap `ammo`) and 伺夜's 狼影 pips (b.snap `wolves`)
   ammo: 0xffd04a,
   wolf: 0xe8f0ff,

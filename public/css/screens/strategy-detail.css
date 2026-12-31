@@ -1,0 +1,22 @@
+/* The opening uses three columns; imported draft skins still target the older five-column layout. */
+.draft.solo-opening--step2 .draft__main { grid-template-columns: 40% minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
+.draft.solo-opening--step2.has-band-detail .draft__main { grid-template-columns: minmax(180px, 23%) minmax(0, 1fr) minmax(260px, 23%); }
+.draft.solo-opening--step2 .draft-order { grid-column: 1; grid-row: 1; height: auto; min-height: 0; align-self: stretch; }
+.draft.solo-opening--step2 .draft-grid { grid-column: 2; grid-row: 1; min-width: 0; min-height: 0; }
+.draft.solo-opening--step2 .draft-detail { grid-column: 3; grid-row: 1; min-width: 0; min-height: 0; overflow-y: auto; }
+.draft.solo-opening--step2:not(.has-band-detail) .draft-detail { display: none; }
+.draft.solo-opening--step2.has-band-detail .draft-detail { display: flex; }
+.draft.solo-opening--step2 .draft-detail__actions { flex: none; margin-top: auto; }
+.draft.solo-opening--step2 .draft-detail__eff { flex: 1 0 auto; overflow: visible; }
+@media (max-width: 1100px) and (min-width: 761px) {
+  .draft.solo-opening--step2.has-band-detail .draft__main { grid-template-columns: 21% minmax(0, 1fr) minmax(240px, 26%); }
+}
+@media (max-width: 760px) {
+  .draft.solo-opening--step2 .draft__main,
+  .draft.solo-opening--step2.has-band-detail .draft__main { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(400px, 1fr); overflow-y: auto; }
+  .draft.solo-opening--step2 .draft-grid { grid-column: 1; grid-row: 2; }
+  .draft.solo-opening--step2 .draft-detail { position: fixed; z-index: 5; right: 12px; top: 110px; bottom: 12px; width: min(320px, 60vw); padding: 16px; background-color: #101d1cf5; }
+  .draft.solo-opening--step2 .draft-detail__art { width: 100px; max-width: 100%; }
+  .draft.solo-opening--step2 .draft-detail__art > .bandicon { width: 100%; }
+  .draft.solo-opening--step2 .draft-detail__desc { font-size: 15px; }
+}

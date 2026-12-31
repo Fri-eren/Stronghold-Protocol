@@ -246,7 +246,7 @@ describe('UnitView: the optional ammo count under the bar (设置「弹药数量
       for (const u of [v, w]) { u.sync(sample({ flags: UF.SKILL, ammo: [13, 14], coins: [3, 10] })); frames(u); }
       assert.equal(v.ammoText, null, 'never built without the setting');
       assert.equal(w.ammoText, null, 'nor with it off');
-      assert.equal(v.hud.children.some((c) => c instanceof fake.P.Text && /\d+\/14/.test(c.text)), false);
+      assert.equal(v.barHud.children.some((c) => c instanceof fake.P.Text && /\d+\/14/.test(c.text)), false);
       const plain = view();
       plain.sync(sample({ coins: [3, 10] }));
       frames(plain);
@@ -371,7 +371,7 @@ describe('UnitView: 伺夜\'s 狼影 pips', () => {
   });
 
   test('the element gauge row moves down below the pips (and below the SP bar when there is one)', () => {
-    const plain = view();
+    const plain = pack();
     plain.sync(sample({ el: 'burn', elFill: 0.4, elUntil: 0, elDur: 0 }));
     frames(plain);
     const v = pack();

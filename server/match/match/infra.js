@@ -21,6 +21,60 @@ export class MatchInfra {
     this.log.error?.(`[match ${this.roomCode}] ${msg}`, e && e.stack ? String(e.stack).split('\n').slice(1, 4).join(' | ') : '');
   }
 
+  /** Track asynchronous CPU work; callbacks may mutate state only while their captured owner is still live. */
+  _submitWorker(type, payload, { valid, complete, failed, progress, priority = 0, fallback = 'using bounded local slices' }) {
+    let input = payload, inner = null, generation = 0, settled = false;
+    const release = () => { settled = true; input = null; inner = null; this._workerTasks.delete(handle); };
+    const stop = () => {
+      generation++;
+      if (inner) { this.workerStats.cancelled++; inner.cancel(); inner = null; }
+    };
+    const handle = {
+      type,
+      cancel: () => { stop(); release(); },
+      suspend: stop,
+      resume: () => {
+        if (settled || inner || this.offlinePaused || this.disposed || this.ended) return;
+        // Initial callers attach the returned handle before their ownership predicate is usable.
+        if (generation > 0 && !valid()) { release(); return; }
+        const id = ++generation;
+        this.workerStats.submitted++;
+        inner = this.workerPool.submit(type, input, { priority,
+          onProgress: progress ? (out) => {
+            if (id === generation && !this.offlinePaused && !this.disposed && !this.ended && valid()) this.guard(() => progress(out));
+          } : null });
+        inner.promise.then((out) => {
+          if (id !== generation) return;
+          this.workerStats.completed++;
+          release();
+          if (!this.disposed && !this.ended && valid()) this.guard(() => complete(out));
+        }, (err) => {
+          if (id !== generation) return;
+          release();
+          if (err.code === 'TASK_CANCELLED' || this.disposed || this.ended || !valid()) return;
+          const rejected = ['POOL_CLOSED', 'POOL_FULL', 'REHEARSAL_BUSY'].includes(err.code);
+          this.workerStats[rejected ? 'rejected' : 'failed']++;
+          const now = this.sched.now();
+          if (now - this._workerAuditAt >= 10000) {
+            this._workerAuditAt = now;
+            this.onAudit?.(rejected ? 'worker.rejected' : 'worker.failed', { type, code: err.code || 'UNKNOWN',
+              round: this.round, phase: this.phase, load: this.workerPool.load?.() || null, ...this.workerStats });
+            this.log.warn?.(`[match ${this.roomCode}] worker ${type}: ${err.message}; ${fallback}`);
+          }
+          this.guard(() => failed(err));
+        });
+      },
+    };
+    this._workerTasks.add(handle);
+    handle.resume();
+    return handle;
+  }
+
+  _cancelWorkerTasks() {
+    for (const task of this._workerTasks) task.cancel();
+    this._workerTasks.clear();
+  }
+
   /** Schedule a guarded callback (tracked for dispose). */
   later(ms, fn) {
     if (this.disposed) return null;
@@ -40,6 +94,19 @@ export class MatchInfra {
     this._timers.delete(h);
   }
 
+  /** Real CPU work yields through the shared queue; virtual/custom schedulers retain their timer contract. */
+  laterWork(fn) {
+    if (!this.sched.setWork) return this.later(0, fn);
+    if (this.disposed) return null;
+    let h = null;
+    h = this.sched.setWork(() => {
+      this._timers.delete(h);
+      if (!this.disposed) this.guard(fn);
+    });
+    if (h) this._timers.add(h);
+    return h;
+  }
+
   scaled(ms) { return Math.max(0, Math.round(ms * this.timerScale)); }
 
   /**
@@ -49,27 +116,19 @@ export class MatchInfra {
   setDeadline(seconds, fn, { silent = false } = {}) {
     this.cancel(this._phaseTimer);
     this._phaseTimer = null;
-    if (this.test === true) { this._testHeld = null; this._testArmed = null; }
-    // Test matches can hold the callback (g.test timers off). A normal match never enters this branch:
-    // scaling the delay to 0 would fire it at once, and cancelling it without keeping fn would stick
-    // a phase whose only advance is this timer (BATTLE_CHECK → startRound). [ASSUMED] re-arm uses the
-    // original duration, not the leftover.
-    if (this.test === true && this.testTimers === false && seconds > 0 && typeof fn === 'function') {
-      this.deadline = 0;
-      const held = { seconds, fn, silent: !!silent };
-      this._testHeld = held;
-      this._testArmed = held;
-      return;
+    if (this.test || this.devCommands) {
+      this._testArmed = seconds > 0 && typeof fn === 'function' ? { seconds, fn, silent } : null;
+      this._testHeld = this.testTimers === false ? this._testArmed : null;
+      if (this.testTimers === false) { this.deadline = 0; return; }
     }
-    if (!(seconds > 0) || typeof fn !== 'function') {
-      this.deadline = 0;
-      if (this.test === true) { this._testHeld = null; this._testArmed = null; }
-      return;
-    }
+    if (!(seconds > 0) || typeof fn !== 'function') { this.deadline = 0; return; }
     const ms = this.scaled(seconds * 1000);
     this.deadline = silent ? 0 : this.sched.now() + ms;
-    this._phaseTimer = this.later(ms, () => { this._phaseTimer = null; if (this.test === true) { this._testArmed = null; this._testHeld = null; } fn(); });
-    if (this.test === true) this._testArmed = { seconds, fn, silent: !!silent };
+    this._phaseTimer = this.later(ms, () => {
+      this._phaseTimer = null;
+      if (this._testArmed) this._testArmed = null;
+      fn();
+    });
   }
 
   /**
@@ -80,15 +139,29 @@ export class MatchInfra {
    * with a single human (loneHuman: a 同盟 room started alone or with AI teammates only — user playtest #4 item 3):
    * the timers only ever made humans wait on each other; AI seats act at once.
    */
-  get soloUntimed() { return this.isSolo || this.loneHuman; }
+  get soloUntimed() {
+    // Maintainer decision: historical solo uses its timer unless 「不限时」 is opted into;
+    // the single-human convenience rule still applies to co-op.
+    return this.isSolo ? this.gd.config.version?.rules?.soloTimed !== true || this.opts.soloUnlimited === true : this.loneHuman;
+  }
 
   nextUid() { return ++this.uidSeq; }
 
   alivePlayers() { return this.order.filter((p) => p.alive); }
 
+  /**
+   * 规程：本局被禁的干员不从任何获得路径出现 —— 官方规则下禁用核心盟约的干员不进调度中心，而特质 / 策略 / 机变卡
+   * 是按 id 赠送的，池子名单也可能留着旧数据（0.4.0 上游的 chessExcluded 同一实现，见 player/acquire.js 等调用点）。
+   * 第一、二期没有这条规则（gd.regulationBondDraw false），保持原行为。
+   */
+  chessExcluded(rec) {
+    if (!this.gd.regulationBondDraw || !rec) return false;
+    return this.gd.bondsExclude(rec, new Set([...(this.disabledBonds || []), ...(this.staticInactiveBonds || [])]));
+  }
+
   /** Whether any chess of a bond is in this match's pool (a 驰援 card of a fully banned bond is never offered). */
-  bondInPool(bondId) {
-    for (const id of this.pool.entries.keys()) {
+  bondInPool(bondId, player = null) {
+    for (const id of this.poolFor(player).entries.keys()) {
       const c = this.gd.chess(id);
       if (c && Array.isArray(c.bonds) && c.bonds.includes(bondId)) return true;
     }
@@ -100,8 +173,8 @@ export class MatchInfra {
    * 奥术 … never activate, research 02 §2.1) and still with chess in the pool. 机变 tactic cards whose every target bond
    * is dead are not offered (choices.js).
    */
-  bondLive(bondId) {
-    return !this.gd.modeInactiveBonds.has(bondId) && this.bondInPool(bondId);
+  bondLive(bondId, player = null) {
+    return !this.gd.modeInactiveBonds.has(bondId) && this.bondInPool(bondId, player);
   }
   humans() { return this.order.filter((p) => !p.isBot && !p.left); }
 
@@ -140,6 +213,7 @@ export class MatchInfra {
   }
 
   dispatch(ps, hook, ev = {}, opts = {}) {
+    this.externalAI?.observe(ps, hook, ev);
     try { return this.dispatcher.dispatch(ps, hook, ev, opts); } catch (e) { this.reportError(`dispatch ${hook}`, e); return ev; }
   }
 

@@ -228,8 +228,9 @@ export default {
       skill: null,
       trait: { noAttack: true },
       install(battle, unit) {
-        // [ASSUMED] a trap: no enemy selects it
-        battle.addBuff(unit, { key: 'trait:wangStone', flags: { untargetable: true }, persist: true, allowDead: true });
+        // [ASSUMED] a trap: no enemy selects it; 非角色 (nonChar): ground terrain ignores it (no 活性源石 burn, no 沼泽 /
+        // 深水) and no other unit heals it — a 棋子 is a thing on the tile, not a character standing on it
+        battle.addBuff(unit, { key: 'trait:wangStone', flags: { untargetable: true, nonChar: true }, persist: true, allowDead: true });
         battle.on('deploy', (ctx) => {
           if (ctx.unit !== unit) return;
           const w = owner.mem.wang;

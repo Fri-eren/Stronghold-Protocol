@@ -31,10 +31,6 @@
 //                    for the match; those chess fight as their stand-ins (PlayerState setNotOwned; bots own everything).
 //                    `diy` (0.2.0 自选编队, optional): the human's 自选 picks (shared/protocol.js checkDiyPicks) — fixed for
 //                    the match; the slotted operators join the human's own shop (PlayerState setDiy / initDiyStock).
-//   opts.kitted      string[] (optional)        the operators a 自选 slot may field in this room (the content set's
-//                                              list, lobby.kittedFor). Absent on a vanilla match, so setDiy keeps
-//                                              KITTED_CHARS and a normal match stays byte-identical. A modded room
-//                                              always passes it (local match, match host, test journal / replay).
 //   opts.spectators  string[] (optional)        the room's spectator seats (remake feature, community report #26;
 //                                              server/lobby.js): never players — see addSpectator below
 //   opts.hostId      string (optional)          the room's current host (server/lobby.js room.hostId): the executor a
@@ -52,8 +48,15 @@
 //                                              then runs in a match host, server/match/host/): a b.result whose
 //                                              `cs` is missing or not opts.cs is refused like an implausible one — the
 //                                              server simulates that battle itself
+//   opts.version     string (optional)          a non-default official version's registry id (DESIGN §35.23,
+//                                              shared/versions.js; the lobby passes it for such a room only, the match
+//                                              then runs in that version's match host on its data): this.version, the
+//                                              test journal's init.options.version, the external AI's context.gameVersion,
+//                                              m.public / m.result `version` (the page reads a replayed result with it).
+//                                              Absent, unknown or 'act2autochess' ⇒ this.version null (the default)
 //   opts.data        frozen game data (server/data.js getData()); may lack keys while data is generated
 //   opts.log         { info, warn, error, debug }
+//   opts.onAudit(action, fields) (optional)     structured lifecycle / computation diagnostics for the lobby
 //   opts.now         () => ms epoch             injectable clock (Date.now in production)
 //   opts.send(playerId, msg) → boolean          unicast; never throws; silently drops for bots, disconnected
 //                                              or departed players (they get a full resync on reconnect).
@@ -79,8 +82,7 @@
 // setLoadout(playerId, loadout, ops?) → { ok } | { error, detail? }   (DESIGN §16; optional for the platform) a new
 //                           checked operator loadout (and its 潜能 / 练度 `ops`, 0.2.2) from room.loadout. Accepted only
 //                           during INFO_CHECK (the briefing's 干员调配 entry); afterwards the match's loadout is locked
-//                           (WRONG_PHASE). A room whose prepLoadout rule is prep also accepts one merge during PREP
-//                           while that seat has not pressed 准备 (DESIGN §34.15).
+//                           (WRONG_PHASE).
 // onLeave(playerId)         The human quit permanently (g.leave, room.leave, or the 10-minute reconnect
 //                           window expired). They will never return under this playerId in this match;
 //                           treat as quit (AI takes over / eliminated per DESIGN). No onDisconnect follows.
@@ -151,6 +153,7 @@
 //   opts.combatSpeed   game seconds per real second while battles run in real time (default 2, the forced 2×)
 //   opts.botRehearsal  candidate layouts a bot simulates per prep before placing (default 3, 0 = heuristic only;
 //                      a whole battle per candidate: ~20–300 ms of CPU each, see server/match/bot.js createRehearsal)
+//   opts.botStrategy  a registered ID or trusted server-side strategy object; defaults to SP_BOT_STRATEGY / 'legacy'
 //   opts.botSliceMs    wall-clock ms of rehearsal per scheduler callback (default 8 with a real scheduler, unbounded
 //                      with a virtual one); the rest runs in later callbacks (scheduleBotPrep)
 //   opts.botRehearsalDelegate  offer each bot prep's layout rehearsal to the current host's browser instead (DESIGN §14;
@@ -206,15 +209,17 @@
 
 import { PHASE, modeIdFor } from '../../shared/constants.js';
 import { isContentHash } from '../../shared/plugins/identity.js';
+import { DEFAULT_VERSION, versionById } from '../../shared/versions.js';
 import { Battle } from '../sim/Battle.js';
 import { DataSource } from '../sim/simdata.js';
 import { createRng, deriveSeed } from '../sim/rng.js';
 import { GameData } from './gamedata.js';
-import { RealScheduler } from './scheduler.js';
-import { SharedPool, SharedItemPool, drawDisabledBonds } from './pool.js';
+import { RealScheduler, SuspendableScheduler } from './scheduler.js';
+import { createPoolGroups, drawDisabledBonds } from './pool.js';
 import { PlayerState } from './PlayerState.js';
 import { EffectDispatcher, getDefaultRegistry } from './effectsMeta.js';
 import { setupMatchWaves } from './waves.js';
+import { getBotStrategy } from './botStrategies.js';
 import { GAME_SPEED, HEADLESS_SLICE_MS } from './fields.js';
 import { MatchPlatform } from './match/platform.js';
 import { MatchInfra } from './match/infra.js';
@@ -224,21 +229,27 @@ import { MatchWatch } from './match/watch.js';
 import { MatchIntents } from './match/intents.js';
 import { MatchPause } from './match/pause.js';
 import { MatchPhases } from './match/phases.js';
+import { MatchSoloSetup } from './match/soloSetup.js';
 import { MatchSetupVote } from './match/setupVote.js';
+import { MatchKickVote } from './match/kickVote.js';
 import { MatchSpDraft } from './match/spDraft.js';
 import { MatchPrep } from './match/prep.js';
 import { MatchCombat } from './match/combat.js';
 import { MatchClientCombat } from './match/clientCombat.js';
 import { MatchRehearsal, REHEARSAL_ANSWER_MS } from './match/rehearsal.js';
+import { MatchBotSim } from './match/botSim.js';
 import { MatchReports } from './match/reports.js';
 import { MatchUnite } from './match/unitePhase.js';
 import { MatchBoss } from './match/bossRounds.js';
 import { MatchSettle } from './match/settle.js';
 import { installTestTrace } from './testTrace.js';
 import { MatchTestCommands } from './match/testCommands.js';
+import { MatchConsole } from './match/console.js';
 import { MatchOffers } from './match/offers.js';
+import { createExternalAI } from './llmGate.js';
 
 export { FLOW_TICKER_PRIORITY, DELAYS, BAND_TURN_SECONDS } from './match/common.js';
+export { publicWireFrame } from './match/messaging.js';
 
 const BOT_REHEARSAL_DEFAULT = 3;
 /** Wall-clock ms of bot layout rehearsal per scheduler callback (real time; virtual time runs it in one go). */
@@ -250,6 +261,13 @@ const envClientCombat = () => String(env('SP_COMBAT') || '').toLowerCase() !== '
 export function parseVerify(v) {
   const s = String(v ?? '').trim().toLowerCase();
   return s === 'all' || s === 'sample' ? s : 'off';
+}
+/** Optional operator limit; the default keeps the existing three-candidate AI quality. */
+export function parseBotRehearsal(v, fallback = BOT_REHEARSAL_DEFAULT) {
+  const s = String(v ?? '').trim();
+  if (!s) return fallback;
+  const n = Number(s);
+  return Number.isInteger(n) && n >= 0 ? Math.min(n, 8) : fallback;
 }
 /** Default of the bot rehearsal delegation: off — SP_BOT_REHEARSAL=host offers it to the room's host (DESIGN §14). */
 const envBotRehearsal = () => String(env('SP_BOT_REHEARSAL') || '').trim().toLowerCase() === 'host';
@@ -265,12 +283,51 @@ function dataSourceFor(data) {
 
 export class Match {
   /** @param {object} opts see MATCH INTERFACE above */
+  get workerTasks() { return this._workerTasks.values(); }
+  get pendingWorkerTasks() { return this._workerTasks.size; }
+  /** First-group compatibility for diagnostics; player transactions always select their fixed group. */
+  get itemPool() { return this.poolGroups[0]?.itemPool; }
+  poolFor(player) { return this.playerPools.get(typeof player === 'string' ? player : player?.playerId) || this.pool; }
+  itemPoolFor(player) {
+    const playerId = typeof player === 'string' ? player : player?.playerId;
+    return this.poolGroups.find((g) => g.playerIds.includes(playerId))?.itemPool || this.itemPool;
+  }
+
   constructor(opts) {
     if (!opts || !Array.isArray(opts.seats) || opts.seats.length === 0) throw new TypeError('Match: seats required');
     if (typeof opts.send !== 'function' || typeof opts.broadcast !== 'function' || typeof opts.onEnd !== 'function') {
       throw new TypeError('Match: send/broadcast/onEnd callbacks required');
     }
     this.opts = opts;
+    /** a host's test match (opts.test, shared/testMode.js): g.test commands and the input journal are enabled */
+    this.test = opts.test === true;
+    // 开发者控制台 (设置 → 同盟设置 → 开发者控制台): the host may run the same g.test commands in an ordinary match.
+    // SP_DEV_COMMANDS=0 turns it off for a public server; a test match always keeps them.
+    this.devCommands = opts.devCommands !== false && String(env('SP_DEV_COMMANDS') ?? '1') !== '0';
+    // the audit / rate bookkeeping g.test uses (testCommands.js), for a test match and for the console's ordinary one
+    if (this.test || this.devCommands) {
+      /** phase deadlines are armed. false holds the callback (g.test timers) instead of scaling time to 0. */
+      this.testTimers = true;
+      /** successful g.test commands this match */
+      this.testActions = 0;
+      /** @type {{ seq: number, playerId: string, cmd: string, args: object, at: number, ok: boolean, code?: string }[]} */
+      this.testLog = [];
+      /** @type {Map<string, number[]>} command → scheduler timestamps inside the rate window */
+      this._testRate = new Map();
+      this._testSeq = 0;
+      /** the phase callback held while testTimers is false */
+      this._testHeld = null;
+      /** the last callback setDeadline armed, so timers can be turned off mid-phase */
+      this._testArmed = null;
+      if (this.test) {
+        /** false once the input journal stops logging (the replay decoder's line cap) */
+        this.testReplayable = true;
+        /** replay: stop a sliced callback after this many steps; null while recording */
+        this._testSliceBudget = null;
+        /** steps taken by the timer callback now running (the journal's steps) */
+        this._testSliceCount = 0;
+      }
+    }
     this.roomCode = opts.roomCode ?? '----';
     this.mode = opts.mode === 'solo' ? 'solo' : 'coop';
     this.difficulty = opts.difficulty;
@@ -281,16 +338,21 @@ export class Match {
     this.broadcastFn = opts.broadcast;
     this.onEndFn = opts.onEnd;
     this.data = opts.data && typeof opts.data === 'object' ? opts.data : {};
+    if (this.data.config?.version && !Object.hasOwn(this.data.config.modes || {}, this.modeId)) {
+      throw new RangeError(`Match: mode ${this.modeId} is unavailable in ${this.data.config.version.id}`);
+    }
     /** the room's content hash (opts.cs, DESIGN §32): every BattleSpec carries it */
     this.cs = isContentHash(opts.cs) ? opts.cs : null;
     /** the room's visual set (opts.vs, DESIGN §32.6): every BattleSpec names it */
     this.vs = isContentHash(opts.vs) ? opts.vs : null;
     /** a room with gameplay plugins (opts.requireCs): a client result must name this match's cs (reports.js) */
     this.requireCs = opts.requireCs === true && !!this.cs;
+    /** a non-default official version's id (opts.version, DESIGN §35.23), else null (the default, act2autochess) */
+    this.version = typeof opts.version === 'string' && opts.version !== DEFAULT_VERSION && versionById(opts.version) ? opts.version : null;
     // [ASSUMED] Only an array is a content list. Omitting the key (every vanilla match) leaves setDiy on KITTED_CHARS.
     // A copy so a caller's freeze or later mutation cannot change the check, and so the key stays off public views.
     if (Array.isArray(opts.kitted)) this.diyKitted = Object.freeze(opts.kitted.filter((id) => typeof id === 'string'));
-    // The room's rule switches (DESIGN §34.15). Omitted on a vanilla match, so its own keys stay the same.
+    // The room's rule switches (DESIGN §54.15). Omitted on a vanilla match, so its own keys stay the same.
     if (opts.rules && typeof opts.rules === 'object' && !Array.isArray(opts.rules)) this.rules = Object.freeze({ ...opts.rules });
     /**
      * The interaction windows this match's content set declares (PLUGIN API v2, docs/PLUGINS.md §10b): the normalized
@@ -313,16 +375,31 @@ export class Match {
     this.isSolo = this.mode === 'solo' || this.gd.isSolo;
     /** 「AI 队友最后选择」 (opts.aiPicksLast, GitHub #338): humans draft before AI seats (MatchPhases.humansFirst) */
     this.aiPicksLast = !this.isSolo && opts.aiPicksLast === true;
+    /** 「鸭爵重复生效」 (4+ co-op room): each duck-band holder contributes its own swap. */
+    this.duckStack = !this.isSolo && opts.duckStack === true;
+    /** Developer console (room.console.enable): only a lobby-created private room can opt in; public matchmaking passes false. */
+    this.consoleEnabled = opts.consoleEnabled === true;
     this.ownsScheduler = !opts.scheduler;
-    this.sched = opts.scheduler || new RealScheduler({ now: opts.now || Date.now, onError: (e) => this.reportError('timer', e) });
+    this.sched = new SuspendableScheduler(opts.scheduler || new RealScheduler({ now: opts.now || Date.now, onError: (e) => this.reportError('timer', e) }), { ownsBase: this.ownsScheduler });
+    this.onAudit = opts.onAudit || null;
+    this.workerStats = { submitted: 0, completed: 0, failed: 0, rejected: 0, cancelled: 0 };
+    this._workerAuditAt = -Infinity;
+    this.offlinePaused = false;
+    this.rehearsalPressure = opts.rehearsalPressure || null;
     this.registry = opts.registry || getDefaultRegistry();
     this.dispatcher = new EffectDispatcher(this, this.registry);
     this.BattleClass = typeof opts.BattleClass === 'function' ? opts.BattleClass : Battle;
+    // Test journals record local slices. Worker completions do not appear in that timer stream.
+    this.workerPool = !this.test && !this.sched.virtual && this.BattleClass === Battle ? opts.workerPool || null : null;
+    this._workerTasks = new Set();
     this.battleContent = opts.battleContent || 'full';
     this.timerScale = Number.isFinite(opts.timerScale) && opts.timerScale >= 0 ? opts.timerScale : 1;
     this.gameSpeed = Number.isFinite(opts.combatSpeed) && opts.combatSpeed > 0 ? Math.min(opts.combatSpeed, 200) : GAME_SPEED;
     /** layouts a bot rehearses per prep with the real simulation (bot.js; 0 = heuristic placement only) */
-    this.botRehearsal = Number.isInteger(opts.botRehearsal) && opts.botRehearsal >= 0 ? Math.min(opts.botRehearsal, 8) : BOT_REHEARSAL_DEFAULT;
+    this.botRehearsal = Number.isInteger(opts.botRehearsal) && opts.botRehearsal >= 0 ? Math.min(opts.botRehearsal, 8) : parseBotRehearsal(env('SP_BOT_REHEARSAL'));
+    this.botRehearsalLimit = parseBotRehearsal(env('SP_BOT_REHEARSAL'), 8);
+    this.botRehearsal = Math.min(this.botRehearsal, this.botRehearsalLimit);
+    this.bot = getBotStrategy(opts.botStrategy ?? env('SP_BOT_STRATEGY'));
     /** wall-clock budget of one rehearsal slice (scheduleBotPrep) */
     this.botSliceMs = Number.isFinite(opts.botSliceMs) && opts.botSliceMs > 0 ? opts.botSliceMs : this.sched.virtual ? Infinity : BOT_SLICE_MS;
     /**
@@ -335,11 +412,24 @@ export class Match {
     /** the room's current host (opts.hostId; server/lobby.js room.hostId — setHost follows a migration) */
     this.hostId = typeof opts.hostId === 'string' ? opts.hostId : null;
     /**
-     * Match test mode (DESIGN §34.8 phase 2). opts.test is only forwarded for a room created with the flag.
-     * The extra state exists only then, and public / result views omit the keys while this is false, so a
-     * normal match stays byte-identical.
+     * Simulate a bot's BATTLE on a player's device (DESIGN §14): `opts.botSimDelegate`, default off,
+     * env SP_BOT_SIM=host. Who executes is shared/botSim.js's policy; the server runs any battle it did not get an
+     * answer for (see MatchBotSim). Off by default: the server is the only place a bot battle runs until a host says it
+     * can run a Worker (`g.botSim { local: true }`).
      */
+    this.botSimDelegate = opts.botSimDelegate != null ? !!opts.botSimDelegate : String(process.env.SP_BOT_SIM || '').trim().toLowerCase() === 'host';
+    /** the seat the AI battles are delegated to (null until the first sync) */
+    this.botSimExecutorId = null;
+    /** @type {Map<string, { id: string, playerId: string, fieldId: string|null, spec: object, executor: string, timer: any, settled: boolean }>} */
+    this._botSimTasks = new Map();
+    this._botSimSeq = 0;
+    this._botSimSealed = false;
     this.test = opts.test === true;
+    // 开发者控制台 (设置 → 同盟设置 → 开发者控制台): the host may run the same g.test commands in an ordinary match.
+    // SP_DEV_COMMANDS=0 turns it off for a public server; a test match always keeps them.
+    this.devCommands = opts.devCommands !== false && String(env('SP_DEV_COMMANDS') ?? '1') !== '0';
+    /** 开发者控制台 (room.console.enable): the host opted this room in; g.console is refused until then. */
+    this.consoleEnabled = opts.consoleEnabled === true;
     if (this.test) {
       /** phase deadlines are armed. false holds the callback (g.test timers) instead of scaling time to 0. */
       this.testTimers = true;
@@ -360,12 +450,31 @@ export class Match {
       this._testSliceBudget = null;
       /** steps taken by the timer callback now running (the journal's `steps`) */
       this._testSliceCount = 0;
+    } else if (this.devCommands) {
+      // 开发者控制台 in an ordinary match: the same audit / rate bookkeeping the commands already use, without the test
+      // match's replay journal. Only the host's own seat is ever touched.
+      this.testActions = 0;
+      /** @type {{ seq: number, playerId: string, cmd: string, args: object, at: number, ok: boolean, code?: string }[]} */
+      this.testLog = [];
+      this._testRate = new Map();
+      this._testSeq = 0;
+      this._testHeld = null;
+      this._testArmed = null;
+      this.testTimers = true;
     }
     /** @type {Map<string, { id: string, job: any, executor: string, timer: any }>} delegated rehearsals in flight */
     this._rehearsalTasks = new Map();
     this._rehearsalSeq = 0;
     /** how this match's delegated rehearsals ended (the log lines above; the tests read it) */
     this.rehearsalStats = { delegated: 0, answered: 0, takeovers: 0 };
+    /**
+     * The server's own simulation pool (server/workers/roomPool.js), or null when the operator started none. It is a
+     * placement decision only: `poolRehearsal` submits the same candidates the local run would simulate and falls back
+     * to simulating them here whenever the pool is absent, busy or broken.
+     */
+    this.simPool = this.test ? null : opts.simPool || null;
+    /** how the bot rehearsals that were offered to `simPool` ended — separate from rehearsalStats (its keys are asserted) */
+    this.rehearsalPoolStats = { pooled: 0, accepted: 0, fallbacks: 0 };
     this.ds = dataSourceFor(this.data);
     /** client-side combat (DESIGN §14) — see the header */
     this.clientCombat = opts.clientCombat != null ? !!opts.clientCombat : envClientCombat();
@@ -388,6 +497,8 @@ export class Match {
      * next match of the room (the same socket, the same field ids) never names a battle of this match.
      */
     this.battlePrefix = `${this.seed.toString(36)}${Number.isInteger(opts.matchNo) && opts.matchNo > 0 ? `-${opts.matchNo.toString(36)}` : ''}`;
+    /** Monotonic identity of strategy / 机变 draft stages (grouped drafts: one id per stage). */
+    this.draftSeq = 0;
     this._progressTimer = null;
     this._bossClock = null;
     this._lastPoolAt = -Infinity;
@@ -412,6 +523,16 @@ export class Match {
       this.players.set(s.playerId, new PlayerState(this, s));
     }
     if (!this.players.size) throw new TypeError('Match: seats required');
+    /**
+     * Strategies the room designated for AI seats (opts.seats[].band, room.setBotBand): AI playerId → bandId, in seat
+     * order. The AI seat takes its strategy in the draft, held for it until then (phases.js bandTaken / reservedBands).
+     * @type {Map<string, string>}
+     */
+    this.botBands = new Map();
+    for (const s of opts.seats) {
+      const ps = s && typeof s.playerId === 'string' ? this.players.get(s.playerId) : null;
+      if (ps?.isBot && typeof s.band === 'string' && s.band) this.botBands.set(ps.playerId, s.band);
+    }
     this.order = [...this.players.values()].sort((a, b) => a.seat - b.seat);
     /**
      * Spectator seats (opts.spectators / addSpectator): playerId → a stand-in every watch path treats like an eliminated
@@ -434,12 +555,14 @@ export class Match {
     this.factions = setup.factions;
     this.bossId = setup.bossId;
     this.hiddenBossId = setup.hiddenBossId;
-    const bans = drawDisabledBonds(this.gd, this.rngSetup);
+    const bans = this.initSoloSetup(drawDisabledBonds(this.gd, this.rngSetup));
     this.disabledBonds = bans.drawn;
     this.staticInactiveBonds = bans.staticOff;
     this.bannedChess = bans.banned;
-    this.pool = new SharedPool(this.gd, { banned: bans.banned });
-    this.itemPool = new SharedItemPool(this.gd, () => this.order);
+    this.poolGroups = createPoolGroups(this.gd, this.order, { banned: bans.banned });
+    this.playerPools = new Map(this.poolGroups.flatMap((g) => g.playerIds.map((id) => [id, g.pool])));
+    // Compatibility for single-pool diagnostics; every player transaction uses poolFor / ps.pool.
+    this.pool = this.poolGroups[0].pool;
     // 自选编队 (0.2.0): each human's slotted DIY pieces get their own stock — none for one whose bonds are all off this
     // match (player/diy.js initDiyStock); no randomness is drawn here
     const off = new Set([...bans.drawn, ...bans.staticOff]);
@@ -462,11 +585,28 @@ export class Match {
     this.setupVote = null;
     this._setupVoteSeq = 0;
     this._lastSetupVoteAt = -Infinity;
+    /** playerId → the setup revision it already proposed a reroll for (setupVote.js) @type {Map<string, number>} */
+    this._setupProposals = new Map();
+    /** @type {Map<string, number>} last accepted 重刷本局 start per seat (30 s cooldown; DESIGN §28.21) */
+    this._rerollStartAt = new Map();
+    // 投票移出 (kickVote.js): the open vote, its id sequence, targetId → the round a vote on it failed, playerId →
+    // the last proposal ms
+    this.kickVote = null;
+    this._kickVoteSeq = 0;
+    /** @type {Map<string, number>} */
+    this._kickFailed = new Map();
+    /** @type {Map<string, number>} */
+    this._kickVoteAt = new Map();
     this._turnTimer = null;
     this._pubDirty = false;
     this._pubTimer = null;
     this._lastPubAt = -Infinity;
     this._lastPubJson = '';
+    /**
+     * Persistence version counter (snapshot.js persistVersion): moved by markPublic / markPrivate, read by the
+     * Persister to skip a checkpoint whose persisted surface did not change.
+     */
+    this._persistRev = 0;
     /** @type {Set<PlayerState>} */
     this._privDirty = new Set();
     this.errors = [];
@@ -480,7 +620,8 @@ export class Match {
     this.sp = null;
     this.wave = null;
     this.bossWaves = null;
-    this.bossPairs = null; // drawn once per match; the hidden round retains partners and sides
+    this.bossPairs = null; // drawn for the Final Assault, drawn anew for the Hidden Core (GitHub #845, DESIGN §35.27)
+    this.bossPairsRound = null; // the round whose first plan drew bossPairs (a re-plan after a departure keeps them)
     this.fields = [];
     this.runner = null;
     /** playerId → fieldId */
@@ -508,12 +649,13 @@ export class Match {
     // [ASSUMED] A real scheduler keeps the 8 ms bot and headless slices, including a test match,
     // so one callback cannot run to HARD_CAP_SECONDS. Virtual time stays unbounded (the defaults
     // above). The input journal records the steps that callback took; replay stops there.
+    this.externalAI = createExternalAI(this, opts);
     if (this.test && opts.journal !== false) installTestTrace(this, opts);
   }
 }
 
 // the method modules, in this order (a name defined twice is an error, never a silent override)
-for (const part of [MatchPlatform, MatchInfra, MatchMessaging, MatchViews, MatchWatch, MatchIntents, MatchPause, MatchPhases, MatchSetupVote, MatchSpDraft, MatchPrep, MatchCombat, MatchClientCombat, MatchRehearsal, MatchReports, MatchUnite, MatchBoss, MatchSettle, MatchTestCommands, MatchOffers]) {
+for (const part of [MatchPlatform, MatchInfra, MatchMessaging, MatchViews, MatchWatch, MatchIntents, MatchPause, MatchPhases, MatchSoloSetup, MatchSetupVote, MatchKickVote, MatchSpDraft, MatchOffers, MatchPrep, MatchCombat, MatchClientCombat, MatchRehearsal, MatchBotSim, MatchReports, MatchUnite, MatchBoss, MatchSettle, MatchTestCommands, MatchConsole]) {
   for (const key of Reflect.ownKeys(part.prototype)) {
     if (key === 'constructor') continue;
     if (Object.prototype.hasOwnProperty.call(Match.prototype, key)) throw new Error(`Match.${String(key)} is defined twice`);

@@ -40,11 +40,13 @@ const SPEC = buildBattleSpec({
 });
 
 /** Page side: the sim in the browser + a feed into the demo view. `advance(ticks)` steps and pushes one frame. */
-async function installSim(spec) {
+async function installSim(spec, versionDir = '') {
   const [S, simdata, support] = await Promise.all([import('/sim/spec.js'), import('/sim/simdata.js'), import('/sim/content/support/index.js')]);
   const names = ['chess', 'enemies', 'tokens', 'stages', 'waves', 'bonds', 'items', 'garrisons', 'bands', 'effects'];
+  if (versionDir) names.push('config');
   const raw = {};
-  for (const n of names) raw[n] = await fetch(`/data/${n}.json`).then((r) => r.json());
+  const dataDir = versionDir ? `/data/versions/${versionDir}` : '/data';
+  for (const n of names) raw[n] = await fetch(`${dataDir}/${n}.json`).then((r) => r.json());
   simdata.setSimData(raw);
   if (typeof support.setGameData === 'function') support.setGameData(null);
   const battle = S.createBattleFromSpec(spec, new simdata.DataSource(raw, null));
@@ -65,11 +67,15 @@ async function installSim(spec) {
     battle,
     advance(n) { for (let i = 0; i < n; i++) battle.step(); frame(); },
     unit(uid) { return battle.allyUnits.find((u) => u.uid === uid); },
+    knockOut(uid) { battle.kill(this.unit(uid)); frame(); },
     state() {
       const out = {};
       for (const [id, x] of v.debug.views) {
         out[id] = { alive: x.alive, down: x.down ? x.down.state : null, ring: !!x._downRing?.root?.visible, label: x._downRing?.label ?? null,
-          dieClip: x.actor?.current ?? null, dieT: x.dieT ?? null, alpha: +(x.alpha ?? 0).toFixed(2), x: x.x, y: x.y, spine: !!x.spineReady };
+          dieClip: x.actor?.current ?? null, dieT: x.dieT ?? null, alpha: +(x.alpha ?? 0).toFixed(2), x: x.x, y: x.y, spine: !!x.spineReady,
+          held: x.actor?.poseHeld() ?? false, back: !!x.entryBack,
+          clipEnd: x.actor?.spine.state.tracks[0]?.animationEnd ?? null, model: x.actor?.entry.skel,
+          chassis: x.actor?.spine.skeleton.findSlot('S_Body')?.color.a ?? 0 };
       }
       return out;
     },
@@ -132,6 +138,59 @@ describe('联防: an operator knocked out in its own combat enters down (headles
       assert.equal(st[texas].down, null);
       assert.equal(st[texas].ring, false);
       assert.deepEqual(problems, []);
+    } finally {
+      await page.close();
+    }
+  });
+
+  test('暴躁铁皮 has a visible chassis while waiting to redeploy, facing right or up', async () => {
+    const spec = buildBattleSpec({
+      ...SPEC,
+      version: 'act3autochess@V3_1',
+      players: [{
+        ...SPEC.players[0],
+        units: [
+          { uid: 1, kind: 'chess', chessId: 'chess_char_5_22_a', row: 10, col: 4, dir: 'RIGHT', items: [], carryState: { down: true } },
+          { uid: 2, kind: 'chess', chessId: 'chess_char_5_22_b', row: 11, col: 3, dir: 'UP', items: [] },
+        ],
+      }],
+    });
+    const page = await browser.newPage();
+    try {
+      await page.setViewport({ width: 1280, height: 720 });
+      await page.goto(`http://127.0.0.1:${srv.port}/dev/render-demo.html?scene=normal-m01&paused=1&panel=0`);
+      await page.waitForFunction('window.__demo?.ready');
+      await page.evaluate(installSim, spec, 'act3autochess-v3_1');
+      await page.evaluate(() => window.__sim.advance(60));
+      await page.waitForFunction(() => {
+        const sim = window.__sim;
+        return [1, 2].every(uid => sim.state()[sim.unit(uid)?.id]?.spine);
+      });
+      await page.evaluate(async () => {
+        const sim = window.__sim;
+        sim.knockOut(2);
+        for (let i = 0; i < 70; i++) {
+          sim.advance(2);
+          await new Promise(resolve => requestAnimationFrame(resolve));
+        }
+      });
+      await page.waitForFunction(() => {
+        const sim = window.__sim;
+        const states = sim.state();
+        return [1, 2].every(uid => {
+          const s = states[sim.unit(uid).id];
+          return s?.down === 0 && s.held;
+        });
+      });
+      const poses = await page.evaluate(() => {
+        const sim = window.__sim;
+        return [1, 2].map(uid => sim.state()[sim.unit(uid).id]);
+      });
+      assert.deepEqual(poses.map(s => s.back), [false, true]);
+      for (const pose of poses) {
+        assert.equal(pose.dieClip, 'Die');
+        assert.ok(pose.ring && pose.alpha > 0 && pose.chassis > 0.9, `the chassis stays visible under the redeploy ring: ${JSON.stringify(pose)}`);
+      }
     } finally {
       await page.close();
     }

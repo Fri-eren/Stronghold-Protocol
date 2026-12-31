@@ -6,8 +6,8 @@
 
 import { ERR } from '../../../shared/constants.js';
 import { HeadlessJob, syntheticResult, validateClientResult, HARD_CAP_SECONDS } from '../fields.js';
-import { resultDigest, compactResult as compactForVerify } from '../../sim/spec.js';
 import { testSlice } from '../testTrace.js';
+import { resultDigest, compactResult as compactForVerify } from '../../sim/spec.js';
 import { OK, fail } from './common.js';
 
 export class MatchReports {
@@ -15,11 +15,20 @@ export class MatchReports {
     return typeof battleId === 'string' ? this.fields.find((f) => f.cc && f.battleId === battleId) || null : null;
   }
 
+  /** The current authority could not load its simulator. A replica cannot change who runs the field. */
+  _onBattleUnavailable(ps, msg) {
+    const f = this.clientCombat && this._fieldByBattle(msg.battleId);
+    if (!f || f.done || f.heldResult || f.verifying || f.verifyJob || f.mode !== 'client' || f.authority !== ps.playerId) return OK;
+    if (f.kind === 'boss' || f.kind === 'hidden') this._bossHandover(f, 'sim-unavailable', { demote: true });
+    else this._runOnServer(f, 'sim-unavailable');
+    return OK;
+  }
+
   /** b.progress from a field's authority (anything else — a stale battle, a demoted client — is ignored). */
   _onProgress(ps, msg) {
     if (!this.clientCombat) return fail(ERR.WRONG_PHASE, 'server-run combat');
     const f = this._fieldByBattle(msg.battleId);
-    if (!f || f.done || f.verifyJob || f.mode !== 'client' || f.authority !== ps.playerId) return OK;
+    if (!f || f.done || f.verifying || f.verifyJob || f.mode !== 'client' || f.authority !== ps.playerId) return OK;
     const p = f.progress;
     const maxTotal = Math.max(p.total, (f.spec.spawns.length + 1) * 400);
     p.gt = Math.max(p.gt, Math.min(Number(msg.gt) || 0, HARD_CAP_SECONDS));
@@ -53,14 +62,18 @@ export class MatchReports {
   _onResult(ps, msg) {
     if (!this.clientCombat) return fail(ERR.WRONG_PHASE, 'server-run combat');
     const f = this._fieldByBattle(msg.battleId);
-    if (!f || f.done || f.heldResult || f.verifyJob || f.mode !== 'client' || f.authority !== ps.playerId) return OK;
+    if (!f || f.done || f.heldResult || f.verifying || f.verifyJob || f.mode !== 'client' || f.authority !== ps.playerId) return OK;
     const bossLike = f.kind === 'boss' || f.kind === 'hidden';
     // a room with gameplay plugins (opts.requireCs, DESIGN §32.6): the result must name the content set the battle runs
     // on — one without `cs`, or with another, came from a page that did not run this content: refused like an
     // implausible result (the server simulates the battle)
     const v = this.requireCs && msg.cs !== this.cs
       ? { ok: false, reason: `its content ${typeof msg.cs === 'string' ? msg.cs.slice(0, 8) : 'is not named'} is not the room's ${this.cs.slice(0, 8)}` }
-      : validateClientResult(f.spec, msg.result, { gd: this.gd });
+      : validateClientResult(f.spec, msg.result, {
+        gd: this.gd,
+        // The official 规程 battle sources all require an active bond. A gameplay plugin can grant other layers.
+        requireActiveLayers: this.data.config?.season === 'act3autochess' && !this.diyKitted,
+      });
     if (!v.ok) {
       this.verifyStats.rejected++;
       this.log.warn?.(`[match ${this.roomCode}] ${f.fieldId}: rejected client result from ${ps.playerId} (${v.reason}) — server re-simulation`);
@@ -128,6 +141,38 @@ export class MatchReports {
     if (this.verifyMode === 'off') { accept(result); return; }
     const required = this.verifyMode === 'all';
     const start = () => {
+      if (this.workerPool) {
+        if (required) {
+          f.verifying = true;
+          if (f.deadlineTimer) this.cancel(f.deadlineTimer);
+          f.deadlineTimer = null;
+          f.rearmDeadline = false;
+        }
+        const battleId = f.battleId;
+        const task = this._submitWorker('battle', { spec: f.spec, players: f.players }, {
+          priority: required ? 2 : 0,
+          valid: () => !required || (this.fields.includes(f) && f.battleId === battleId && !f.done && f.verifying && f.workerTask === task),
+          complete: (out) => {
+            const verified = this._compareVerified(f, result, out.result) || result;
+            if (!required) return;
+            f.workerTask = null;
+            f.result = verified;
+            f.resultSource = 'verified';
+            f.workerErrors = out.errors;
+            if (this.paused) return;
+            f.verifying = false;
+            accept(verified);
+          },
+          failed: () => {
+            if (!required) return;
+            f.workerTask = null;
+            this._runOnServer(f, 'verify-failed', { local: true });
+          },
+          fallback: required ? 'local verification' : 'sampling skipped',
+        });
+        if (required) f.workerTask = task;
+        return;
+      }
       const job = new HeadlessJob(this._specBattle(f.spec), { players: f.players, onError: (e) => this.reportError('verify', e) });
       if (required) {
         // The result has arrived: duplicate reports, disconnects and the old deadline must not start another run.
@@ -137,7 +182,7 @@ export class MatchReports {
         f.rearmDeadline = false;
       }
       const schedule = () => {
-        const timer = this.later(0, slice);
+        const timer = this.laterWork(slice);
         if (required) f.verifyTimer = timer;
       };
       const slice = () => {
@@ -164,7 +209,13 @@ export class MatchReports {
           }
           return;
         }
-        if (required) { f.verifyJob = null; accept(verified); }
+        if (required) {
+          f.verifyJob = null;
+          f.result = verified;
+          f.resultSource = 'verified';
+          if (this.paused) { f.verifying = true; return; }
+          accept(verified);
+        }
       };
       if (Number.isFinite(this.headlessSliceMs)) schedule();
       else slice(); // Virtual schedulers retain their synchronous fast path.
@@ -173,7 +224,22 @@ export class MatchReports {
     let h = 0;
     for (let i = 0; i < f.battleId.length; i++) h = (h * 31 + f.battleId.charCodeAt(i)) >>> 0;
     // Sample jobs use only match-level timers: field completion must not cancel the diagnostic work.
-    if (h % 8 === 0) this.later(0, start);
+    if (h % 8 === 0) {
+      if (this.workerPool) start();
+      else this.laterWork(start);
+    }
     accept(result);
+  }
+
+  _compareVerified(f, result, simulated) {
+    const mine = validateClientResult(f.spec, compactForVerify(simulated), { gd: this.gd });
+    const server = mine.ok ? mine.result : simulated;
+    this.verifyStats.checked++;
+    if (resultDigest(server).hash !== resultDigest(result).hash) {
+      this.verifyStats.mismatches++;
+      this.log.warn?.(`[match ${this.roomCode}] ${f.fieldId}: client result differs from the server's simulation`);
+      return server;
+    }
+    return null;
   }
 }

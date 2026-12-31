@@ -12,7 +12,7 @@
 //     button works with taps, two-tap buy works with taps, a long press on a shop card opens its detail (no purchase);
 //   * safe-area insets (a notch on the left) move the HUD, not the field;
 // plus graceful degradation: WebGL disabled → the DOM view with a notice, local-client art missing → CSS look-alikes,
-// portrait → the rotate hint.
+// portrait → the mandatory rotate hint on every screen (management overlays included).
 
 import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
@@ -73,7 +73,8 @@ describe('multi-device (Chrome device emulation)', { skip: !ENABLED && 'set SP_E
       page.on('request', (r) => (intercept(r.url()) ? r.respond({ status: 404, body: 'gone' }) : r.continue()));
     }
     const full = url.startsWith('/') ? `${base}${url}` : `${base}/dev/game-mock.html?shot=1&render=${render}&${url}`;
-    await page.goto(full, { waitUntil: 'networkidle0' });
+    // The real app starts background resource downloads on every visit; its UI can be ready before network idle.
+    await page.goto(full, { waitUntil: url.startsWith('/') ? 'domcontentloaded' : 'networkidle0' });
     await page.waitForFunction(() => !!document.querySelector('.screen:not(.gload)'), { timeout: 20000 });
     await sleep(url.startsWith('/') ? 600 : 1600);
     return { page, problems };
@@ -297,7 +298,7 @@ describe('multi-device (Chrome device emulation)', { skip: !ENABLED && 'set SP_E
       await page.screenshot({ path: path.join(OUT, `device-${dev}-lobby.png`) });
       assert.deepEqual(await layoutProblems(page), [], `${dev} lobby`);
       await tapText('.mode-card', '同盟模拟');
-      await tapText('.create-box button', '创建同盟');
+      await tapText('[data-testid="alliance-create"]');
       await page.waitForSelector('.room-bar__right', { timeout: 15000 });
       await sleep(500);
       await page.screenshot({ path: path.join(OUT, `device-${dev}-room.png`) });
@@ -375,18 +376,27 @@ describe('multi-device (Chrome device emulation)', { skip: !ENABLED && 'set SP_E
     }
   });
 
-  test('portrait phone: the rotate hint covers the page', async () => {
+  test('portrait phone: the mandatory rotate hint covers the page on every screen, utility overlays included', async () => {
     const page = await browser.newPage();
     await page.emulate({ viewport: { width: 390, height: 844, deviceScaleFactor: 3, isMobile: true, hasTouch: true }, userAgent: IOS_UA });
-    await page.goto(`${base}/`, { waitUntil: 'networkidle0' });
+    await page.goto(`${base}/`, { waitUntil: 'domcontentloaded' });
     await sleep(400);
-    assert.equal(await page.$eval('.rotate-hint', (el) => getComputedStyle(el).display), 'grid');
+    assert.equal(await page.$eval('.rotate-hint', (el) => getComputedStyle(el).display), 'grid', 'the title screen requires landscape too');
+    // css/utility-mobile.css may not exempt any management surface from the gate: check the feature classes
+    // whose screens are management-only (the loadout, the local statistics) and the in-match state.
+    for (const cls of ['sp-in-match', 'sp-loadout-open', 'sp-stats-open']) {
+      await page.evaluate((name) => document.documentElement.classList.add(name), cls);
+      assert.equal(await page.$eval('.rotate-hint', (el) => getComputedStyle(el).display), 'grid', `${cls} cannot bypass landscape`);
+      await page.evaluate((name) => document.documentElement.classList.remove(name), cls);
+    }
+    // iPhone Safari has no element fullscreen: the hint's 点击进入横屏 button must stay hidden there
+    assert.equal(await page.$eval('#rotate-hint-fullscreen', (el) => el.hidden), true);
     await page.screenshot({ path: path.join(OUT, 'device-portrait-rotate.png') });
     await page.close();
     // review regression: a narrow desktop window (half a 1080p screen, portrait monitor) cannot be "rotated" — no hint
     const desk = await browser.newPage();
     await desk.setViewport({ width: 900, height: 1000 });
-    await desk.goto(`${base}/`, { waitUntil: 'networkidle0' });
+    await desk.goto(`${base}/`, { waitUntil: 'domcontentloaded' });
     await desk.waitForSelector('.title-screen', { timeout: 10000 });
     assert.equal(await desk.$eval('.rotate-hint', (el) => getComputedStyle(el).display), 'none', 'desktop keeps the game');
     await desk.close();

@@ -53,8 +53,8 @@ function rig() {
   const sent = [];
   const built = [];
   const shown = [];
-  let release;
-  const loaded = new Promise((res) => { release = res; });
+  let release, rejectLoad;
+  const loaded = new Promise((res, reject) => { release = res; rejectLoad = reject; });
   const sim = { ds: DS, spec: { ...specMod, createBattleFromSpec: (...a) => { const b = specMod.createBattleFromSpec(...a); built.push(b); return b; } } };
   const net = {
     on(type, fn) { if (!handlers.has(type)) handlers.set(type, new Set()); handlers.get(type).add(fn); return () => handlers.get(type).delete(fn); },
@@ -74,6 +74,7 @@ function rig() {
   return {
     runner, net, store, sent, built, shown,
     load() { release(sim); },
+    failLoad() { rejectLoad(new TypeError('Importing a module script failed.')); },
     elapse(ms) { t += ms; },
     /** `n` animation frames `ms` apart, the promise continuations settled before and after each */
     async frames(n = 1, ms = 0) {
@@ -120,6 +121,31 @@ async function runOut(r, e) {
   for (let i = 0; i < 400 && !e.battle.finished; i++) await r.frames(1, 1000);
   assert.ok(e.battle.finished, 'the battle ran to its end');
 }
+
+test('simulation loading time counts toward the field clock and the first snapshot identifies the battle', async () => {
+  const r = rig();
+  const snaps = [];
+  r.runner.on('snap', (snap) => snaps.push(snap));
+  await startAt(r, 'load', START);
+  r.elapse(7000);
+  await prepared(r, 'load');
+  assert.equal(snaps[0].battleId, START.battleId);
+  assert.equal(snaps[0].gt, 14);
+  r.runner.dispose();
+});
+
+test('a failed module import immediately reports an unavailable authority, without inventing a result', async () => {
+  for (const [msg, losesAuthority, shouldReport] of [[START, false, true], [START, true, false], [watched(), false, false]]) {
+    const r = rig();
+    await startAt(r, 'load', msg);
+    if (losesAuthority) r.end('takeover');
+    r.failLoad(); await tick();
+    assert.equal(r.runner.state(), null);
+    assert.equal(r.results().length, 0);
+    assert.deepEqual(r.sent, shouldReport ? [{ t: 'b.unavailable', battleId: START.battleId, rid: 1 }] : []);
+    r.runner.dispose();
+  }
+});
 
 for (const stage of ['load', 'catch-up']) {
   test(`b.end takeover during the ${stage}: the battle is still shown but never reports from then on`, async () => {

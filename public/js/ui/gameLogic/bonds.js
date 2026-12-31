@@ -4,6 +4,7 @@ import { int, isObj } from './shared.js';
 import { diyPicks } from './diy.js';
 import { t } from '../../../../shared/i18n.js';
 import { grantedBondsByMorph } from '../../../../shared/plugins/rules.js';
+import { bondBanRule } from '../../../../shared/bondBans.js';
 
 
 // ---- bonds -------------------------------------------------------------------------------------------
@@ -43,6 +44,27 @@ export function bondTier(count, thresholds, maxCount = null) {
   let t = 0;
   for (const th of Array.isArray(thresholds) ? thresholds : []) if (c >= th) t += 1;
   return t;
+}
+
+/** Display the effect stage, including version data whose activation thresholds omit the enhanced effect.
+ * These blackboard keys are the same member/layer gates read by sim/content/bonds. */
+export function bondDisplayStage(bond, entry, effect = null) {
+  if (!entry?.active || entry.off) return 0;
+  const thresholds = entry.thresholds?.length ? entry.thresholds : bond?.thresholds || [];
+  const first = thresholds[0] || 1;
+  const params = { ...(effect?.params || {}), ...(bond?.bb || {}) };
+  const buffs = [params, ...(effect?.buffs || []).map(buff => buff.bb || {})];
+  const memberGates = new Set(thresholds.slice(1));
+  const layerGates = new Set();
+  for (const bb of buffs) {
+    for (const key of ['power_bond_char_cnt', 'ex_bond_char_cnt', 'ex_char_cnt']) {
+      if (Number.isFinite(bb[key]) && bb[key] > first) memberGates.add(bb[key]);
+    }
+    if (Number.isFinite(bb.power_bond_stack_cnt) && bb.power_bond_stack_cnt > 0) layerGates.add(bb.power_bond_stack_cnt);
+  }
+  const byMembers = 1 + [...memberGates].filter(need => entry.count >= need).length;
+  const byLayers = 1 + [...layerGates].filter(need => entry.layers >= need).length;
+  return Math.max(1, entry.tier || 0, byMembers, byLayers);
 }
 
 /** Next threshold above the count, or null when maxed. */
@@ -158,7 +180,9 @@ export function harmonyMembers(priv, getChess = () => null) {
  * Member rows of a bond popup: every visible member with owned / on-board / in-hand / banned state, plus the player's
  * operators that are members through 变形同构体 (grantedBonds; `granted: true` and `items`: the item ids of the copy that
  * wears the pair — the card the row opens shows them; one row per operator — normal and elite copies are one member,
- * like the count's distinct members), so "成员 x/y" agrees with the count the server reports (在场; memberHeadCount).
+ * like the count's distinct members), so "成员 x/y" agrees with the count the server reports (在场; memberHeadCount); a
+ * 自选 piece's granted row carries its operator — `rec` (the normal form) and a teammate's piece's `pick` — like a 自选
+ * member row (#846: it drew the empty 甄选干员 slot).
  * 0.2.0 自选编队: the 自选 pieces of the bond (a DIY slot filled with an operator, whose bonds come from its factions — the
  * own pieces through `getChess` (gameLogic/diy.js diyGetter), a teammate's through `pieceRecord` (its UnitInfo `diy`
  * pick) are rows too (`diy: true`, the operator's name and record `rec`: its normal form, one row per slot like a
@@ -183,7 +207,7 @@ export function bondMembers(bond, priv, banned = [], getChess = () => null, getI
   // visibleMembers is the drawn list whenever it is an array, including [] (a bond whose only
   // catalogue members are hidden). members still names those hidden ids for grants. Missing
   // visibleMembers (older payloads) falls back to members.
-  const members = Array.isArray(bond?.visibleMembers) ? bond.visibleMembers : (Array.isArray(bond?.members) ? bond.members : []);
+  const members = [...(Array.isArray(bond?.visibleMembers) ? bond.visibleMembers : (Array.isArray(bond?.members) ? bond.members : []))];
   const baseOf = (id) => getChess(id)?.baseId || (typeof id === 'string' ? id.replace(/_b$/, '_a') : id);
   const onBoard = new Set();
   const owned = new Set();
@@ -193,28 +217,52 @@ export function bondMembers(bond, priv, banned = [], getChess = () => null, getI
   const granted = new Map();
   const grants = (p) => typeof bond?.bondId === 'string' && grantedBonds(p.items, getItem, mode).includes(bond.bondId);
   const recOf = (p) => (pieceRecord ? pieceRecord(p) : getChess(p.id));
+  // Strategy-only members stay hidden until owned. Add their native bonds before checking
+  // equipment grants, sharing the normal/elite row and ownership state with visible members.
+  const ownedMember = (p, base) => {
+    if (memberSet.has(base) || !recOf(p)?.bonds?.includes(bond?.bondId)) return;
+    memberSet.add(base);
+    members.push(base);
+  };
   /** a composed 自选 record whose operator carries this bond */
   const diyOfBond = (rec) => isObj(rec) && typeof rec.diyFor === 'string' && Array.isArray(rec.bonds) && rec.bonds.includes(bond?.bondId);
   /** slot base id → { on, hand, owned, rec, pick } — the player's 自选 pieces and picks whose operator carries this bond */
   const diy = new Map();
+  /** a piece's 自选 pick (its UnitInfo `diy`: a teammate's piece) or null */
+  const pickOf = (p) => (isObj(p.diy) && typeof p.diy.charId === 'string' ? p.diy : null);
+  /** the normal form of a composed 自选 record `rec` (an elite copy is the same member, drawn as its normal form) */
+  const normalOf = (rec, pick) => (rec.isGolden ? recOf(pick ? { kind: 'chess', id: rec.diyFor, diy: pick } : { kind: 'chess', id: rec.diyFor }) : rec);
   const diyOf = (p, on, hand) => {
     const rec = recOf(p);
     if (!diyOfBond(rec)) return false;
     const g = diy.get(rec.diyFor);
     if (g) { g.on = g.on || on; g.hand = g.hand || hand; return true; }
     // the row draws the normal form, as a member row its base chess (an elite copy is the same member)
-    const pick = isObj(p.diy) && typeof p.diy.charId === 'string' ? p.diy : null;
-    const normal = rec.isGolden ? recOf(pick ? { kind: 'chess', id: rec.diyFor, diy: pick } : { kind: 'chess', id: rec.diyFor }) : rec;
+    const pick = pickOf(p);
+    const normal = normalOf(rec, pick);
     diy.set(rec.diyFor, { on, hand, owned: true, rec: diyOfBond(normal) && normal.diyFor === rec.diyFor ? normal : rec, pick });
     return true;
   };
+  /**
+   * A row granted through 变形同构体 (#846): a 自选 piece (a composed record, `diyFor`) keeps its operator — the record's
+   * normal form and a teammate's pick — so the row shows that operator, not the empty 甄选干员 slot; null otherwise.
+   */
+  const grantedDiy = (p) => {
+    const rec = recOf(p);
+    if (!isObj(rec) || typeof rec.diyFor !== 'string') return null;
+    const pick = pickOf(p);
+    const normal = normalOf(rec, pick);
+    return { rec: isObj(normal) && normal.diyFor === rec.diyFor ? normal : rec, pick };
+  };
+  const grantOf = (p, on, hand) => ({ on, hand, items: itemIds(p), ...grantedDiy(p) });
   const itemIds = (p) => p.items.map((it) => (typeof it === 'string' ? it : it?.id)).filter((x) => typeof x === 'string');
   for (const p of Array.isArray(priv?.board) ? priv.board : []) {
     if (p?.kind !== 'chess') continue;
     const base = baseOf(p.id);
     onBoard.add(base); owned.add(base);
     if (diyOf(p, true, false)) continue;
-    if (!memberSet.has(base) && !granted.has(base) && grants(p)) granted.set(base, { on: true, hand: false, items: itemIds(p) });
+    ownedMember(p, base);
+    if (!memberSet.has(base) && !granted.has(base) && grants(p)) granted.set(base, grantOf(p, true, false));
   }
   for (const [list, hand] of [[priv?.hand, true], [priv?.temp, false]]) {
     for (const p of Array.isArray(list) ? list : []) {
@@ -223,9 +271,10 @@ export function bondMembers(bond, priv, banned = [], getChess = () => null, getI
       owned.add(base);
       if (hand) inHand.add(base);
       if (diyOf(p, false, hand)) continue;
+      ownedMember(p, base);
       if (memberSet.has(base) || !grants(p)) continue;
       const g = granted.get(base);
-      if (!g) granted.set(base, { on: false, hand, items: itemIds(p) });
+      if (!g) granted.set(base, grantOf(p, false, hand));
       else if (hand) g.hand = true;
     }
   }
@@ -242,8 +291,9 @@ export function bondMembers(bond, priv, banned = [], getChess = () => null, getI
     return { id, tier: c?.tier ?? 0, name: c?.name ?? id, onBoard: onBoard.has(id), owned: owned.has(id), inHand: inHand.has(id), banned: bannedSet.has(id) };
   });
   for (const [id, g] of granted) {
-    const c = getChess(id);
-    rows.push({ id, tier: c?.tier ?? 0, name: c?.name ?? id, onBoard: g.on, owned: true, inHand: g.hand, banned: false, granted: true, items: g.items });
+    const c = g.rec || getChess(id);
+    rows.push({ id, tier: c?.tier ?? 0, name: c?.name ?? id, onBoard: g.on, owned: true, inHand: g.hand, banned: false, granted: true, items: g.items,
+      ...(g.rec ? { rec: g.rec } : {}), ...(g.pick ? { pick: g.pick } : {}) });
   }
   for (const [id, g] of diy) {
     rows.push({ id, tier: g.rec.tier ?? 0, name: g.rec.name ?? id, onBoard: g.on, owned: g.owned, inHand: g.hand, banned: bannedSet.has(id) || diyBanned.has(id), diy: true, rec: g.rec, ...(g.pick ? { pick: g.pick } : {}) });
@@ -284,18 +334,22 @@ export function bannedPerBond(bonds, bannedChess) {
 
 /**
  * The two kinds of greyed bonds of a match (research 01 A2, 06 addendum D):
- *   drawn  — the per-match drawn set D (m.public drawnDisabledBonds): only operators whose EVERY bond is in D leave
- *            the pool, so these bonds stay activatable (multi-bond members, 变形同构体, 调和) — "部分盟约所含干员阵容不完整";
+ *   drawn  — the per-match operator-ban draw (m.public drawnDisabledBonds): these bonds stay activatable
+ *            through eligible members, 变形同构体 and 调和 — "部分盟约所含干员阵容不完整";
  *   off    — the mode's static inactive list (FUNNY): never activates this match — "本局禁用".
  * Older payloads without drawnDisabledBonds: disabledBonds minus the static list.
  * @param {any} pub m.public
  * @param {string[]} [staticInactive] config.modes[modeId].inactiveBondIds
+ * @param {any} [config] version config
  * @returns {{ drawn: Set<string>, off: Set<string> }}
  */
-export function disabledBondSets(pub, staticInactive = []) {
-  const off = new Set(Array.isArray(staticInactive) ? staticInactive : []);
+export function disabledBondSets(pub, staticInactive = [], config = null) {
+  const off = modeOffBonds({ inactiveBondIds: staticInactive }, config);
   const src = Array.isArray(pub?.drawnDisabledBonds) ? pub.drawnDisabledBonds : Array.isArray(pub?.disabledBonds) ? pub.disabledBonds : [];
   const drawn = new Set(src.filter((b) => typeof b === 'string' && !off.has(b)));
+  if (bondBanRule(config) && Array.isArray(staticInactive)) {
+    for (const id of staticInactive) if (typeof id === 'string') drawn.add(id);
+  }
   return { drawn, off };
 }
 
@@ -320,10 +374,11 @@ export function briefingBondTip(name, state, bannedN = 0) {
  * and the bond popup mark these 本局禁用 (briefingBondTip 'off'); since 0.1.3 the server also lists such a bond the player
  * has members of (`off: true`, server/match/bondsMeta.js offBondCounts) and the strip shows it as a grey 本局禁用 disc.
  * @param {any} mode config.json modes[modeId] (data.js getMode), or null
+ * @param {any} [config] version config
  * @returns {Set<string>}
  */
-export function modeOffBonds(mode) {
-  const list = isObj(mode) && Array.isArray(mode.inactiveBondIds) ? mode.inactiveBondIds : [];
+export function modeOffBonds(mode, config = null) {
+  const list = !bondBanRule(config) && isObj(mode) && Array.isArray(mode.inactiveBondIds) ? mode.inactiveBondIds : [];
   return new Set(list.filter((b) => typeof b === 'string'));
 }
 

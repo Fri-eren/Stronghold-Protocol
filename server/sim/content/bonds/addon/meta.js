@@ -68,14 +68,30 @@ const prepEnded = (ctx) => ctx.phase === 'PREP' && ctx.counter(C_PREP_ENDED) ===
 
 function latchVisiDiscount(ctx) {
   if (!ctx.bondActive('visiShip')) return;
-  const p = buff(ctx, 'visiShip', 'bond_multi_layer_char_goods_price_bond_discount');
+  const p = visiDiscount(ctx);
   const L = ctx.layers('visiShip');
   const cur = ctx.counter(C_VISI_DISC);
   const t = L >= n(p.layer2, Infinity) ? 2 : L >= n(p.layer1, Infinity) ? 1 : 0;
   if (t > cur) {
     ctx.setCounter(C_VISI_DISC, t);
-    ctx.toast(t >= 2 ? '【远见】所有干员购买价格永久降低' : '【远见】远见干员购买价格永久降低', 'info');
+    ctx.toast(t >= 2 && !p.stacking ? '【远见】所有干员购买价格永久降低' : '【远见】远见干员购买价格永久降低', 'info');
   }
+}
+
+function visiDiscount(ctx) {
+  const tiers = buff(ctx, 'visiShip', 'bond_goods_disc_tier2');
+  if (tiers.layer_list) {
+    const [layer1, layer2] = String(tiers.layer_list).split(',').map(Number);
+    // 第三期 (bond_goods_disc_tier2): <首次到达150层>【远见】干员获得/额外/永久-1 — member-only and it STACKS (total -2).
+    // 第二期 (bond_multi_layer_char_goods_price_bond_discount): <首次到达150层> replaces it with one that covers every
+    // chess in the shop (below: t >= 2 drops the bond filter and stays at `discount`).
+    return { layer1, layer2, discount: tiers.discount, bond: tiers.bond, stacking: true };
+  }
+  const modern = buff(ctx, 'visiShip', 'bond_multi_layer_char_goods_price_bond_discount');
+  if (modern.layer1 != null) return modern;
+  const own = buff(ctx, 'visiShip', 'bond_layer_char_goods_price_bond_discount');
+  const all = buff(ctx, 'visiShip', 'bond_layer_char_goods_price_discount');
+  return { layer1: own.layer, layer2: all.layer, discount: all.discount ?? own.discount, bond: own.bond };
 }
 
 function visiSettle(ctx) {
@@ -114,10 +130,11 @@ export function registerMeta(registry) {
       if (!ev || ev.kind !== 'chess') return;
       const t = ctx.counter(C_VISI_DISC);
       if (t <= 0) return;
-      const p = buff(ctx, 'visiShip', 'bond_multi_layer_char_goods_price_bond_discount');
-      const disc = n(p.discount);
+      const p = visiDiscount(ctx);
+      const base = n(p.discount);
+      const disc = p.stacking ? base * Math.max(1, t) : base;
       if (!(disc > 0)) return;
-      if (t < 2) {
+      if (p.stacking || t < 2) {
         const rec = ctx.chessRecord(ev.id);
         if (!rec || !Array.isArray(rec.bonds) || !rec.bonds.includes(p.bond || 'visiShip')) return;
       }
@@ -129,12 +146,36 @@ export function registerMeta(registry) {
     ...settler('miraShip', miraSettle),
     onRefresh(ctx, ev) {
       if (!ev || ev.trigger || !ctx.bondActive('miraShip')) return;
+      // <首次达到100层>调度中心刷新时至少出现一名等同于当前调度中心等级的干员 (bond_layer_shop_same_tier {layer:100})
+      const milestone = buff(ctx, 'miraShip', 'bond_layer_shop_same_tier');
+      if (ctx.layers('miraShip') >= n(milestone.layer, 100)) {
+        const level = ctx.shopLevel();
+        const slots = ctx.shopSlots();
+        const chess = slots.map((slot, i) => (slot && slot.kind === 'chess' ? i : -1)).filter((i) => i >= 0);
+        if (chess.length && !chess.some((i) => ctx.gd.tierOf(slots[i].id) === level)) {
+          const id = ctx.rollChess({ tier: level, maxTier: level });
+          if (id) ctx.setShopSlot(chess[chess.length - 1], { kind: 'chess', id });
+        }
+      }
       if (ctx.grantFreeRefresh(0) > 0) return;
       const p = buff(ctx, 'miraShip', 'bond_refresh_shop_next_free');
       const chance = Math.max(0, Math.min(1, n(p.baseprob) + n(p.prob) * ctx.layers('miraShip')));
       if (ctx.rng() < chance) {
         ctx.grantFreeRefresh(1);
         ctx.toast('【奇迹】下次刷新不消耗资金', 'info');
+      }
+    },
+  });
+
+  registry.bond('skillfulShip', {
+    onRefresh(ctx, ev) {
+      if (ev?.trigger || !ctx.bondActive('skillfulShip') || ctx.roundStats().refreshes !== 1) return;
+      const p = buff(ctx, 'skillfulShip', 'bond_layer_refresh_shop_award_equip');
+      if (ctx.layers('skillfulShip') < n(p.layer, Infinity)) return;
+      let left = n(p.count);
+      for (const [i, slot] of ctx.shopSlots().entries()) {
+        if (left <= 0) break;
+        if (slot?.kind === 'item' && !slot.sold) { ctx.setShopSlot(i, { ...slot, price: n(p.price) }); left--; }
       }
     },
   });

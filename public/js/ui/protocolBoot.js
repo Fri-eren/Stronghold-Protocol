@@ -8,9 +8,14 @@
 // stays (screens/game.js asks bootArtReady); with prefers-reduced-motion the screen shows at once, without the motion.
 // Styles: css/screens/protocol-boot.css.
 import { html, Icon } from './components.js';
-import { PlayerAvatar } from './gameComponents.js';
-import { uiUrl } from './assetUrls.js';
+import { PlayerAvatar, Img, useGameData } from './gameComponents.js';
+import { uiUrl, enemyIconUrl, factionIconUrl } from './assetUrls.js';
+import { useStore } from '../store.js';
+import { cardContext, cardOperators, seatPortrait, seatOperator, seatCardSkin } from './seatArt.js';
+import { OpeningModel } from './openingModel.js';
+import { factionTypes } from './gameLogic.js';
 import { data } from '../data.js';
+import { recoverImageError, preloadImage } from '../image.js';
 import { t } from '../../../shared/i18n.js';
 
 const cx = (...p) => p.flat().filter(Boolean).join(' ');
@@ -18,7 +23,7 @@ const cx = (...p) => p.flat().filter(Boolean).join(' ');
 /** How long the screen takes to fade once BATTLE_CHECK is over (screens/game.js keeps it mounted meanwhile). */
 export const BOOT_LEAVE_MS = 350;
 
-// the pre-game's sprites: this screen's, and the 请选择策略 band's (ui/turnBanner.js) — fetched and judged together
+// the pre-game's sprites are fetched before the protocol screen opens
 const ART = ['battleReady/rhodes', 'battleReady/bg_terrain', 'battleReady/bg_mountain1', 'battleReady/bg_mountain2', 'battleReady/bg_ring',
   'settle/common_logo', 'battleReady/rhodes_outline', 'roundStartDialog/round_emoji_head'];
 
@@ -31,22 +36,46 @@ let bootArt = null;
  */
 export const bootArtReady = () => bootArt === true;
 
+const waiting = new Set();
 /**
- * Fetch the sprites when the match screen opens (screens/game.js, once per page; the band draft before BATTLE_CHECK
- * leaves them time). A missing pack never turns ready.
+ * Calls `fn` once the sprites are in (at once when they already are) and returns the unsubscribe: the band draft's first
+ * turn starts before screens/game.js has fetched them. A missing pack never calls it.
+ * @param {() => void} fn
+ */
+export function onBootArt(fn) {
+  if (bootArt === true) { fn(); return () => {}; }
+  waiting.add(fn);
+  return () => { waiting.delete(fn); };
+}
+
+/**
+ * Fetch the sprites early — as a room is entered (main.js warmGameData, once the art list is in), when the match screen
+ * opens (screens/game.js) and when the band draft mounts (screens/bandDraft.js) —, once per page; the first call that
+ * finds the art list loaded starts it. A missing pack never turns ready.
  */
 export function preloadBootArt() {
   if (bootArt !== null || typeof Image !== 'function') return;
-  bootArt = false;
   const assets = data.get('assets');
+  if (!assets) return; // the art list is not in yet: a later call starts it
+  bootArt = false;
   const urls = ART.map((k) => uiUrl(assets, k));
   if (!urls.every(Boolean)) return;
   let left = urls.length;
+  // held until every sprite is in: an Image nothing refers to may be collected mid-load, which cancels its request
+  const imgs = [];
   for (const src of urls) {
-    const img = new Image();
-    img.onload = () => { left -= 1; if (left === 0) bootArt = true; };
-    img.onerror = () => { left = -1; };
-    img.src = src;
+    const img = preloadImage(src, {
+      onLoad: () => {
+        left -= 1;
+        if (left !== 0) return;
+        imgs.length = 0;
+        bootArt = true;
+        for (const fn of [...waiting]) fn();
+        waiting.clear();
+      },
+      onError: () => { left = -1; },
+    });
+    imgs.push(img);
   }
 }
 
@@ -70,22 +99,26 @@ export function bootLayout(n) {
   });
 }
 
-/** An official sprite as a positioned image (no lazy loading: the screen lasts 3 s). */
+/** An official sprite as a positioned image (no lazy loading: the screen lasts about 2.3 s). */
 function Art({ k, class: cls, mask = false }) {
   const src = uiUrl(data.get('assets'), k);
   if (!src) return null;
   return mask
     ? html`<i class=${cls} style=${`--src:url("${src}")`}></i>`
-    : html`<img class=${cls} src=${src} alt="" draggable="false" />`;
+    : html`<img crossorigin="anonymous" class=${cls} src=${src} alt="" draggable="false" onError=${(event) => recoverImageError(event)} />`;
 }
 
 /**
  * 「协议启动！」. `leaving` fades it out.
  * @param {{ players: any[], myId: any, leaving?: boolean }} props
  */
-export function ProtocolBoot({ players, myId, leaving = false }) {
+export function ProtocolBoot({ players, myId, pub = null, leaving = false }) {
+  const gd = useGameData(), room = useStore(s => s.room);
   const list = (Array.isArray(players) ? players : []).slice(0, 6);
   const spots = bootLayout(list.length);
+  const context = { ...cardContext(cardOperators(gd.list('chess'))), m: gd.m };
+  const seats = (room?.seats || []).filter(Boolean).slice(0, 4);
+  const boss = gd.boss(pub?.bossId), types = factionTypes(pub?.factions);
   return html`<div class=${cx('pboot', list.length <= 1 && 'pboot--solo', leaving && 'is-leaving')} role="status" aria-live="polite" aria-label=${t('协议启动！')}
       data-testid="protocol-boot">
     <div class="pboot__stage">
@@ -98,7 +131,7 @@ export function ProtocolBoot({ players, myId, leaving = false }) {
         ${[[117, 393], [117, 732], [1800, 393], [1800, 732]].map(([x, y]) => html`<i key=${`${x}-${y}`} class="pboot__cross"
           style=${`--x:${x};--y:${y}`}></i>`)}
       </div>
-      <div class="pboot__ship" aria-hidden="true"><${Art} k="battleReady/rhodes" class="pboot__shipimg" /></div>
+      <div class="pboot__ship" aria-hidden="true"><${Art} k="battleReady/rhodes" class="pboot__shipimg" /><${Art} k="battleReady/rhodes" class="pboot__shipimg pboot__shipimg--hot" /></div>
       <svg class="pboot__lines" viewBox="0 0 1920 1080" aria-hidden="true">
         ${spots.filter((s) => s.from).map((s, i) => html`<g key=${i} style=${`--i:${i}`}>
           <line x1=${s.from[0]} y1=${s.from[1]} x2=${s.to[0]} y2=${s.to[1]} pathLength="1" />
@@ -106,7 +139,7 @@ export function ProtocolBoot({ players, myId, leaving = false }) {
           <rect x=${s.from[0] - 11} y=${s.from[1] - 11} width="22" height="22" class="pboot__anchor" />
         </g>`)}
       </svg>
-      ${list.map((p, i) => {
+      ${list.length <= 1 ? list.map((p, i) => {
         const s = spots[i];
         return html`<div key=${p.playerId ?? i} class=${cx('pboot__card', `pboot__card--${s.side}`, p.playerId === myId && 'is-self')}
             style=${`--x:${s.x};--y:${s.y};--i:${i}`}>
@@ -117,7 +150,15 @@ export function ProtocolBoot({ players, myId, leaving = false }) {
           </span>
           <span class="pboot__face"><${PlayerAvatar} player=${p} self=${p.playerId === myId} /></span>
         </div>`;
-      })}
+      }) : null}
+      ${list.length > 1 ? html`<div class="pboot-allies">${list.map(p => html`<div key=${p.playerId}><${PlayerAvatar} player=${p} self=${p.playerId === myId} /><b>${p.name}<small>▣ COMPLETE</small></b></div>`)}</div>
+        <div class="pboot-enemies">${boss ? html`<div><b>${boss.name}</b><${Img} src=${enemyIconUrl(gd.m, boss.enemyKey)} alt="" /></div>` : null}
+          ${types.map(type => html`<div key=${type}><b>${gd.factions?.types?.[type]?.name || type}</b><${Img} src=${factionIconUrl(gd.m, gd.factions?.types?.[type]?.icon)} alt="" /></div>`)}</div>
+        <div class="pboot-portraits">${seats.map(p => {
+          const rec = seatOperator(p, context)?.chess;
+          return html`<${OpeningModel} key=${p.playerId} assetId=${rec?.charId} skinId=${seatCardSkin(p, rec?.charId, { myId, players: seats }) || ''} fallback=${seatPortrait(p, context)} />`;
+        })}</div>
+        ${boss ? html`<div class="pboot-leader"><${OpeningModel} assetId=${boss.enemyKey} fallback=${enemyIconUrl(gd.m, boss.enemyKey)} /></div>` : null}` : null}
       <h2 class="pboot__title">${t('协议启动！')}</h2>
       <span class="pboot__sub">STRONGHOLD PROTOCOL</span>
       <span class="pboot__conn">${t('正在连接')}<i class="pboot__dots"></i></span>

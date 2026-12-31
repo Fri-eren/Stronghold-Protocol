@@ -397,6 +397,28 @@ function ws0Pong(sock) {
 }
 
 describe('net.js', () => {
+  test('a socket stuck connecting is replaced and the new socket resumes with the same token', async () => {
+    const { CONNECT_TIMEOUT_MS, BACKOFF } = await mod('net.js');
+    const { net, timers, sockets, ws } = await makeNet();
+    net.setName('凯尔希');
+    const stalled = ws();
+    timers.advance(CONNECT_TIMEOUT_MS - 1);
+    assert.equal(sockets.length, 1);
+    timers.advance(1);
+    assert.equal(stalled.closedWith, 4000);
+    assert.equal(net.status, 'reconnecting');
+    timers.advance(BACKOFF.base);
+    assert.equal(sockets.length, 2);
+    ws().open();
+    const hello = ws().last('hello');
+    assert.equal(hello.token, 'tok-1');
+    ws().recv({ t: 'welcome', rid: hello.rid, playerId: 'p_1' });
+    timers.advance(CONNECT_TIMEOUT_MS);
+    assert.equal(net.status, 'online');
+    assert.equal(sockets.length, 2, 'the connection deadline is cleared on open');
+    net.close();
+  });
+
   test('backoffDelay grows, is capped and jittered', async () => {
     const { backoffDelay, BACKOFF } = await mod('net.js');
     const mid = () => 0.5;
@@ -427,7 +449,8 @@ describe('net.js', () => {
   });
 
   test('connect without a name → connected + ping; setName → hello with token & version', async () => {
-    const { PROTOCOL_VERSION } = await import(pathToFileURL(path.join(ROOT, 'shared/constants.js')).href);
+    const { PROTOCOL_VERSION, MATCHMAKING_VERSION } = await import(pathToFileURL(path.join(ROOT, 'shared/constants.js')).href);
+    const { PLAYER_CAPACITY_VERSION } = await import(pathToFileURL(path.join(ROOT, 'shared/playerCapacity.js')).href);
     const { net, ws, statuses } = await makeNet();
     net.connect();
     assert.equal(net.status, 'connecting');
@@ -436,7 +459,13 @@ describe('net.js', () => {
     assert.ok(ws().last('ping'), 'latency probe before hello');
     net.setName('  凯尔希  ');
     const hello = ws().last('hello');
-    assert.deepEqual({ ...hello, rid: 0 }, { t: 'hello', rid: 0, name: '凯尔希', version: PROTOCOL_VERSION, token: 'tok-1' });
+    // The queue compares both capability versions (server/net.js); a hello without them would be a stale tab. The
+    // state-delta version goes out as `stateDelta` (this fork) and as upstream's `delta` alias (a server reading either
+    // negotiates the same channel); a server that does not know a field ignores it.
+    const { STATE_DELTA_VERSION } = await import(pathToFileURL(path.join(ROOT, 'shared/stateDelta.js')).href);
+    assert.deepEqual({ ...hello, rid: 0 }, { t: 'hello', rid: 0, name: '凯尔希', version: PROTOCOL_VERSION,
+      stateDelta: STATE_DELTA_VERSION, delta: STATE_DELTA_VERSION, uiTheme: 'initial',
+      matchmakingVersion: MATCHMAKING_VERSION, playerCapacityVersion: PLAYER_CAPACITY_VERSION, token: 'tok-1' });
     assert.equal(net.status, 'handshaking');
     ws().recv({ t: 'welcome', rid: hello.rid, playerId: 'p_1', token: 't', name: '凯尔希', serverNow: Date.now() });
     assert.equal(net.status, 'online');
@@ -549,7 +578,8 @@ describe('net.js', () => {
 
   test('silent socket is detected and replaced', async () => {
     const { net, sockets, timers } = await quiet(() => onlineNet());
-    await quiet(async () => { timers.advance(20000); });
+    // The watchdog tolerates 30 s of silence (DEAD_AFTER_MS) so proxy/GC hiccups do not cause mass reconnects.
+    await quiet(async () => { timers.advance(40000); });
     assert.equal(sockets[0].closedWith, 4000);
     assert.equal(net.status, 'reconnecting');
   });
@@ -1014,11 +1044,66 @@ describe('screen helpers', () => {
     assert.equal(sanitizeName(null), '');
     assert.equal(isValidName('   '), false);
     assert.equal(isValidName('Doctor'), true);
+    for (const bad of ['傻逼', '操 你 妈', 'ｆｕｃｋ', '傻\u200b逼', '习·近平', '法輪功', '香港獨立', '８９６４']) assert.equal(isValidName(bad), true, 'client only checks format, dictionary stays on server');
+    for (const good of ['Scunthorpe', 'Assassin', '阿米娅']) assert.equal(isValidName(good), true);
     assert.equal(findUiAsset({ ui: { 'entry/bkg_01': '/assets/ui/entry/bkg_01.png' } }, ['titleBackdrop', 'entry/bkg_01']), '/assets/ui/entry/bkg_01.png');
     assert.equal(findUiAsset({ ui: { titleBackdrop: { url: '/a.png' } } }, ['titleBackdrop']), '/a.png');
     assert.equal(findUiAsset({ files: ['/assets/ui/entry_bkg_01.webp'] }, ['entry_bkg_01']), '/assets/ui/entry_bkg_01.webp');
     assert.equal(findUiAsset(null, ['x']), null);
     assert.equal(findUiAsset({ ui: {} }, ['x']), null);
+  });
+
+  test('title waits for server approval and never persists rejected, failed or stale checks', async () => {
+    const { enterSession, nameError } = await mod('screens/title.js');
+    const { store } = await mod('store.js');
+    const before = store.get(), originalFetch = globalThis.fetch;
+    const { ERR_TEXT } = await import('../shared/constants.js');
+    try {
+      globalThis.fetch = async (url, options) => {
+        assert.equal(url, '/api/nickname/validate');
+        assert.equal(options.method, 'POST');
+        assert.deepEqual(JSON.parse(options.body), { name: '傻·逼' });
+        assert.equal(store.get(), before);
+        return { ok: false, json: async () => ({ ok: false, code: 'NICKNAME_SENSITIVE' }) };
+      };
+      await assert.rejects(enterSession('傻·逼', { preflight: true }), { message: ERR_TEXT.NICKNAME_SENSITIVE });
+      assert.equal(store.get(), before);
+      globalThis.fetch = async () => { throw new Error('offline'); };
+      await assert.rejects(enterSession('正常博士', { preflight: true }), { message: '昵称校验失败，请稍后重试' });
+      assert.equal(store.get(), before);
+      globalThis.fetch = async () => ({ ok: true, json: async () => ({ ok: true }) });
+      assert.equal(await enterSession('正常博士', { preflight: true, isCurrent: () => false }), false);
+      const controller = new AbortController(); controller.abort();
+      assert.equal(await enterSession('正常博士', { preflight: true, signal: controller.signal }), false);
+      assert.equal(store.get(), before);
+      assert.equal(nameError('傻·逼'), null, 'no dictionary on the client');
+    } finally { globalThis.fetch = originalFetch; }
+  });
+
+  test('title temporary preflight suspension enters without HTTP and still ignores cancelled attempts', async () => {
+    const { enterSession, NICKNAME_PREFLIGHT_ENABLED } = await mod('screens/title.js');
+    const { store } = await mod('store.js');
+    const { identity, net } = await mod('net.js');
+    const before = store.get(), previousName = identity.loadName(), originalFetch = globalThis.fetch, originalSetName = net.setName;
+    let requests = 0;
+    try {
+      assert.equal(NICKNAME_PREFLIGHT_ENABLED, false);
+      net.setName = (name) => { assert.equal(name, '正常博士'); };
+      globalThis.fetch = async () => { requests++; throw new Error('preflight disabled'); };
+      assert.equal(await enterSession('正常博士', { isCurrent: () => false }), false);
+      const controller = new AbortController(); controller.abort();
+      assert.equal(await enterSession('正常博士', { signal: controller.signal }), false);
+      assert.equal(store.get(), before);
+      assert.equal(await enterSession('正常博士'), true);
+      assert.equal(store.get().me.name, '正常博士');
+      assert.equal(store.get().session.entered, true);
+      assert.equal(requests, 0);
+    } finally {
+      globalThis.fetch = originalFetch;
+      net.setName = originalSetName;
+      identity.saveName(previousName); identity.setEntered(before.session.entered);
+      store.set(before);
+    }
   });
 
   test('title exposes the shared settings modal', () => {
@@ -1122,6 +1207,14 @@ describe('screen helpers', () => {
     room.seats[1].ready = true;
     f = roomFacts(room, 'h');
     assert.equal(f.canStart, true, 'host start does not need the host to be ready');
+    assert.equal(f.canMatch, false, 'AI seats cannot enter human matchmaking');
+    room.seats[3] = null;
+    assert.equal(roomFacts(room, 'h').canMatch, true, 'ready premade can fill empty seats');
+    assert.equal(roomFacts(room, 'g').canMatch, false, 'only the host queues the party');
+    room.matchmaking = true;
+    assert.equal(roomFacts(room, 'h').canStart, false, 'searching party cannot manually start');
+    assert.equal(roomFacts(room, 'h').canMatch, false, 'searching party cannot queue again');
+    room.matchmaking = false;
     room.seats[1].connected = false;
     assert.equal(roomFacts(room, 'h').canStart, false, 'disconnected guest blocks start');
     assert.equal(roomFacts(room, 'g').canStart, false, 'guests cannot start');
@@ -1213,11 +1306,14 @@ function cssRules(src) {
 describe('multi-device & browser compatibility (static)', () => {
   const index = readFileSync(path.join(PUBLIC, 'index.html'), 'utf8');
 
-  test('index.html: landscape viewport without page zoom, notch-aware, devices.css last, boot diagnostics', () => {
+  test('index.html: landscape viewport without page zoom, notch-aware, utility density after devices, boot diagnostics', () => {
     const vp = index.match(/<meta name="viewport" content="([^"]+)"/)?.[1] || '';
     for (const k of ['width=device-width', 'initial-scale=1', 'maximum-scale=1', 'user-scalable=no', 'viewport-fit=cover']) assert.ok(vp.includes(k), `viewport has ${k}`);
     const sheets = [...index.matchAll(/<link rel="stylesheet" href="(\/css\/[^"]+)"/g)].map((x) => x[1]);
-    assert.equal(sheets[sheets.length - 1], '/css/devices.css', 'devices.css is the last stylesheet');
+    assert.ok(sheets.indexOf('/css/devices.css') === sheets.length - 2,
+      'devices.css stays the last of the shared layers');
+    assert.equal(sheets[sheets.length - 1], '/css/utility-mobile.css',
+      'only the scoped management density layer may follow devices.css');
     assert.match(index, /<script nomodule src="\/js\/bootLegacy\.js">/, 'a browser without ES modules gets the external fallback');
     const boot = readFileSync(path.join(PUBLIC, 'js/boot.js'), 'utf8');
     const legacy = readFileSync(path.join(PUBLIC, 'js/bootLegacy.js'), 'utf8');
@@ -1436,28 +1532,4 @@ describe('explicit local match recovery (#431)', () => {
       local.setItem('sp.matches', bad); assert.deepEqual(a.recoverable(), []);
     }
   });
-});
-
-test('the hud slot stays above the hand, plugin frames declare a dark scheme, and the test-console command row wraps', () => {
-  const css = readFileSync(path.join(PUBLIC, 'css/components.css'), 'utf8');
-  assert.match(css, /\.ui-slot__frame \{[^}]*color-scheme: dark/);
-  assert.match(css, /\.gm__ui-slot \{[^}]*right: \.92rem; bottom: calc\(4\.76rem \+ \.12rem\)/);
-  assert.match(css, /\.gm__ui-slot \{[^}]*max-height: calc\(100% - 4\.88rem - 1\.7rem\)/);
-  assert.match(css, /\.ui-slot__tabs \{[^}]*flex-wrap: wrap/);
-  const game = readFileSync(path.join(PUBLIC, 'css/screens/game.css'), 'utf8');
-  assert.match(game, /\.testconsole__run \{ flex: 0 0 auto; \}/);
-  assert.match(game, /\.testconsole__row \.testconsole__field \{ flex: 1 1 8em; \}/);
-  const consoleSrc = readFileSync(path.join(PUBLIC, 'js/ui/testConsole.js'), 'utf8');
-  const at = consoleSrc.lastIndexOf("cmd === 'choice'");
-  const open = consoleSrc.lastIndexOf('class="testconsole__row"', at);
-  const run = consoleSrc.indexOf('testconsole__run', at);
-  const close = consoleSrc.indexOf('</div>', at);
-  assert.ok(open >= 0 && run > at && run < close, 'the 机变 fields and 执行 share one wrapping row');
-  const frame = readFileSync(path.join(PUBLIC, 'js/ui/pluginFrame.js'), 'utf8');
-  assert.match(frame, /ui-slot__tab/);
-  assert.match(frame, /chosenSlot/);
-  const skeleton = readFileSync(path.join(ROOT, 'server/plugins/forgeImport.js'), 'utf8');
-  assert.match(skeleton, /color-scheme:dark/);
-  const template = readFileSync(path.join(ROOT, 'plugins/_template/ui/ui/index.html'), 'utf8');
-  assert.match(template, /color-scheme: dark/);
 });

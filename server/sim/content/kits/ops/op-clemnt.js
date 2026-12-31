@@ -12,7 +12,7 @@ import { absoluteRangeKeys, canTargetEnemy } from '../../../targeting.js';
 import { bodyInKeys, hitRect } from '../../../body.js';
 import { dirVec } from '../../../dir.js';
 import { COLS } from '../../../constants.js';
-import { hasHp } from '../../../damage.js';
+import { hasHp } from '../../../attack.js';
 
 const S1 = 'skchr_clemnt_1', S2 = 'skchr_clemnt_2', S3 = 'skchr_clemnt_3';
 const GROUND = Object.freeze({ canHitFly: false, groundOnly: true });
@@ -39,6 +39,7 @@ export default {
   char_4231_clemnt: (bb, raw) => {
     const t0 = talentBb(raw, 0), t1 = talentBb(raw, 1);
     const b1 = skillBb(raw, S1), b2 = skillBb(raw, S2), b3 = skillBb(raw, S3);
+    const s3Grid = skillRec(raw, S3)?.rangeGrid;
     const rider = ({ battle, unit, target, dealt }, ratio) => {
       if (dealt > 0 && hasHp(target)) battle.dealDamage(unit, target, {
         amount: dealt * ratio, type: 'element', element: 'erosion', isSkill: true, tags: ['skill', 'clemnt:rider'],
@@ -173,7 +174,8 @@ export default {
         },
         [S3]: {
           kind: 'ammo', ammo: num(b3.trigger_time, 10),
-          targeting: { rangeGrid: skillRec(raw, S3)?.rangeGrid, maxTargets: num(b3['attack@max_target'], 3) },
+          trigger: { rule: 'SKILL_RANGE', grid: s3Grid },
+          targeting: { rangeGrid: s3Grid, maxTargets: num(b3['attack@max_target'], 3) },
           attack: { atkScale: num(b3['attack@atk_scale'], 1), onHit(c) { rider(c, num(b3['attack@ep_damage_ratio'])); } },
           onAttack(c) { c.noAmmo = true; },
           onStart({ unit }) { unit.mem.clemntBombs = { marks: new Map(), tiles: new Map() }; },

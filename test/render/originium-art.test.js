@@ -75,5 +75,6 @@ test('活性源石: two variants are registered, picked by tile, and the pulse u
   assert.match(textures, /originium2\(ctx, x, y, s\) \{ originiumOverlay\(ctx, x, y, s, true\); \}/, 'the proc layer for the art path');
   assert.match(textures, /infection2: Object\.freeze\(\[Object\.freeze\(\{ src: 'D', rect: \[256, 512, 256, 256\] \}\), Object\.freeze\(\{ proc: 'originium2' \}\)\]\)/);
   assert.match(tiles, /case 'infection': return h < 4 \? 'infection' : 'infection2';/);
-  assert.match(tiles, /add\('infect', 'glow', P\.BLEND_MODES\.ADD, ORIGINIUM\.glow, 1\)/);
+  assert.match(tiles, /const add = \(r, c, kind, tex, blend, tint, n = 1\)/, 'one sprite by default');
+  assert.match(tiles, /add\(r, c, 'infect', 'glow', P\.BLEND_MODES\.ADD, ORIGINIUM\.glow(?:, 1)?\)/);
 });

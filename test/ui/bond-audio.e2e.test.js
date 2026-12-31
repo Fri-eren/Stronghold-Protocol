@@ -45,7 +45,7 @@ test('buying Matterhorn sends two live layer cues through the real client; resyn
       assert.equal(result.cues.length, 2); assert.equal(result.playing, true); assert.equal(result.state, 'running');
       assert.ok(result.cues.every(x => /act1autochess_b_ui_buffup/.test(x.url)));
       // host bandwidth layer 1: the served manifest names the cue with its content hash and the client fetches it through
-      // the extension-less /media/~<hash>/… route, cached immutably (skipped with SP_ASSET_INDEX=0: plain URLs)
+      // the extension-less /media/… route (this fork prefixes it with its release tag: /_v/<tag>/media/…)
       if (result.cues[0].url.includes('/~')) {
         assert.ok(result.cues.every(x => /^\/assets\/~[0-9a-f]{16}\/audio\//.test(x.url)), JSON.stringify(result.cues));
         const hit = mediaHits.find(h => /^\/media\/~[0-9a-f]{16}\/.*act1autochess_b_ui_buffup$/.test(h.p));

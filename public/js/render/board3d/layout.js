@@ -4,7 +4,7 @@
 //
 //   const board = buildBoard(stage, { uv: resolveUvTable(tiles), crate?: objMesh, area?: AREAS.normal })
 //   → { grid, buckets: { board, decal, pipe, glass, raised, raisedDecal }, gates: [{ r, c, kind: 'start'|'end' }], devices: [...],
-//       terrain: { water, mire, smog, infection: [[r,c]…] }, edges: [...cyan field edge strips], bounds, stats }
+//       terrain: { water, mire, smog, infection: [[r,c]…] }, bounds, stats }
 // `raised` / `raisedDecal` repeat only the device slabs — 射击台, 特制水上平台, 封印的地面 — with their side faces
 // reaching below the ground: those are runtime devices that an official scene (scene.js) does not contain, so they are
 // drawn on it (GitHub #569). The 'h' high ground is part of the scenes (act2 m01 / m02 model it) and is not repeated.
@@ -33,9 +33,10 @@
 // the striped hatch. The Final Assault benches (rows 0–1) are dark-rimmed plates with a 2×2 grid of light panels. The island ("drawn" tiles: content + the forbidden ring around it) stands on
 // panelled cliff faces; beyond it the official background plane shows through (scene.js).
 
-import { SURFACES, surfaceUV, sideRect, tintRgb } from './atlas.js';
+import { SURFACES, surfaceUV, sideRect } from './atlas.js';
 import { GLYPH, TILEKEY_GLYPH, TILE_H } from '../style.js';
 import { parsePenRect, PEN_RECT } from '../pen.js';
+import { cannonDirection, isStageCannon } from '../../../../shared/stageCannon.js';
 
 export const ROWS = 19;
 export const COLS = 21;
@@ -69,7 +70,11 @@ export const AREAS = Object.freeze({
 });
 
 /** Area set of a camera kind ('prep' | 'normal' | 'pen' | 'unite' | 'boss' | 'hidden' | 'bossPrep'). */
-export function areaFor(kind) {
+export function areaFor(kind, stage = null) {
+  if (stage?.config?.previewPlacement === 'right' && ['normal','prep','pen'].includes(kind)) {
+    const rect = parsePenRect(stage.config.enemy_place_rect);
+    if (rect) return [AREAS.normal[0], rect];
+  }
   if (kind === 'unite') return AREAS.unite;
   if (kind === 'boss' || kind === 'hidden' || kind === 'bossPrep') return AREAS.boss;
   return AREAS.normal;
@@ -81,6 +86,15 @@ export function unionAreas(...sets) {
   const seen = new Set();
   for (const s of sets) for (const a of s || []) { const k = `${a.r0},${a.r1},${a.c0},${a.c1}`; if (!seen.has(k)) { seen.add(k); out.push(a); } }
   return out;
+}
+
+/** Whether two area sets cover the same rectangles (a union allocates a new array, so identity is not enough). */
+function sameAreas(a, b) {
+  if (a === b) return true;
+  if (!a || !b || a.length !== b.length) return false;
+  const key = (x) => `${x.r0},${x.r1},${x.c0},${x.c1}`;
+  const ka = a.map(key).sort(), kb = b.map(key).sort();
+  return ka.every((k, i) => k === kb[i]);
 }
 const hash2 = (r, c) => ((r * 73856093) ^ (c * 19349663)) >>> 0;
 
@@ -248,7 +262,6 @@ export function sideCorners(dir, x0, x1, y0, y1, zb, zt) {
   }
 }
 
-const mul = (a, b) => [a[0] * b[0], a[1] * b[1], a[2] * b[2]];
 const scl = (a, k) => [a[0] * k, a[1] * k, a[2] * k];
 
 /**
@@ -256,7 +269,7 @@ const scl = (a, k) => [a[0] * k, a[1] * k, a[2] * k];
  * `ao` = corner occlusion [NL, NR, FR, FL] (1 = open).
  */
 function bevelTop(g, uvTable, t, zt, inset, drop, ao, tint) {
-  const x0 = t.c - 0.5, x1 = t.c + 0.5, y0 = t.r - 0.5, y1 = t.r + 0.5;
+  const x0 = t.c - 0.5, y0 = t.r - 0.5;
   const surf = uvTable[t.surf] || uvTable.concrete;
   const uv = surfaceUV({ ...surf, rot: ((surf.rot | 0) + (t.rot | 0)) % 360, flipX: !!surf.flipX !== !!t.flipX });
   const b = inset, zo = zt - drop;
@@ -331,6 +344,18 @@ export function buildBoard(stage, opts = {}) {
   const board = new Geom(), decal = new Geom(), pipe = new Geom(), glass = new Geom();
   const raised = new Geom(), raisedDecal = new Geom();
   const gates = [], terrain = { water: [], mire: [], smog: [], infection: [] };
+  // S / E gates come from the whole grid, not from the drawn tiles: the enemy half's start gate sits outside the
+  // current area and the `t.drawn` filter below would drop it, so watching one half lost the other side's red gate.
+  // A boss field is framed on its own arena, where the other gates would sit on top of the arena's own, so there
+  // only the gates inside `AREAS.boss` are collected.
+  const areaSet = opts.area || null;
+  const bossField = !!areaSet && sameAreas(areaSet, AREAS.boss);
+  for (let r = 0; r < ROWS; r++) for (let c = 0; c < COLS; c++) {
+    const g = grid[r][c].glyph;
+    if (g !== 'S' && g !== 'E') continue;
+    if (bossField && !areaSet.some((a) => r >= a.r0 && r <= a.r1 && c >= a.c0 && c <= a.c1)) continue;
+    gates.push({ r, c, kind: g === 'S' ? 'start' : 'end', z: 0 });
+  }
   let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
 
   for (let r = 0; r < ROWS; r++) for (let c = 0; c < COLS; c++) {
@@ -374,8 +399,7 @@ export function buildBoard(stage, opts = {}) {
     }
     // per-glyph extras
     switch (t.glyph) {
-      case 'S': gates.push({ r, c, kind: 'start', z: 0 }); break;
-      case 'E': gates.push({ r, c, kind: 'end', z: 0 }); break;
+      // S / E were collected over the whole grid above (the area filter must not drop the other half's gate).
       case 'I': case 'O': {
         const surf = UVT[t.glyph === 'I' ? 'arrowDown' : 'arrowUp'];
         if (surf) {
@@ -418,36 +442,6 @@ export function buildBoard(stage, opts = {}) {
     if (E && !S && !N && (r % 2 === 0)) corner(x1 - e, y0, `${r},${c},em`);
   }
 
-  // cyan field edge: emissive strips along the play areas' outer border (the official boundary glow)
-  const edges = [];
-  const zone = (t) => !!t && t.drawn && t.content && t.glyph !== 'a' && t.glyph !== 'A';
-  // "outside": undrawn tiles and the forbidden / separator tiles connected to them (interior holes are not)
-  const outside = new Set();
-  const stack = [];
-  for (let r = -1; r <= ROWS; r++) for (let c = -1; c <= COLS; c++) {
-    const t = at(r, c);
-    if (!t || !t.drawn) { outside.add(`${r},${c}`); stack.push([r, c]); }
-  }
-  while (stack.length) {
-    const [r, c] = stack.pop();
-    for (const [, dx, dy] of DIRS) {
-      const rr = r + dy, cc = c + dx, n = at(rr, cc);
-      if (!n || outside.has(`${rr},${cc}`) || !n.drawn || n.content) continue;
-      outside.add(`${rr},${cc}`);
-      stack.push([rr, cc]);
-    }
-  }
-  for (let r = 0; r < ROWS; r++) for (let c = 0; c < COLS; c++) {
-    const t = grid[r][c];
-    if (!zone(t)) continue;
-    for (const [dir, dx, dy] of DIRS) {
-      const n = at(r + dy, c + dx);
-      if (zone(n)) continue;
-      if (!outside.has(`${r + dy},${c + dx}`)) continue; // interior holes, bench pads: no boundary glow
-      edges.push({ r, c, dir, z: topZ(t) });
-    }
-  }
-
   const devices = opts.devices === false ? [] : stageDevices(stage, grid);
   for (const d of devices) {
     if (d.kind === 'platform' && opts.platformMesh) continue;
@@ -458,7 +452,7 @@ export function buildBoard(stage, opts = {}) {
   }
 
   return {
-    grid, gates, devices, terrain, edges,
+    grid, gates, devices, terrain,
     buckets: { board: board.finish(), decal: decal.finish(), pipe: pipe.finish(), glass: glass.finish(), raised: raised.finish(), raisedDecal: raisedDecal.finish() },
     bounds: { x0: minX, x1: maxX, y0: minY, y1: maxY },
     stats: { tiles: grid.flat().filter((t) => t.drawn).length, vertices: board.vertexCount + decal.vertexCount + pipe.vertexCount },
@@ -512,13 +506,15 @@ export function stageDevices(stage, grid) {
   const out = [];
   for (const d of list) {
     if (!d || !Array.isArray(d.pos) || !Number.isInteger(d.pos[0]) || !Number.isInteger(d.pos[1])) continue;
-    if (!DEVICE_KINDS.has(d.role)) continue;
+    const kind = isStageCannon(d) ? 'cannon' : d.role;
+    if (kind !== 'cannon' && !DEVICE_KINDS.has(kind)) continue;
     const active = typeof d.active === 'boolean' ? d.active : !d.hidden;
     if (!active) continue;
     const [r, c] = d.pos;
     const t = grid?.[r]?.[c];
     if (!t || !t.drawn) continue;
-    out.push({ kind: d.role, r, c, dir: ['UP', 'DOWN', 'LEFT', 'RIGHT'].includes(d.dir) ? d.dir : 'UP', z0: t.h, key: d.key || null, alias: d.alias || null, rangeTiles: Array.isArray(d.rangeTiles) ? d.rangeTiles : null });
+    const dir = kind === 'cannon' ? cannonDirection(d) : ['UP', 'DOWN', 'LEFT', 'RIGHT'].includes(d.dir) ? d.dir : 'UP';
+    out.push({ kind, r, c, dir, z0: t.h, key: d.key || null, alias: d.alias || null, rangeTiles: Array.isArray(d.rangeTiles) ? d.rangeTiles : null });
   }
   return out;
 }

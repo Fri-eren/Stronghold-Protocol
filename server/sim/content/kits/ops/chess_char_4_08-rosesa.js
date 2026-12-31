@@ -3,7 +3,7 @@
 
 import { COLS } from '../../../constants.js';
 import {
-  AURA, num, tbb, batFlat, keySet, whileDeployed, pulse, skillActive, applyModuleRange, withDefaults,
+  AURA, num, tbb, batFlat, keySet, whileDeployed, pulse, skillActive, applyModuleRange, instantKind, withDefaults,
 } from '../shared/tier4.js';
 
 export default withDefaults({
@@ -14,6 +14,10 @@ export default withDefaults({
     return {
       skill: { kind: 'duration', heal: true, mods: { batPct: batFlat(def, bb.base_attack_time) },
         onStart({ battle, unit }) { battle.fx('saltWard', { x: unit.x, y: unit.y, id: unit.id }); } },
+      skills: {
+        // S1 上佳的应急药呀 (AUTO · 1 charge): the next heal restores heal_scale × ATK.
+        skchr_rosesa_1: { kind: instantKind(def), heal: true, attack: { healScale: num(bb.heal_scale, 1.5) } },
+      },
       talents: [{ install(battle, unit) { // 最好的草药医生: own ATK −5 %, operators in range receive +15 % healing
         battle.addBuff(unit, { key: 'rosesa:t1', mods: { atkPct: num(t0.atk, -0.05) }, persist: true, allowDead: true });
         whileDeployed(battle, unit, AURA, () => {

@@ -39,7 +39,6 @@
 
 import { ATTACK_PAUSE, ALLY_COLLIDER_RADIUS, MOVE_SCALE, PROJECTILE_SPEEDS, PROJECTILE_SPEED, BOOMERANG_RETURN_SPEED, COLS, CHAIN_RADIUS } from './constants.js';
 import { sortEnemyTargets, sortAllyTargets, canTargetEnemy, canTargetAlly, tileKeyOf } from './targeting.js';
-import { reduceElement } from './damage.js';
 import { straightClear } from './grid.js';
 import { moveFeared, endFear } from './fear.js';
 import { hypot, powi } from './detmath.js';
@@ -55,7 +54,7 @@ export function effectiveProfile(u) {
   const ov = sk ? sk.attackOverride() : null;
   const tg = sk ? sk.targetingOverride() : null;
   if (!ov && !tg) return base;
-  const p = Object.assign({}, base);
+  const p = { ...base };   // (spread: the same own enumerable copy as Object.assign({}, base), on V8's object-clone fast path)
   p.isSkill = true;
   if (ov) {
     for (const k in ov) {
@@ -161,6 +160,7 @@ export function noteAttackCommit(b, dt) {
   const allies = b.allyUnits;
   if (!allies || !allies.length) return;
   let map = null;
+  const meleeState = { fortressMelee: false };
   for (let i = 0; i < allies.length; i++) {
     const u = allies[i];
     if (!u.alive || !u.deployed || !u.canAct || !u.profile) continue;
@@ -174,8 +174,10 @@ export function noteAttackCommit(b, dt) {
     if (prof.heal && prof.dmgType === 'heal') continue;
     if (prof.allInRange || prof.rangeAoe) continue;
     if (prof.canAttack && !prof.canAttack(b, u)) continue;
-    // acquireTargets writes `_fortressMelee` on the profile it is given; keep that off the live profile
-    const targets = acquireTargets(b, u, Object.assign({}, prof));
+    // The fortress melee/ranged switch is a per-search answer, not profile state: `acquireTargets` reports it in this
+    // scratch object instead of writing `_fortressMelee` on the live profile (a hook that runs during the search must
+    // never see it). Reused across calls — one object per battle, no copy per ally per tick.
+    const targets = acquireTargets(b, u, prof, meleeState);
     if (!targets.length) continue;
     (map ??= new Map()).set(u.id, targets.filter((t) => t && t.alive));
   }
@@ -188,12 +190,28 @@ function committedAttackTargets(b, u, prof) {
   const raw = b._attackCommit && b._attackCommit.get(u.id);
   if (!raw || !raw.length) return [];
   const out = [];
-  for (let i = 0; i < raw.length; i++) if (raw[i] && canTargetEnemy(u, raw[i], prof)) out.push(raw[i]);
+  for (const t of raw) {
+    if (t.side === 'ally' && !b.isAllyTarget(t)) {
+      if (prof.friendlyFire && canFriendlyFire(b, u, t)) out.push(t);
+    } else if (canTargetEnemy(u, t, prof)) out.push(t);
+  }
   return out;
 }
 
-/** Collect targets for an ally with profile `prof`. */
-export function acquireTargets(b, u, prof) {
+function canFriendlyFire(b, u, target) {
+  return target !== u && canTargetAlly(u, target, false) && b.allySelectable(target, u);
+}
+
+/** Write the fortress switch where the caller expects it: a scratch object when one was given, else the profile. */
+function setFortressMelee(prof, state, v) {
+  if (state) state.fortressMelee = v; else prof._fortressMelee = v;
+}
+
+/**
+ * Collect targets for an ally with profile `prof`. `state` (optional) receives the fortress switch instead of it being
+ * written on `prof`: `{fortressMelee}` — a caller that must not touch the live profile passes a scratch object.
+ */
+export function acquireTargets(b, u, prof, state = null) {
   // a heal attack (医师 / 群愈师 / 疗养师 / 链愈师 / 行医, a skill attack turned into a heal) selects injured allies only,
   // never the enemies its unit blocks — a blocking healer keeps healing: PRTS 卫戍协议/帮助 "对于医疗干员（咒愈师分支除外），
   // 攻击目标为需要治疗的单位" (the blocked-first rule below is for attackers of enemies; community feedback after 0.1.0, E2)
@@ -210,16 +228,27 @@ export function acquireTargets(b, u, prof) {
   if (prof.fortress) {
     if (u.blocking.length) {
       const t = u.blocking.filter((e) => canTargetEnemy(u, e, { canHitFly: false }));
-      prof._fortressMelee = true;
+      setFortressMelee(prof, state, true);
       return t.slice(0, 1);
     }
-    prof._fortressMelee = false;
+    setFortressMelee(prof, state, false);
   }
-  const cands = b.enemiesInKeys(u.rangeKeys, u, prof);
+  const cands = prof.attackRangeRadius > 0
+    ? b.foesInColliderRadius(u.x, u.y, prof.attackRangeRadius).filter(e => canTargetEnemy(u, e, prof))
+    : b.enemiesInKeys(u.rangeKeys, u, prof);
   // "可以选择且优先选择阻挡单位" (PRTS 选择器): the enemies a unit blocks are always selectable by it — the block radius
   // (0.7071) reaches past its own tile, so a blocked enemy may stand outside a short range or behind its facing (user
   // playtest #5 item 4); a ranged operator on a melee tile too (user playtest #6: "阻挡了就一定要能打到")
   if (u.blocking.length) for (const e of b.blockedTargets(u, prof)) if (!cands.includes(e)) cands.push(e);
+  if (prof.extraEnemyTargets) {
+    for (const e of prof.extraEnemyTargets(b, u, prof)) if (!cands.includes(e)) cands.push(e);
+  }
+  // [ASSUMED] Friendly fire shares the usual target cap and priority with enemies.
+  if (prof.friendlyFire) {
+    for (const a of b.alliesInGrid(u)) {
+      if (!b.isAllyTarget(a) && canFriendlyFire(b, u, a)) cands.push(a);
+    }
+  }
   // an ally target (Battle.setAllyTarget: 白铁's 铁钳号·原型机, an enemy-camp summon with 嘲讽等级 −2) after every enemy
   const extra = b._allyTargets && b._allyTargets.size ? b.allyTargetsInKeys(u.rangeKeys, u) : null;
   // Fortress has an extra melee tile even against enemies it cannot block (PRTS branch / 号角). Its ordinary
@@ -228,22 +257,25 @@ export function acquireTargets(b, u, prof) {
     const here = [u.tileR * COLS + u.tileC];
     const near = b.enemiesInKeys(here, u, prof);
     if (!near.length && b._allyTargets?.size) near.push(...b.allyTargetsInKeys(here, u));
-    prof._fortressMelee = near.length > 0;
+    setFortressMelee(prof, state, near.length > 0);
     sortEnemyTargets(b, u, near, prof.priority);
     return near.slice(0, 1);
   }
-  if (extra && extra.length) {
-    if (prof.allInRange) return cands.concat(extra);
-    sortEnemyTargets(b, u, cands, prof.priority);
-    const all = cands.concat(extra);
-    const n = targetCount(u, prof);
-    return n >= all.length ? all : all.slice(0, n);
-  }
-  if (!cands.length) return cands;
-  if (prof.allInRange) return cands;
+  if (prof.allInRange) return extra?.length ? cands.concat(extra) : cands;
   const n = targetCount(u, prof);
   sortEnemyTargets(b, u, cands, prof.priority);
-  return n >= cands.length ? cands : cands.slice(0, n);
+  if (prof.maxGroundTargets != null || prof.maxFlyingTargets != null) {
+    let ground = 0, flying = 0;
+    let write = 0;
+    for (const e of cands) {
+      if (e.isFlying ? flying++ < (prof.maxFlyingTargets ?? Infinity) : ground++ < (prof.maxGroundTargets ?? Infinity)) {
+        cands[write++] = e;
+      }
+    }
+    cands.length = write;
+  }
+  const targets = extra?.length ? cands.concat(extra) : cands;
+  return n >= targets.length ? targets : targets.slice(0, n);
 }
 
 /**
@@ -478,7 +510,7 @@ function doHeal(b, u, prof, t) {
   const h = prof.heal || { mode: 'single' };
   let amount = atk * scale;
   if (h.farMul && Math.max(Math.abs(t.tileR - u.tileR), Math.abs(t.tileC - u.tileC)) > (h.nearDist ?? 2)) amount *= h.farMul;
-  if (h.elementHealRatio) reduceElement(t, atk * h.elementHealRatio);
+  if (h.elementHealRatio) b.healElement({ target: t, amount: atk * h.elementHealRatio });
   b.heal(u, t, amount);
   if (h.mode === 'chain') {
     const seen = new Set([t.id]);
@@ -681,6 +713,7 @@ export function updateEnemy(b, e, dt) {
   // 无法自主移动」; no source exempts a fear)
   const standing = winding || unbalanced || (b.time < e.atkStandUntil && !e.s.flags.fear);
   if (e.s.flags.noMove) { e.moving = false; return; }   // standing (a 重生, a form change): drawn idle, not walking
+  if (b._hooks.beforeEnemyMove) b.emit('beforeEnemyMove', { unit: e });
   // 恐惧 (ba.fear "无法被阻挡并四散逃跑"; PRTS 诱发移动: 恐惧 outranks 诱导): runs to random tiles of the fan away from
   // its source — a self-inflicted fear flutters inside its own tile (fear.js); the route re-plans once it ends
   if (e.s.flags.fear && !e.hidden) { if (unbalanced) e.moving = false; else moveFeared(b, e, dt); return; }
@@ -764,6 +797,7 @@ function advanceRoute(b, e, dt, R, standing = false) {
     if (leg.t === 'appear') {
       e.x = leg.c; e.y = leg.r;
       b._setHidden(e, false);
+      if (b._hooks.beforeEnemyMove) b.emit('beforeEnemyMove', { unit: e });
       // a relocation is a forced state switch: it ends a 失衡 (PRTS 失衡位移机制 「被强制切换至其他状态机」)
       e.unbalanceUntil = -Infinity;
       R.legIdx++; R.pts = null;

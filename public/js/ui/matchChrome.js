@@ -12,9 +12,18 @@ import { net } from '../net.js';
 import { store, useStore, shallowEqual, emptyMatch, createStore, isSpectating } from '../store.js';
 import { GIcon } from './gameComponents.js';
 import { GuideButton } from './guide.js';
-import { recordQuit } from './stats.js';
-import { t, tParts, N_ } from '../../../shared/i18n.js';
 import { TestMark } from './testConsole.js';
+import { recordQuit } from './stats.js';
+import { getUITheme } from './uiThemes.js';
+import { AC_THEME, acThemeArt } from './acTheme.js';
+import { t, tParts, N_ } from '../../../shared/i18n.js';
+import { recoverImageError } from '../image.js';
+
+const DEFAULT_ASSISTANT = new URL('../../images/opening/briefing-assistant.png', import.meta.url).href;
+const THEME_ASSISTANTS = {
+  closure: '/assets/ui-share-20261112/theme-library/ac_s_closur/textures/img_char_spine_outer.png',
+  ursus: acThemeArt('img_char_spine_outer', AC_THEME.URSUS),
+};
 
 /**
  * Exit dialog lines. 放弃模拟 (g.leave → room.leave) ends the run on the server as 'abandoned' and returns to the
@@ -121,25 +130,34 @@ export function AwayOverlay({ onBack = () => {} }) {
 }
 
 /**
- * Pre-game step header.
- * @param {{ step: number, of: number, title: string, micro: string, pub: any, total?: number|null, onExit: Function }} props
+ * Pre-game step header (PR #643, the event's pre-game, video 6:29–7:51): exit over the ping | the difficulty, with
+ * `extra` beside it in one capsule (the draft's 本局信息) | "1/2 确认本局信息" ……… `status` (the draft's turn: 请选择策略 /
+ * X 正在选择策略… / 策略选择完成) | 玩法说明 and the countdown.
+ * @param {{ step: number, of: number, title: string, micro: string, pub: any, total?: number|null, onExit: Function,
+ *   extra?: any, status?: any }} props
  */
-export function StepHeader({ step, of, title, micro, pub, total, onExit }) {
+export function StepHeader({ step, of, title, micro, pub, total, onExit, extra = null, status = null, modeTag = null }) {
   const conn = useStore((s) => s.connection, shallowEqual);
+  const [assistantFailed, setAssistantFailed] = useState(false);
+  const assistant = (!assistantFailed && THEME_ASSISTANTS[getUITheme()]) || DEFAULT_ASSISTANT;
   return html`<header class="stephead">
     <div class="stephead__left">
       <${Button} variant="danger" size="lg" square=${true} icon="exit" onClick=${onExit} aria-label=${t('离开')} title=${t('离开')} />
       <div class="stephead__meta">
         <${PingPill} ms=${conn.ping} online=${conn.status === 'online'} />
-        ${pub?.difficulty ? html`<${DifficultyTag} difficulty=${pub.difficulty} />` : null}
+        ${modeTag || (pub?.difficulty ? html`<${DifficultyTag} difficulty=${pub.difficulty} />` : null)}
         ${pub?.test ? html`<${TestMark} />` : null}
       </div>
+      ${extra ? html`<div class="stephead__mode has-extra">${extra}</div>` : null}
     </div>
     <div class="stephead__center">
+      <img crossorigin="anonymous" class="stephead__assistant" src=${assistant} alt="" aria-hidden="true" draggable="false"
+        onError=${(event) => recoverImageError(event, assistant === DEFAULT_ASSISTANT ? undefined : () => setAssistantFailed(true))} />
       <${MicroLabel} tone="mint">${micro}</${MicroLabel}>
       <h1 class="stephead__title"><b class="num">${step}</b><span class="num stephead__of">/${of}</span>${title}</h1>
     </div>
     <div class="stephead__right">
+      ${status ? html`<div class="stephead__status">${status}</div>` : null}
       <${GuideButton} class="stephead__guide" variant="secondary" />
       <${Countdown} deadline=${pub?.deadline} total=${total ?? undefined} size="md" />
     </div>

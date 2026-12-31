@@ -13,6 +13,31 @@ import * as THREE from 'three';
 
 const near = (a, b, eps = 1e-6) => Math.abs(a - b) <= eps;
 
+test('right-side enemy preview frames its actual gates instead of the old top-of-map pen', () => {
+  const config = { previewPlacement: 'right', enemy_place_rect: '((8,12),(12,18))' };
+  for (const [width, height] of [[1920, 1080], [1746, 1096], [667, 375], [900, 1300]]) {
+    const camera = presetCamera('pen', { width, height }, { config });
+    for (let row = 8; row <= 12; row++) for (let col = 12; col <= 18; col++) {
+      const p = camera.project(col, row);
+      assert.ok(p.x > 0 && p.x < width && p.y > 0 && p.y < height, `${width}x${height}: preview tile ${row},${col} is visible`);
+    }
+    if (width / height >= 4 / 3) {
+      const legacy = presetCamera('pen', { width, height });
+      for (const [row, col] of [[8, 12], [10, 15], [12, 18]]) {
+        const actual = camera.project(col, row), expected = legacy.project(col - 5, row + 6);
+        assert.ok(near(actual.x, expected.x) && near(actual.y, expected.y), 'same official lens at the relocated preview');
+      }
+    }
+  }
+  const viewport = { width: 1280, height: 720 };
+  const explicit = '(4,1,0.9,1)';
+  assert.deepEqual(presetCamera('pen', viewport, { config: { ...config, enemy_camera_param: explicit } }).params(),
+    officialCamera(parseCameraParam(explicit), viewport).params(), 'an explicit map camera remains authoritative');
+  const fitted = presetCamera('pen', viewport, { config, fit: true });
+  assert.equal(fitted.tx, 15);
+  assert.equal(fitted.ty, 10);
+});
+
 describe('Camera', () => {
   test('project → unproject round trip on several planes and tilts', () => {
     for (const tilt of [0, 20, 36, 55]) {

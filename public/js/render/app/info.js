@@ -1,5 +1,8 @@
 // public/js/render/app/info.js — battle-unit info handed to a view, and which deaths draw particles.
 
+import { baseCharId } from '../../spineManifest.js';
+import { localPieceSkin } from '../../ui/skins.js';
+
 /**
  * 'die' reason of an operator that enters the battle already knocked out — a 联防 helper's operator down at the end of
  * its own combat, deployed and forced out at once (server/sim/constants.js FORCED_EXIT, user playtest #5 item 2): its
@@ -22,13 +25,42 @@ export const showsDeathFx = (info, consumed = false, reason = null) => !consumed
  * field watched later, 联防 observers, a reconnect, server-run watchers: no fx of the change is replayed) start on that
  * clip set (render/units.js FORMS); it used to be dropped here, so such views drew the first form (player report #5).
  */
+
+/**
+ * The skinId a registered battle unit keeps as its source appearance (before 设置「显示其他玩家的皮肤」 decides what this
+ * page draws). One's OWN pieces follow this browser's local 干员调配 choice — the same rule the own prep board applies
+ * (render/app.js pieceInfo), so a skin picked in the 休整期 still dresses the battle
+ * model even when room.skins was refused (it is locked once the match runs: server/match/match/platform.js) — another
+ * player's unit keeps the skin the server sent (\`serverSkin\`). Null = the operator's own model.
+ * @param {{ ownerId?: string|null }} unit @param {string|null} myId @param {string|null} localSkin @param {string|null} serverSkin
+ * @returns {string|null}
+ */
+export function sourceSkinOf(unit, myId, localSkin, serverSkin) {
+  const own = unit?.ownerId != null && myId != null && unit.ownerId === myId;
+  // own: this browser's latest choice, else the server's (another device's pick this browser has not seen); never another
+  // player's choice, and never the server's older outfit over a choice made here.
+  return own ? (localSkin || serverSkin || null) : (serverSkin || null);
+}
+
+export function battleLocalSkin(info, chess, entries) {
+  if (info.kind !== 'op') return null;
+  const bodyId = baseCharId(info.spine || info.avatar);
+  const charId = info.diy?.charId || (info.standInFor ? bodyId : chess?.charId || bodyId);
+  return localPieceSkin({ chessId: info.defId, baseId: chess?.baseId, charId }, entries);
+}
+
 export function renderInfo(u) {
   if (!u || typeof u !== 'object' || (typeof u.id !== 'number' && typeof u.id !== 'string')) return null;
   return {
     id: u.id, uid: u.uid ?? null, kind: u.kind || 'enemy', side: u.side === 'ally' ? 'ally' : 'enemy', ownerId: u.ownerId ?? null,
     defId: u.defId ?? null, name: u.name ?? '', tier: u.tier ?? 1, golden: !!u.golden, spine: u.spine ?? u.defId ?? null,
+    // 干员皮肤 (custom_docs/SKINS.md): the owner's chosen skinId; UnitView hands it to spineEntry / the avatar resolver
+    skin: u.skin ?? null,
     avatar: u.avatar ?? u.defId ?? null, x: Number(u.x) || 0, y: Number(u.y) || 0, facing: u.facing === -1 ? -1 : 1,
     maxHp: Number(u.maxHp) || 1, boss: !!u.boss, motion: u.motion,
+    // the unit's OWN attack interval (UnitInfo.atkInterval, the sim's `s.interval` with its buffs): the view paces the
+    // attack clip over it (render/attackRate.js) — dropping it here sent every view back to the operator-record guess
+    atkInterval: Number.isFinite(u.atkInterval) && u.atkInterval > 0 ? u.atkInterval : undefined,
     // deploy direction of allies (UnitInfo.dir, DESIGN §3): the model (Back for UP, mirrored for LEFT) and the
     // ground wedge follow it; absent = unknown (legacy frames) → derived from `facing`, no wedge
     dir: typeof u.dir === 'string' ? u.dir : undefined,
@@ -55,9 +87,5 @@ export function renderInfo(u) {
     diy: u.diy && typeof u.diy === 'object' && typeof u.diy.charId === 'string'
       ? { charId: u.diy.charId, skillIndex: Number.isInteger(u.diy.skillIndex) ? u.diy.skillIndex : null, uniEquipId: typeof u.diy.uniEquipId === 'string' ? u.diy.uniEquipId : null }
       : undefined,
-    // 干员皮肤 (docs/SKINS.md): the owning player's chosen skinId, sent with the snapshot (UnitInfo.skin) — the view asks
-    // assets.js for that appearance's Spine / avatar and falls back to the operator's own model when the manifest has no
-    // such skin. render/app.js clears it for another player's unit while 设置「显示其他玩家的皮肤」 is off.
-    skin: typeof u.skin === 'string' && u.skin ? u.skin : null,
   };
 }

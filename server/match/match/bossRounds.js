@@ -9,7 +9,7 @@ import { PHASE, GEO } from '../../../shared/constants.js';
 import { createRng, deriveSeed } from '../../sim/rng.js';
 import { creditedKillsOf } from '../../sim/spec.js';
 import { buildBossWave, bountySpawns } from '../waves.js';
-import { pairPlayers, bossPoolHp, SharedBossPool, CreditPool, hiddenEligible, BOSS_HIT_STEPS } from '../finalAssault.js';
+import { pairPlayers, bossPairSalt, bossPoolHp, SharedBossPool, CreditPool, hiddenEligible, BOSS_HIT_STEPS } from '../finalAssault.js';
 import { FieldRunner, HeadlessPacer, syntheticResult, BOSS_SILENCE_MS, CATCHUP_TICKS_PER_INTERVAL } from '../fields.js';
 import { FLOW_TICKER_PRIORITY, BOSS_CLOCK_MS, DELAYS } from './common.js';
 
@@ -37,12 +37,17 @@ const BOSS_LP_BURST = 10;
 const BOSS_LP_PER_GS = 1;
 
 export class MatchBoss {
+  _openTeamLp(alive = this.alivePlayers()) {
+    this.teamLp = alive.reduce((s, p) => s + Math.max(0, p.lp), 0);
+    for (const ps of alive) ps.lpAtFinal = Math.max(0, ps.lp);
+  }
+
   startFinalAssault(hidden) {
     const alive = this.alivePlayers();
     if (!alive.length) { this.finish({ victory: false, reason: 'eliminated' }); return; }
     this.phase = hidden ? PHASE.HIDDEN_CORE : PHASE.FINAL_ASSAULT;
     this.lastResults = new Map();
-    if (!hidden) this._openTeamLp();
+    if (!hidden) this._openTeamLp(alive);
     const bossId = hidden ? this.hiddenBossId : this.bossId;
     // BOSS_HIT tickers ("对敌方领袖造成的伤害超过20% / 50% / 80%"): the player's damage to THIS leader over its pool —
     // the pool's own per-player tally, one pool per boss round. stats.bossDamage (the result's 领袖伤害) adds up both
@@ -64,7 +69,8 @@ export class MatchBoss {
       },
     });
     this.bossPool = pool;
-    const groups = pairPlayers(alive, createRng(deriveSeed(this.seed, 'boss-pairs')), this.bossPairs);
+    // the round's plan (_planBossWaves: the Hidden Core's own draw, GitHub #845); a departure since keeps intact pairs
+    const groups = pairPlayers(alive, createRng(deriveSeed(this.seed, bossPairSalt(this.gd, this.round))), this.bossPairs);
     this.bossPairs = groups.map(g => g.map(p => p.playerId));
     const reuse = this.bossWaves && this.bossWaves.length === groups.length && this.bossWaves.every((w, i) => w.players.join() === groups[i].map((p) => p.playerId).join());
     this.fields = groups.map((g, i) => {
@@ -81,7 +87,9 @@ export class MatchBoss {
         const input = ps.battleInput({ side: j === 0 ? 'L' : 'R', colOffset: j === 0 ? 0 : 8 });
         input.lpForBoss = this.teamLp;
         // `side` + `routes`: the player's half of a pair field (spawn-list edits for one player, e.g. 鸭爵's swap)
-        const ev = { input, kind: hidden ? 'hidden' : 'boss', round: this.round, spawns, routes: wave.routes, side: g.length > 1 ? (j === 0 ? 'L' : 'R') : null };
+        // `waveSpawns`: the field's wave before the bounties (a copy; 鸭爵's shared draw, GitHub #839)
+        const waveSpawns = wave.spawns.map((s) => ({ ...s, mods: s.mods ? { ...s.mods } : undefined }));
+        const ev = { input, kind: hidden ? 'hidden' : 'boss', round: this.round, spawns, waveSpawns, routes: wave.routes, side: g.length > 1 ? (j === 0 ? 'L' : 'R') : null };
         this.dispatch(ps, 'onBattleStart', ev);
         return ev.input && typeof ev.input === 'object' ? ev.input : input;
       });
@@ -134,18 +142,6 @@ export class MatchBoss {
       onDone: (runner) => this._finalDone(runner, hidden),
     });
     this.runner.start();
-  }
-
-  /**
-   * Merged team LP at the moment a Final Assault first opens. The Hidden Core keeps whatever is left;
-   * it does not call this again. A test jump straight into the hidden round calls it once when the
-   * assault that would have opened the pool was skipped. [ASSUMED] that sum is the alive players'
-   * current LP, not a leftover after a fight that did not happen.
-   */
-  _openTeamLp() {
-    const alive = this.alivePlayers();
-    this.teamLp = alive.reduce((s, p) => s + Math.max(0, p.lp), 0);
-    for (const ps of alive) ps.lpAtFinal = Math.max(0, ps.lp);
   }
 
   _startFinalClient(hidden) {
@@ -399,21 +395,25 @@ export class MatchBoss {
       }
       return;
     }
+    const msg = this._poolMessage();
+    const key = JSON.stringify(msg);
+    if (!force && key === this._lastPoolKey) return;
+    this._lastPoolKey = key;
+    this._lastPoolAt = now;
+    this.broadcast(msg);
+  }
+
+  _poolMessage() {
     // exact numbers: a client shows `hp − (its cumulative damage − acked)` and ends its battle as 'cleared' when that
     // reaches 0 — rounded values could show 0 while the server's pool still holds a fraction of a point
     // a server-run field (no client left, or none at all): what its battle has put into the pool so far — a display
     // replica (a reconnecting / watching human) subtracts only its local damage beyond that from the server hp
     const acked = {};
     for (const f of this.fields) if (f.cc) acked[f.fieldId] = f.mode === 'server' && f.credit ? Math.max(f.bossAcked, f.credit.cum) : f.bossAcked;
-    const msg = {
+    return {
       t: 'b.pool', hp: Math.max(0, this.bossPool.hp), max: this.bossPool.maxHp,
       teamLp: this.teamLp == null ? null : Math.max(0, Math.round(this.teamLp)), acked,
     };
-    const key = JSON.stringify(msg);
-    if (!force && key === this._lastPoolKey) return;
-    this._lastPoolKey = key;
-    this._lastPoolAt = now;
-    this.broadcast(msg);
   }
 
   /**
@@ -530,8 +530,10 @@ export class MatchBoss {
       for (const pid of f.players) {
         const pp = res.perPlayer && res.perPlayer[pid];
         const ps = this.players.get(pid);
+        if (ps && !pp) ps.stats.perfectStreak = 0;
         if (pp) this.lastResults.set(pid, pp);
         if (pp && ps) {
+          ps.settleCommandEffects(pp);
           ps.stats.dmgDealt += Number(pp.damageDealt) || 0;
           ps.stats.kills += Number(pp.killed) || 0;
           ps.creditedKills += creditedKillsOf(pp);
@@ -544,6 +546,7 @@ export class MatchBoss {
           // of the player's own — "下场作战" — so a perfect-payout card pays as after a normal one]
           const perfect = victory && !res.synthetic && pp.perfect === true && !(pp.leaked || []).some((l) => l && l.counted !== false)
             && this._bossLeaksAgree(f, res, pid);
+          ps.stats.perfectStreak = perfect ? (ps.stats.perfectStreak || 0) + 1 : 0;
           this._settleBossBounties(ps, pp, perfect);
         }
         if (pp && ps) this.dispatch(ps, 'onBattleResult', { result: pp, lpLoss: 0, perfect: !!pp.perfect, boss: true });
@@ -555,7 +558,7 @@ export class MatchBoss {
     this.markPublic();
     this.runner = null;
     if (!hidden) {
-      const eligible = victory && !!this.hiddenBossId && hiddenEligible(this.gd, { layerSum: this.hiddenLayerSum, teamLp: this.teamLp });
+      const eligible = victory && !!this.hiddenBossId && hiddenEligible(this.gd, { layerSum: this.hiddenLayerSum, teamLp: this.teamLp, players: this.alivePlayers().length });
       this.later(this.scaled(DELAYS.SETTLE), () => {
         if (eligible) {
           this.hiddenReached = true;

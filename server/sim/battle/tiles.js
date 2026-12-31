@@ -10,24 +10,53 @@ export class BattleTiles {
   /** Toggle a ground obstacle (enemies re-read their flow field). `kind` 'block' (default, impassable) | 'crate'. */
   setObstacle(r, c, on, kind = 'block') { this.grid.setObstacle(r, c, on, kind); }
 
-  /** Move an ally to another tile (keeps state); never onto a living unit or a knocked-out operator (downOn). */
-  relocate(unit, r, c) {
+  /**
+   * Move an ally to another tile (keeps state); never onto a living unit or a knocked-out operator (downOn).
+   * `opts.share` (opt-in, 雪山巨人): 允许与**己方**存活单位共格 —— 官方那只会站在干员那一格一起输出。
+   * 共格时不抢占 `_occ`（原占位者继续负责阻挡/查询），离开时也不会清掉对方的记录。
+   */
+  relocate(unit, r, c, opts = {}) {
     // only a living, deployed ally moves, and only onto an integer tile of this field (a dead unit left in _occ
     // would later "block" from a tile it no longer stands on once it redeploys at home)
     if (!unit || unit.side !== 'ally' || !unit.alive || !unit.deployed) return false;
     if (!Number.isInteger(r) || !Number.isInteger(c) || !this.grid.inRect(r, c)) return false;
     const k = r * COLS + c;
-    if (this._occ[k] && this._occ[k] !== unit && this._occ[k].alive) return false;
+    const occ = this._occ[k];
+    const share = !!(opts.share && occ && occ !== unit && occ.alive && occ.side === unit.side);
+    if (occ && occ !== unit && occ.alive && !share) return false;
     if (this.downOn(r, c)) return false;
     const ok = unit.tileR * COLS + unit.tileC;
-    if (this._occ[ok] === unit) this._occ[ok] = null;
+    // An in-place 【移动】 (target tile = own tile: occ is the unit itself) keeps its occupancy record: clearing it
+    // here used to leave a living deployed ally missing from _occ (the chen3 / demetr / phatm2 tests' invariant).
+    if (ok !== k && this._occ[ok] === unit) this._occ[ok] = null;
     this.releaseBlocked(unit);
     if (unit.obstacle) this.grid.setObstacle(unit.tileR, unit.tileC, false, unit.obstacleKind);
     unit.tileR = r; unit.tileC = c; unit.x = c; unit.y = r;
     unit.ground = this.grid.isLow(r, c) && !this._elevated?.has(k);
-    this._occ[k] = unit;
+    if (!occ || occ === unit) this._occ[k] = unit;  // 共格时保留原占位者（阻挡、unitAt 仍指向它）
     if (unit.obstacle) this.grid.setObstacle(r, c, true, unit.obstacleKind);
     this._refreshRange(unit); // current + base range, CUSTOM_RANGE trigger keys
+    return true;
+  }
+
+  /**
+   * Move a hovering ally's TILE record to (r, c) without moving the unit itself (its x / y stay where it flies): the
+   * same occupancy rules as `relocate` — inside the rect, never onto a living unit, a knocked-out operator's body or a
+   * piece waiting to deploy (isReservedTile covers all three) — and a tile another ally holds stays with its holder (the
+   * `share` rule), so `unitAt` / `isReservedTile` / the tile queries follow the unit instead of remembering the tile it
+   * was summoned on. 炎佑 is the one caller: a flying ally that leaves its summon tile at once, which used to stay
+   * reserved for the whole battle (user report: 召唤物早飞走了，那格还放不了人). Returns whether the record moved (false:
+   * out of the rect or taken, the record stays where it was — the next attempt comes with the unit's next step).
+   */
+  trackTile(unit, r, c) {
+    if (!unit || unit.side !== 'ally' || !unit.alive || !unit.deployed) return false;
+    if (r === unit.tileR && c === unit.tileC) return true;
+    if (!Number.isInteger(r) || !Number.isInteger(c) || !this.grid.inRect(r, c)) return false;
+    if (this.isReservedTile(r, c)) return false;
+    const from = unit.tileR * COLS + unit.tileC;
+    if (this._occ[from] === unit) this._occ[from] = null;
+    unit.tileR = r; unit.tileC = c;
+    this._occ[r * COLS + c] = unit;
     return true;
   }
 

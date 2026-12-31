@@ -59,11 +59,17 @@ export default [
     ignores: [
       'node_modules/**',
       'public/vendor/**',
+      'public/build/**',
       'public/assets/**',
       'public/fonts/**',
       'public/dev/**',
       '.cache/**',
       'coverage/**',
+      // Session-local scratch (gitignored): .local/ plans and probes, public/.state/ throwaway builds.
+      // They are not part of the repo, so a stray syntax error there must not fail `npm run lint`.
+      '.local/**',
+      '.state/**',
+      'public/.state/**',
     ],
   },
   {
@@ -76,7 +82,7 @@ export default [
     rules,
   },
   {
-    files: ['public/js/**/*.js', 'public/studio/**/*.js'],
+    files: ['public/js/**/*.js', 'public/studio/**/*.js', 'server/webadmin/**/*.js'],
     languageOptions: {
       ecmaVersion: 2024,
       sourceType: 'module',
@@ -96,6 +102,17 @@ export default [
         { selector: "BinaryExpression[operator='**']", message: 'implementation-approximated: use powi from server/sim/detmath.js' },
         { selector: "AssignmentExpression[operator='**=']", message: 'implementation-approximated: use powi from server/sim/detmath.js' },
       ],
+    },
+  },
+  {
+    // Content callers use one public entry (server/sim/attack.js); the facade, its implementation and the Battle methods
+    // (battle/combat.js) own the deep imports. Tests may import the implementation directly.
+    files: ['server/**/*.js', 'public/js/**/*.js'],
+    ignores: ['server/sim/attack.js', 'server/sim/attack/**', 'server/sim/battle/combat.js'],
+    rules: {
+      'no-restricted-imports': ['error', { patterns: [
+        { regex: '(^|/)attack/', message: 'Use public exports from attack.js; attack/ is private implementation.' },
+      ] }],
     },
   },
   {

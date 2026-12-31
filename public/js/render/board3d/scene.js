@@ -19,17 +19,18 @@
 // static crates and 射击台 as official models (trap_1105_accrate / trap_1106_achplat, merged, trapMaterial —
 // the atlas box / layout.js slab stay the fallbacks without the local art),
 // decals (MT_autochess_common), fence pipes, blowers (merged, unlit), gate boxes (additive + alpha, merged per
-// material), cyan field edges, terrain overlays (≤ 4), background plane + its shadow catcher — ~12–16 in total.
+// material), terrain overlays (≤ 4), background plane + its shadow catcher — ~12–16 in total.
 // An official scene replaces the tiles, glass, decals, pipes and background (all but the device slabs, layout.js
 // buckets.raised — GitHub #569) with one mesh per material and lightmap
-// page of the parts the built areas show (load.js mergeSceneChunks). Devices, gates, edges and terrain stay.
+// page of the parts the built areas show (load.js mergeSceneChunks). Devices, gates and terrain stay.
 // The key light's shadow map is rendered only when the geometry changes (autoUpdate off).
 
+import { previewRect } from '../pen.js';
 import { buildBoard, objToBoard, boxProjectUV, ROWS, COLS, DEVICE_H, AREAS } from './layout.js';
 import { surfaceUV } from './atlas.js';
 import {
-  focusUniforms, makeTexture, boardMaterial, glassMaterial, decalMaterial, pipeMaterial, unlitMaterial, gateMaterial, glowMaterial,
-  waterMaterial, mireMaterial, infectionMaterial, smogMaterial, dashTexture, environmentMap, sceneMaterial, sceneWaterDecalMaterial,
+  focusUniforms, makeTexture, boardMaterial, glassMaterial, decalMaterial, pipeMaterial, unlitMaterial, gateMaterial,
+  waterMaterial, mireMaterial, infectionMaterial, smogMaterial, environmentMap, sceneMaterial, sceneWaterDecalMaterial,
   sceneEnvTexture, applyWaterMaterial, trapMaterial,
 } from './materials.js';
 import { syncThreeCamera } from '../projection.js';
@@ -37,8 +38,13 @@ import { mergeSceneChunks, sceneMaterialKey, sceneWaterInfo, isSceneWater } from
 
 /** Lighting rig (tuned against the official screenshots: bright even tops, darker sides, soft shadows). */
 export const LIGHTING = Object.freeze({
-  key: { color: 0xfff1df, intensity: 2.6, dir: [-5.2, -3.4, 10] },
-  hemi: { sky: 0xe4ecf4, ground: 0x4a5058, intensity: 0.6 },
+  // The official scene lights its board with one directional light, m_Intensity = 1.1 (scene bundle "Mainlight (1)").
+  // 2.6 was hand-tuned from screenshots and blows light-albedo tiles out to pure white (#549).
+  key: { color: 0xfff1df, intensity: 1.1, dir: [-5.2, -3.4, 10] },
+  // The official pixel shader has no per-pixel ambient diffuse term (its ambient lives in the baked lightmap;
+  // unity_AmbientSky only feeds the specular reflection). This hemisphere light propped up the shading while the baked
+  // light was scaled down; kept as a small [ASSUMED] floor for meshes without a lightmap page (#549).
+  hemi: { sky: 0xe4ecf4, ground: 0x4a5058, intensity: 0.05 },
   env: 1.0,
   emissive: 0.25,
   roughness: 0.78,
@@ -193,6 +199,7 @@ export class BoardScene {
       noise: makeTexture(T, img.noise, { srgb: false, repeat: true }),
       platform: makeTexture(T, img.platform, { aniso }),
       crate: makeTexture(T, img.crate, { aniso }),
+      cannon: makeTexture(T, img.cannon, { aniso }),
     };
     if (this.tex.BG) { this.tex.BG.wrapS = T.MirroredRepeatWrapping; this.tex.BG.wrapT = T.MirroredRepeatWrapping; }
     this.mat = {
@@ -205,13 +212,13 @@ export class BoardScene {
       gateStartAdd: this.tex.gate ? gateMaterial(T, this.tex.gate, { additive: true, tint: GATE_TINT.start.rgb }) : null,
       gateEndAdd: this.tex.gate ? gateMaterial(T, this.tex.gate, { additive: true, tint: GATE_TINT.end.rgb }) : null,
       gateEndAb: this.tex.gate ? gateMaterial(T, this.tex.gate, { additive: false, tint: GATE_TINT.endAb.rgb }) : null,
-      edge: glowMaterial(T, dashTexture(T)),
       water: waterMaterial(T, this.tex, this.focus),
       mire: mireMaterial(T, this.tex, this.focus),
       infection: infectionMaterial(T, this.tex, this.focus),
       smog: smogMaterial(T, this.tex, this.focus),
       shadowCatcher: new T.ShadowMaterial({ opacity: 0.32, color: 0x000000 }),
       platform: this.tex.platform ? trapMaterial(T, this.tex.platform, this.focus, pack?.materials?.trap?.MT_trap_1106_achplat || null, LIGHTING.key.dir) : null,
+      cannon: this.tex.cannon ? trapMaterial(T, this.tex.cannon, this.focus, pack?.materials?.cannon?.MT_trap_196_cnnon || null, LIGHTING.key.dir) : null,
       crate: this.tex.crate ? trapMaterial(T, this.tex.crate, this.focus, pack?.materials?.trap?.MT_trap_1105_accrate
         || { floats: { _Ambient: 0.809, _Diffuse: 0.271 } }, LIGHTING.key.dir) : null,
     };
@@ -235,10 +242,11 @@ export class BoardScene {
     this.scene.add(this.root, this.dynamic);
     this.stageKey = null;
     this.stage = null;
-    this.scenePacks = new Map();   // stage id → official scene pack (setScenePack)
+    this.scenePacks = new Map();   // stage id → { pack, sceneId } (setScenePack)
     this.sceneRes = new Map();     // pack key → { tex, lm, mats } GPU resources (kept across rebuilds)
     this.official = null;
     this.sceneWater = [];
+    this.benchHeights = new Map();
     this.area = AREAS.normal;
     this.areaKey = areaKey(AREAS.normal);
     this.battleRect = null;
@@ -285,6 +293,8 @@ export class BoardScene {
       ch.traverse?.((o) => { if (o.geometry) o.geometry.dispose(); });
     }
     this.meshes = {};
+    this.penGateGeometry = null;
+    this.benchHeights.clear();
   }
 
   /** The old atlas box: kept for mounds and missing-art installs (including the procedural-box fallback). */
@@ -335,6 +345,18 @@ export class BoardScene {
     return this._platformGeom;
   }
 
+  /**
+   * The official 盐坨子炮 model (trap_196_cnnon, prefab scale 0.01: 1.4 × 0.98 tiles, 0.74 high, barrel along +x —
+   * _buildDevices turns it half a turn before DIR_TURNS), or null without the local art (the procedural cannonData
+   * prop stays the fallback).
+   */
+  cannonGeometry() {
+    if (this._cannonGeom !== undefined) return this._cannonGeom;
+    const obj = this.pack?.meshes?.cannon;
+    this._cannonGeom = obj && obj.normal && obj.uv && this.mat.cannon ? objToBoard(obj, 0.01) : null;
+    return this._cannonGeom;
+  }
+
   /** Built areas (inclusive tile rects): rebuilds when they change. */
   setArea(rects) {
     const list = Array.isArray(rects) && rects.length ? rects : AREAS.normal;
@@ -349,8 +371,10 @@ export class BoardScene {
   /** Rebuild everything for a stage (no-op when the same stage object/grid is set again). */
   setStage(stage) {
     if (this.destroyed) return;
-    const official = stage ? this.scenePacks.get(stage.id) || null : null;
-    const key = stage ? `${stage.id || ''}|${official ? official.key : ''}|${(stage.rows || []).join('/')}|${JSON.stringify((stage.devices || []).map((d) => [d.key, d.pos, d.active, d.dir]))}` : '';
+    const cached = stage ? this.scenePacks.get(stage.id) : null;
+    const sceneId = stage ? stage.sceneId || stage.id : null;
+    const official = cached && (cached.sceneId == null || cached.sceneId === sceneId) ? cached.pack : null;
+    const key = stage ? `${stage.id || ''}|${sceneId || ''}|${official ? official.key : ''}|${(stage.rows || []).join('/')}|${JSON.stringify((stage.devices || []).map((d) => [d.key, d.pos, d.active, d.dir]))}` : '';
     if (key === this.stageKey) return;
     this.stageKey = key;
     this.stage = stage || null;
@@ -381,7 +405,6 @@ export class BoardScene {
     }
     this._buildDevices(board);
     this._buildGates(board);
-    this._buildEdges(board);
     this._buildTerrain(board);
     if (!this.official) this._buildBackground(board);
     this._fitShadow(board);
@@ -389,12 +412,12 @@ export class BoardScene {
   }
 
   /** Use (or drop, with null) the official scene of stage `id`; rebuilds when that stage is the current one. */
-  setScenePack(id, pack) {
+  setScenePack(id, pack, sceneId = null) {
     if (this.destroyed || typeof id !== 'string' || !id) return false;
     const prev = this.scenePacks.get(id) || null;
-    if (prev === (pack || null)) return false;
-    if (prev) this._disposeScene(prev);
-    if (pack) this.scenePacks.set(id, pack); else this.scenePacks.delete(id);
+    if (!pack && !prev || prev?.pack === pack && prev.sceneId === sceneId) return false;
+    if (prev && prev.pack !== pack) this._disposeScene(prev.pack);
+    if (pack) this.scenePacks.set(id, { pack, sceneId }); else this.scenePacks.delete(id);
     if (this.stage && this.stage.id === id) { this.stageKey = null; this.setStage(this.stage); }
     return true;
   }
@@ -433,6 +456,9 @@ export class BoardScene {
     this.sceneWater = [];
     const buckets = new Map();
     for (const c of pack.chunks || []) {
+      // The extractor keeps disabled, ungrouped objects as 'inactive' (tools/local-extract/scenes.py). Their bounds can
+      // overlap the boss area (its untextured survival-shadow planes): a camera switch must never show them.
+      if (c.group === 'inactive') continue;
       if (c.group && !sceneGroupVisible(pack.groups?.[c.group], this.area)) continue;
       const info = infos[c.material] || null;
       const mk = sceneMaterialKey(c, info);
@@ -472,6 +498,7 @@ export class BoardScene {
       g.computeBoundingSphere();
       const mesh = new T.Mesh(g, mat);
       mesh.castShadow = false; mesh.receiveShadow = false;
+      mesh.material.userData.sceneSurface = !water && mat.userData.blend !== 'cutout';
       mesh.renderOrder = water ? 1 : mat.userData.blend === 'blend' ? 2 : mat.userData.blend === 'cutout' ? -3 : -4;
       mesh.matrixAutoUpdate = false; mesh.updateMatrix();
       this.root.add(mesh);
@@ -480,12 +507,31 @@ export class BoardScene {
     return n > 0;
   }
 
+  /** Read the pad top from the built scene. Bench heights vary across extracted maps. */
+  benchHeightAt(row, col, fallback) {
+    if (!this.official || this.lost) return fallback;
+    const key = `${row},${col}`;
+    if (!this.benchHeights.has(key)) {
+      const T = this.THREE;
+      // [ASSUMED] Restrict the probe to just above bench level so overhead scenery
+      // cannot become a standing surface. Ignore side faces and transparent effects.
+      const top = fallback + 0.35;
+      const ray = new T.Raycaster(new T.Vector3(col, row, top), new T.Vector3(0, 0, -1), 0, top - fallback);
+      const solid = this.root.children.filter(mesh => mesh.material?.depthWrite && mesh.material.userData.sceneSurface);
+      const hit = ray.intersectObjects(solid, false).find(h => h.face.normal.z > 0.65);
+      this.benchHeights.set(key, hit?.point.z ?? fallback);
+    }
+    return this.benchHeights.get(key);
+  }
+
   _buildDevices(board) {
-    const crates = [], blowers = [], platforms = [];
+    const crates = [], blowers = [], platforms = [], cannons = [];
     this.staticCrates = [];
     const wind = this.pack?.meshes?.blower ? objToBoard(this.pack.meshes.blower, 1) : null;
     const plat = this.platformGeometry();
-    for (const mat of [this.mat.platform, this.mat.crate]) if (mat) {
+    const cannonGeo = this.cannonGeometry();
+    let cannon = null;
+    for (const mat of [this.mat.platform, this.mat.crate, this.mat.cannon]) if (mat) {
       // lit by the official scene's own key light when one is drawn, else by the procedural board's
       const dir = this.official?.doc?.light?.dir;
       mat.uniforms.uLightDir.value.set(...(Array.isArray(dir) && dir.length === 3 ? dir : LIGHTING.key.dir)).normalize();
@@ -495,12 +541,19 @@ export class BoardScene {
       else if (d.kind === 'platform' && plat) platforms.push(placeMesh(plat, { x: d.c, y: d.r, z: d.z0 }));
       else if (d.kind === 'blower' && wind && this.mat.wind) blowers.push(placeMesh(wind, { x: d.c, y: d.r, z: d.z0 + 0.078, rot: DIR_TURNS[d.dir] ?? 0 }));
       else if (d.kind === 'blower' || d.kind === 'turret') crates.push(placeMesh(boxWithTop(this.pack?.uv, d.kind), { x: d.c, y: d.r, z: d.z0 }));
+      else if (d.kind === 'cannon') {
+        // official trap_196_cnnon: its barrel points +x, so half a turn before DIR_TURNS; the procedural prop −x
+        const geo = cannonGeo || (cannon ??= cannonData(this.pack?.uv));
+        const placed = placeMesh(geo, { x: d.c, y: d.r, z: d.z0, rot: (DIR_TURNS[d.dir] + (cannonGeo ? 2 : 0)) % 4 });
+        if (cannonGeo) cannons.push(placed); else crates.push(placed);
+      }
       else if (d.kind === 'mound') crates.push(placeMesh(this.boxGeometry(), { x: d.c, y: d.r, z: d.z0, s: 0.95, sz: 0.55 }));
       else if (d.kind === 'bush') crates.push(placeMesh(bushData(), { x: d.c, y: d.r, z: d.z0 }));
     }
     if (blowers.length) this.meshes.blowers = this._mesh(mergeInto(blowers), this.mat.wind, { receive: false });
     if (crates.length) this.meshes.props = this._mesh(mergeInto(crates), this.mat.board);
     if (platforms.length) this.meshes.platforms = this._mesh(mergeInto(platforms), this.mat.platform);
+    if (cannons.length) this.meshes.cannons = this._mesh(mergeInto(cannons), this.mat.cannon);
     this._rebuildCrates();
   }
 
@@ -530,45 +583,30 @@ export class BoardScene {
       return objToBoard(rec.mesh, 0.01);
     };
     const parts = { startDown: place('startDown'), startUp: place('startUp'), startBack: place('startBack'), endDown: place('endDown'), endUp: place('endUp') };
-    const startAdd = [], endAdd = [], endAb = [];
+    const startAdd = [], penAdd = [], endAdd = [], endAb = [];
+    const pen = previewRect(this.stage);
     for (const g of board.gates) {
       // the tile effect's prefab rotation (0, .707, −.707, 0) maps the mesh to (x', −z', y') of the exported OBJ:
       // objToBoard's frame turned half a turn — the warning glyph on the top face points north (the official look)
       const at = { x: g.c, y: g.r, z: g.z + 0.5 + 0.003, rot: 2 };
-      if (g.kind === 'start') for (const k of ['startDown', 'startUp', 'startBack']) { if (parts[k]) startAdd.push(placeMesh(parts[k], at)); }
-      else {
+      if (g.kind === 'start') {
+        const inPen = g.r >= pen.r0 && g.r <= pen.r1 && g.c >= pen.c0 && g.c <= pen.c1;
+        for (const k of ['startDown', 'startUp', 'startBack']) {
+          if (!parts[k]) continue;
+          const mesh = placeMesh(parts[k], at);
+          startAdd.push(mesh);
+          if (inPen && board.grid[g.r][g.c].drawn) penAdd.push(mesh);
+        }
+      } else {
         if (parts.endDown) endAdd.push(placeMesh(parts.endDown, at));
         if (parts.endUp) endAb.push(placeMesh(parts.endUp, at));
       }
     }
     const opt = { cast: false, receive: false, order: 5 };
+    if (penAdd.length) this.penGateGeometry = mergeInto(penAdd);
     if (startAdd.length) this.meshes.gateStart = this._mesh(mergeInto(startAdd), this.mat.gateStartAdd, opt);
     if (endAdd.length) this.meshes.gateEndAdd = this._mesh(mergeInto(endAdd), this.mat.gateEndAdd, opt);
     if (endAb.length) this.meshes.gateEndAb = this._mesh(mergeInto(endAb), this.mat.gateEndAb, { ...opt, order: 4 });
-  }
-
-  _buildEdges(board) {
-    const pos = [], uv = [], idx = [];
-    const w = 0.085, e = 0.018;
-    for (const s of board.edges) {
-      const x0 = s.c - 0.5, x1 = s.c + 0.5, y0 = s.r - 0.5, y1 = s.r + 0.5, z = s.z + 0.006;
-      let q;
-      switch (s.dir) {
-        case 'S': q = [[x0, y0 + e, z], [x1, y0 + e, z], [x1, y0 + e + w, z], [x0, y0 + e + w, z]]; break;
-        case 'N': q = [[x1, y1 - e, z], [x0, y1 - e, z], [x0, y1 - e - w, z], [x1, y1 - e - w, z]]; break;
-        case 'E': q = [[x1 - e, y0, z], [x1 - e, y1, z], [x1 - e - w, y1, z], [x1 - e - w, y0, z]]; break;
-        default: q = [[x0 + e, y1, z], [x0 + e, y0, z], [x0 + e + w, y0, z], [x0 + e + w, y1, z]]; break;
-      }
-      const b = pos.length / 3;
-      for (const p of q) pos.push(...p);
-      uv.push(0, 0, 1, 0, 1, 1, 0, 1);
-      // winding: all strips face up
-      const n = [(q[1][0] - q[0][0]) * (q[3][1] - q[0][1]) - (q[1][1] - q[0][1]) * (q[3][0] - q[0][0])];
-      if (n[0] >= 0) idx.push(b, b + 1, b + 2, b, b + 2, b + 3); else idx.push(b, b + 2, b + 1, b, b + 3, b + 2);
-    }
-    if (!pos.length) return;
-    const nrm = new Float32Array(pos.length); for (let i = 2; i < nrm.length; i += 3) nrm[i] = 1;
-    this.meshes.edges = this._mesh({ position: new Float32Array(pos), normal: nrm, uv: new Float32Array(uv), color: null, index: new Uint16Array(idx) }, this.mat.edge, { cast: false, receive: false, order: 3 });
   }
 
   _buildTerrain(board) {
@@ -777,9 +815,8 @@ export class BoardScene {
     this.destroyed = true;
     for (const d of [...this.devices]) d.destroy();
     this._clear();
-    for (const p of [...this.scenePacks.values()]) this._disposeScene(p);
+    for (const { pack } of this.scenePacks.values()) this._disposeScene(pack);
     this.scenePacks.clear();
-    this.mat.edge?.map?.dispose?.(); // canvas dash texture (not in this.tex)
     for (const m of Object.values(this.mat)) m?.dispose?.();
     for (const t of Object.values(this.tex)) t?.dispose?.();
     // PMREM's render target owns the environment texture. Disposing the texture alone leaks the framebuffer.
@@ -827,6 +864,58 @@ function boxWithTop(uvTable, kind) {
   const uv = new Float32Array(b.uv.length);
   for (let f = 0; f < 5; f++) uv.set(f === 0 ? top : side, f * 8);
   return { ...b, uv, color: null };
+}
+
+/**
+ * Axis-aligned block between a footprint and a z range: a flat top plus four side faces (no bottom), the same face order
+ * as boxData. Used by the procedural devices whose parts differ in height (the cannon).
+ */
+function block(x0, x1, y0, y1, zb, zt, top, side) {
+  const pos = [], nrm = [], uv = [], idx = [];
+  const quad = (corners, n, surf) => {
+    const first = pos.length / 3;
+    for (const p of corners) { pos.push(p[0], p[1], p[2]); nrm.push(n[0], n[1], n[2]); }
+    uv.push(...surfaceUV(surf));
+    idx.push(first, first + 1, first + 2, first, first + 2, first + 3);
+  };
+  quad([[x0, y0, zt], [x1, y0, zt], [x1, y1, zt], [x0, y1, zt]], [0, 0, 1], top);
+  quad([[x0, y0, zb], [x1, y0, zb], [x1, y0, zt], [x0, y0, zt]], [0, -1, 0], side);
+  quad([[x1, y0, zb], [x1, y1, zb], [x1, y1, zt], [x1, y0, zt]], [1, 0, 0], side);
+  quad([[x1, y1, zb], [x0, y1, zb], [x0, y1, zt], [x1, y1, zt]], [0, 1, 0], side);
+  quad([[x0, y1, zb], [x0, y0, zb], [x0, y0, zt], [x0, y1, zt]], [-1, 0, 0], side);
+  return { position: new Float32Array(pos), normal: new Float32Array(nrm), uv: new Float32Array(uv), index: new Uint16Array(idx) };
+}
+
+/** One quad on the plane x = xc facing −x (the cannon's muzzle opening). */
+function westFace(xc, y0, y1, zb, zt, surf) {
+  return {
+    position: new Float32Array([xc, y0, zb, xc, y0, zt, xc, y1, zt, xc, y1, zb]),
+    normal: new Float32Array([-1, 0, 0, -1, 0, 0, -1, 0, 0, -1, 0, 0]),
+    uv: new Float32Array(surfaceUV(surf)),
+    index: new Uint16Array([0, 1, 2, 0, 2, 3]),
+  };
+}
+
+/**
+ * Procedural 盐坨子炮 (m10) prop, its barrel pointing along −x before placement (DIR_TURNS points it along the
+ * device's facing): a stone plinth, the rotating carriage on it, the two trunnion cheeks and a barrel that rides
+ * above the carriage top with a muzzle collar and a dark bore. The old prop buried the barrel inside the receiver
+ * and left the collar as a separate block, so at the board camera the device read as a plain box (2026-12-02).
+ * Sizes are board tiles: ≈0.82 across and ≈0.56 forward / 0.41 back along the barrel, 0.55 tall.
+ */
+export function cannonData(uvTable) {
+  const plate = uvTable?.mech || { src: 'D', rect: [1088, 708, 356, 310] };
+  const side = uvTable?.graySide || { src: 'D', rect: [272, 1664, 272, 384] };
+  const dark = uvTable?.hatch || { src: 'D', rect: [549, 1787, 255, 256] };
+  return mergeInto([
+    block(-0.41, 0.41, -0.41, 0.41, 0, 0.12, plate, side),          // stone plinth
+    block(-0.22, 0.22, -0.22, 0.22, 0.12, 0.38, plate, side),       // rotating carriage
+    block(-0.12, 0.08, -0.17, -0.11, 0.30, 0.48, side, side),       // trunnion cheek, −y
+    block(-0.12, 0.08, 0.11, 0.17, 0.30, 0.48, side, side),         // trunnion cheek, +y
+    block(-0.44, 0.09, -0.085, 0.085, 0.37, 0.53, side, side),      // barrel (rides above the carriage top)
+    block(-0.56, -0.40, -0.12, 0.12, 0.35, 0.55, plate, side),      // muzzle collar
+    westFace(-0.5605, -0.06, 0.06, 0.40, 0.50, dark),               // bore
+  ]);
 }
 
 /** Low green blob (act1 m07 bushes: inactive in 盟约, kept for completeness). */

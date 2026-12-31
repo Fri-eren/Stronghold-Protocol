@@ -23,7 +23,7 @@
 
 import { RAW, joinUrl, safeName, urlBase, urlDir } from './sources.mjs';
 import { kindOf } from './formats.mjs';
-import { pickUnitSfx, assignSkillModeSfx, UI_SFX, BATTLE_SFX, resolveSpec, indexVoice, nativeVoiceDirs, VOICE_DIRS, VOICE_CUSTOM_DIR, VOICE_BATTLE_SLOTS } from './audio.mjs';
+import { pickUnitSfx, pickModeAttacks, pickModeHits, skillModeLetter, SLOT_MODE_LETTER, SKILL_SOUND_BANKS, SKILL_FX_SOUND_BANKS, NORMAL_ATTACK_SOUND_BANKS, UI_SFX, BATTLE_SFX, resolveSpec, indexVoice, nativeVoiceDirs, VOICE_DIRS, VOICE_CUSTOM_DIR, VOICE_BATTLE_SLOTS } from './audio.mjs';
 import { literal } from './manifest.mjs';
 import { EMOTE_CATALOG } from '../../shared/constants.js';
 
@@ -122,7 +122,7 @@ export const UI_EXTRAS = (() => {
   L.push(['prepReady', 'countdown_arrow', `${pr}countdown_arrow.png`]);
   const si = 'ui/autochess/[uc]autochessouter/stageinfo/auto_chess_stage_info_state/';
   for (const k of ['img_title_mode_abyss', 'img_title_mode_funny', 'img_title_mode_hard', 'img_title_mode_normal', 'btn_confirm', 'btn_confirmed']) L.push(['stageInfo', k, `${si}${k}.png`]);
-  for (const e of EMOTE_CATALOG) L.push([`emoticon/${e.dir}`, e.picId, `ui/emoticon/theme/[uc]${e.themeId}/icon/${e.picId}.png`]);
+  for (const e of EMOTE_CATALOG) if (!e.custom) L.push([`emoticon/${e.dir}`, e.picId, `ui/emoticon/theme/[uc]${e.themeId}/icon/${e.picId}.png`]);
   for (const k of GUIDE_PAGES) L.push(['guide', k, `arts/guidebookpages/[pack]autochess/${k}.png`]);
   return Object.freeze(L.map((x) => Object.freeze(x)));
 })();
@@ -142,14 +142,14 @@ const ARTS_GROUPS = Object.freeze({
  * @param {string|string[]} urls
  * @param {number} [bytes] expected size
  */
-function alt(rel, urls, bytes) {
+export function alt(rel, urls, bytes) {
   const a = { rel, urls: [].concat(urls).filter((u) => typeof u === 'string' && u), kind: kindOf(rel) };
   if (Number.isInteger(bytes) && bytes > 0) a.bytes = bytes;
   return a;
 }
 
 /** A leaf with the given alternatives (null alternatives are dropped). */
-function leaf(...alts) {
+export function leaf(...alts) {
   const list = alts.flat().filter((a) => a && a.urls && a.urls.length);
   return list.length ? { alts: list } : null;
 }
@@ -159,7 +159,10 @@ function voiceAlt(asset, lang) {
   const [charId, voiceId] = String(asset).split('/');
   if (!charId || !voiceId || !/^[a-z0-9_]+$/i.test(charId) || !/^[a-z]{2}_\d+$/i.test(voiceId)) return null;
   const file = `${charId}/${voiceId.toLowerCase()}.mp3`;
-  return alt(`audio/voice/${lang}/${file}`, joinUrl(RAW.aa2voice, `${VOICE_DIRS[lang]}/${file}`));
+  const path = `${VOICE_DIRS[lang]}/${file}`;
+  const urls = [joinUrl(RAW.aa2voice, path)];
+  if (lang === 'cn' || lang === 'jp') urls.push(joinUrl(RAW.prtsVoice, path));
+  return alt(`audio/voice/${lang}/${file}`, urls);
 }
 
 /** The same line from an operator's own-language dub (audio.mjs nativeVoiceDirs) → `audio/voice/native/<dir>/cn_023.mp3`. */
@@ -168,6 +171,30 @@ function nativeVoiceAlt(asset, dir) {
   if (!dir || !/^[a-z0-9_]+$/.test(dir) || !voiceId || !/^[a-z]{2}_\d+$/i.test(voiceId)) return null;
   const file = `${dir}/${voiceId.toLowerCase()}.mp3`;
   return alt(`audio/voice/native/${file}`, joinUrl(RAW.aa2voice, `${VOICE_CUSTOM_DIR}/${file}`));
+}
+
+const VOICE_DUB_TYPES = { cn: 'CN_MANDARIN', jp: 'JP', en: 'EN', kr: 'KR' };
+
+/** Build one dub tree from the official line slots and the operators present in this mode. */
+export function buildVoiceTree(charword, slotsByChar, operators, lang, dirOf = null) {
+  const tree = {};
+  for (const [charId, slots] of slotsByChar) {
+    if (!Object.hasOwn(operators, charId)) continue;
+    const dubs = charword?.voiceLangDict?.[charId]?.dict;
+    // Japanese-only collaborations use the Japanese dump under the LINKAGE label.
+    const linkagePath = dubs?.LINKAGE?.voicePath?.toLowerCase();
+    if (!dirOf && dubs && !dubs[VOICE_DUB_TYPES[lang]]
+        && !(lang === 'jp' && linkagePath === 'audio/sound_beta_2/voice/')) continue;
+    const dir = dirOf ? dirOf(charId) : null;
+    if (dirOf && !dir) continue;
+    const voice = {};
+    for (const [slot, assets] of Object.entries(slots)) {
+      const lines = assets.map((asset) => leaf(dir ? nativeVoiceAlt(asset, dir) : voiceAlt(asset, lang))).filter(Boolean);
+      if (lines.length) voice[slot] = lines.length === 1 ? lines[0] : lines;
+    }
+    if (Object.keys(voice).length) tree[charId] = voice;
+  }
+  return tree;
 }
 
 /** Sound path under sound_beta_2 → alternative under public/assets/audio/<sub>. */
@@ -184,23 +211,16 @@ function soundLeaf(paths, sub = 'sfx', max = 4) {
  * A unit's SFX roles (pickUnitSfx) → { roles: { attack?, hit?, die?, born? } sound leaves, mix: { [role]: { p?, vol? } }
  * | null } — the official play chance / volume of each role's bank (audio.mjs bankMix; community report #30: 猎狗's
  * attack bank is 80 % silence). The caller stores `mix` last in the unit's entry (sfx.units[id].mix).
- * Attack/hit roles also retain canonical pool references (#680); the parameters live once in sfx.pools.
  */
-function unitSounds(audio, sfx, poolRef) {
+function unitSounds(audio, sfx) {
   const roles = {};
   let mix = null;
-  const pools = {};
   for (const r of ['attack', 'hit', 'die', 'born']) {
     if (!sfx[r]) continue;
     roles[r] = soundLeaf(sfx[r]);
     const m = typeof audio.mixOf === 'function' ? audio.mixOf(sfx[r]) : null;
     if (m) (mix || (mix = {}))[r] = m;
-    if (r === 'attack' || r === 'hit') {
-      const id = poolRef(sfx[r]);
-      if (id) pools[r] = id;
-    }
   }
-  if (Object.keys(pools).length) roles.pools = pools;
   return { roles, mix };
 }
 
@@ -212,6 +232,57 @@ function bytesOf(rec, url) {
 /** Local file stem for a skeleton URL or file name ('…/char_102_texas.skel' → 'char_102_texas'). */
 function skelStem(urlOrName) {
   return safeName(urlBase(urlOrName).replace(/\.skel$/i, ''));
+}
+
+/**
+ * The `plan.models` definition for one fexli source record (skel + atlas + page PNGs, all under `dir`).
+ *
+ * Exported because tools/install-skins.mjs (干员皮肤, custom_docs/SKINS.md) builds a skin model exactly the way the full plan
+ * does — if the two ever drifted, an installed skin would download a different file set than a rebuilt manifest
+ * expects. @param {string} key unique model key @param {string} kind 'op'|'enemy'|'token' @param {string} dir local
+ * directory under public/assets (trailing slash) @param {{skel?:any, atlas?:any, png?:any}} rec research record
+ * @param {number[]} skillIndices skill clip indices to resolve animation roles for
+ * @returns {object|null} null when the record is missing any of the three parts
+ */
+export function fexliModelDef(key, kind, dir, rec, skillIndices) {
+  // rec: 07 { skel:{url,bytes}|url|url[], atlas, png } — arrays are candidate folders (same order for all three)
+  const us = (x) => (Array.isArray(x) ? x : [typeof x === 'string' ? x : x?.url]).filter((v) => typeof v === 'string' && v);
+  const b = (x) => (x && typeof x === 'object' && !Array.isArray(x) ? x.bytes : undefined);
+  if (!us(rec?.skel).length || !us(rec?.atlas).length || !us(rec?.png).length) return null;
+  const stem = skelStem(us(rec.skel)[0]);
+  return {
+    key, kind, dir, pma: false, skillIndices,
+    baseUrl: urlDir(us(rec.atlas)[0]),
+    skel: alt(`${dir}${stem}.skel`, us(rec.skel), b(rec.skel)),
+    // pixi-spine finds the atlas by swapping the .skel extension: keep the same stem.
+    atlas: { ...alt(`${dir}${stem}.atlas`, us(rec.atlas), b(rec.atlas)), mutable: true },
+    pngs: [alt(dir + safeName(urlBase(us(rec.png)[0])), us(rec.png), b(rec.png))],
+  };
+}
+
+/**
+ * The tall 立绘 of a skin (干员皮肤, custom_docs/SKINS.md), derived from its 180×180 avatar URL: the same file name in the
+ * source's `portrait/` folder (`…/avatar/char_x_kitchen#2.png` → `…/portrait/char_x_kitchen#2.png`). The shop card
+ * shows this one — its frame is the 180×360 portrait, not the square avatar. Exported so tools/install-skins.mjs
+ * derives exactly the same URL as a full plan run.
+ * @param {{avatar?: {url?: string}}} skin research record
+ * @returns {string|null} null when the record carries no avatar URL (or one without the /avatar/ folder)
+ */
+export function skinPortraitUrl(skin) {
+  const u = skinAvatarUrl(skin);
+  if (typeof u !== 'string') return null;
+  const i = u.indexOf('/avatar/');
+  return i < 0 ? null : `${u.slice(0, i)}/portrait/${u.slice(i + '/avatar/'.length)}`;
+}
+
+/** Some imported skin URLs omit the image extension; the resource dump stores PNG files. */
+export function skinAvatarUrl(skin) {
+  const raw = skin?.avatar?.url;
+  if (typeof raw !== 'string' || !raw) return null;
+  let url;
+  try { url = new URL(raw); } catch { return null; }
+  if (!/\.(png|jpe?g|webp)$/i.test(url.pathname)) url.pathname += '.png';
+  return url.href;
 }
 
 /** Collect every enemy key referenced under a wave/branch structure. */
@@ -257,41 +328,6 @@ export function patternOperator(id, x = {}) {
  * @param {any} ops03 docs/research/03-operators.json
  * @returns {Map<string, number[]>}
  */
-/**
- * Compact mode list for {@link assignSkillModeSfx}, from a local fx index (`public/assets/local/fx/index.json`,
- * not committed). `skills[id].mode` is the mode index the skill switches to. An `aliasOf` unit uses the target's modes.
- * Operators the index does not list are absent, and the plan keeps the filename-letter fallback for them.
- * @param {any} index parsed fx index
- * @returns {Map<string, {modes:{name:string}[], skillMode:Map<string, number|null>}>}
- */
-export function charModesFromIndex(index) {
-  const units = index?.units;
-  const map = new Map();
-  if (!units || typeof units !== 'object') return map;
-  const resolve = (id, seen = new Set()) => {
-    let u = units[id];
-    while (u?.aliasOf && typeof u.aliasOf === 'string' && !seen.has(u.aliasOf)) {
-      seen.add(u.aliasOf);
-      u = units[u.aliasOf];
-    }
-    return u || null;
-  };
-  for (const id of Object.keys(units)) {
-    if (!/^char_/.test(id)) continue;
-    const u = resolve(id);
-    if (!Array.isArray(u?.modes)) continue;
-    const skillMode = new Map();
-    for (const [sid, sk] of Object.entries(u.skills || {})) {
-      skillMode.set(sid, Number.isInteger(sk?.mode) ? sk.mode : null);
-    }
-    map.set(id, {
-      modes: u.modes.map((m) => ({ name: typeof m?.name === 'string' ? m.name : '' })),
-      skillMode,
-    });
-  }
-  return map;
-}
-
 export function skillIndicesByChar(ops03) {
   const primary = new Map();
   const all = new Map();
@@ -310,6 +346,14 @@ export function skillIndicesByChar(ops03) {
     out.set(id, [p, ...[...set].filter((i) => i !== p).sort((a, b) => a - b)]);
   }
   return out;
+}
+
+export function operatorSkillIndices(primary, ...skillLists) {
+  const first = primary?.length ? primary : [0];
+  const other = skillLists.flatMap(skills => (skills || []).map(skill => skill.index))
+    .filter(i => Number.isInteger(i) && i >= 0 && !first.includes(i))
+    .sort((a, b) => a - b);
+  return [...new Set([...first, ...other])];
 }
 
 /**
@@ -387,14 +431,16 @@ export function collectEnemyIds({ assets07, enemies05, maps05, ops03 }) {
  * @param {string[]} [p.moduleTypes] module type icon ids (`typeIcon`, e.g. 'sol-x') → manifest `modules[typeIcon]`, the
  *   official type icon (arts/ui/uniequiptype) the 干员调配 / 自选 module tiles draw when the local-client art lacks it
  * @param {Array<{name:string,rel:string,urls:string[],kind:string}>} [p.statsTemplate] official statistics UI assets
- * @param {Map<string, {modes:{name:string}[], skillMode:Map<string, number|null>}>|null} [p.charModes]
- *   from {@link charModesFromIndex} (the local fx index). Absent: skill attack slots stay on the filename letter.
  * @returns {{ template: any, models: Map<string, any>, notes: string[] }}
  */
 export function buildPlan({ assets07, ops03, enemies05, maps05, audio, modelsData, charword = null, voiceLang = 'cn',
   voiceJp = true, voiceSlots = VOICE_BATTLE_SLOTS, optionalVoice = false,
+  // 干员皮肤 (custom_docs/SKINS.md): the operator skin catalogue, and which of them this install actually has
+  // (data/skins-installed.json). Only these are planned, so the manifest never points at a skin whose files were
+  // never fetched; absent / null = none installed (the default).
+  skins08 = null, skinsInstalled = null,
   extraEnemyIds = [], extraTokenIds = [], extraHandbook = {}, localEnemySpines = {}, localTokenSpines = {}, extraOperators = {},
-  moduleTypes = [], statsTemplate = [], charModes = null }) {
+  moduleTypes = [], statsTemplate = [], charModes = null, extraBands = {}, extraItems = {}, extraBonds = {} }) {
   const notes = [];
   /** @type {Map<string, any>} */
   const models = new Map();
@@ -403,19 +449,8 @@ export function buildPlan({ assets07, ops03, enemies05, maps05, audio, modelsDat
   // --- Spine model helpers -------------------------------------------------
   const addModel = (key, def) => { if (!models.has(key)) models.set(key, { key, ...def }); return { model: key }; };
   const fexliModel = (key, kind, dir, rec, skillIndices) => {
-    // rec: 07 { skel:{url,bytes}|url|url[], atlas, png } — arrays are candidate folders (same order for all three)
-    const us = (x) => (Array.isArray(x) ? x : [typeof x === 'string' ? x : x?.url]).filter((v) => typeof v === 'string' && v);
-    const b = (x) => (x && typeof x === 'object' && !Array.isArray(x) ? x.bytes : undefined);
-    if (!us(rec?.skel).length || !us(rec?.atlas).length || !us(rec?.png).length) return null;
-    const stem = skelStem(us(rec.skel)[0]);
-    return addModel(key, {
-      kind, dir, pma: false, skillIndices,
-      baseUrl: urlDir(us(rec.atlas)[0]),
-      skel: alt(`${dir}${stem}.skel`, us(rec.skel), b(rec.skel)),
-      // pixi-spine finds the atlas by swapping the .skel extension: keep the same stem.
-      atlas: { ...alt(`${dir}${stem}.atlas`, us(rec.atlas), b(rec.atlas)), mutable: true },
-      pngs: [alt(dir + safeName(urlBase(us(rec.png)[0])), us(rec.png), b(rec.png))],
-    });
+    const def = fexliModelDef(key, kind, dir, rec, skillIndices);
+    return def ? addModel(def.key, def) : null;
   };
 
   // --- operators -----------------------------------------------------------
@@ -423,14 +458,6 @@ export function buildPlan({ assets07, ops03, enemies05, maps05, audio, modelsDat
   const skills = {};
   const skillsById = {};
   const unitsSfx = {};
-  const sfxPools = {};
-  const poolRef = (paths) => {
-    const pool = audio.poolOf?.(paths);
-    if (!pool) return null;
-    const { id, ...params } = pool;
-    sfxPools[id] = literal(params);
-    return id;
-  };
   const known = assets07?.operators || {};
   const extraOps = {};
   for (const [id, x] of Object.entries(extraOperators || {})) if (/^char_\d+_[a-z0-9]+$/i.test(id) && !known[id]) extraOps[id] = patternOperator(id, x);
@@ -440,8 +467,7 @@ export function buildPlan({ assets07, ops03, enemies05, maps05, audio, modelsDat
     const o = operators[id];
     // DESIGN §16 operator loadouts: any skill of the character can be equipped — the icons, skill SFX and Spine skill
     // clips of every skill index (the pool's primary index first, as before)
-    const idx0 = skillIdx.get(id) || [0];
-    const idx = [...idx0, ...(o.skills || []).map((k) => k.index).filter((i) => Number.isInteger(i) && i >= 0 && !idx0.includes(i)).sort((a, b) => a - b)];
+    const idx = operatorSkillIndices(skillIdx.get(id), o.skills, extraOperators[id]?.skills);
     const c = {};
     c.avatar = leaf(alt(`char/avatar/${id}.png`, o.avatar?.e0e1?.url, o.avatar?.e0e1?.bytes));
     if (o.avatar?.e2?.url) c.avatarE2 = leaf(alt(`char/avatar/${id}_2.png`, o.avatar.e2.url, o.avatar.e2.bytes));
@@ -453,72 +479,107 @@ export function buildPlan({ assets07, ops03, enemies05, maps05, audio, modelsDat
     const back = fexliModel(`op:${id}:back`, 'op', `spine/op/${id}/back/`, o.battleSpine?.back, idx);
     if (back) c.spine.back = back;
     chars[id] = c;
+    // 干员皮肤 (custom_docs/SKINS.md): per operator, keyed by the official skinId — a Front/Back Spine pair plus the 180×180
+    // avatar. Every skin model is registered in `models` on purpose: tools/assets/spine.mjs resolves its animation
+    // roles offline there (resolveRoles) and the client's validSpine() requires `anims`. A skin model that skipped
+    // that step would fail to load and silently leave the unit on its placeholder avatar — a failure invisible
+    // until someone looks at the board, so registering them here is not optional.
+    const skinList = skins08?.skins?.[id];
+    if (skinList?.length) {
+      const skins = {};
+      for (const sk of skinList) {
+        // 默认不装皮肤 (custom_docs/SKINS.md): only what data/skins-installed.json lists is built, so a fresh install
+        // downloads no skins at all (~1.1 MB each, ~190 MB for the whole set). The rest stay available in
+        // docs/research/08-skins.json and tools/install-skins.mjs installs them on demand. `null` means "none".
+        if (!skinsInstalled || !skinsInstalled.has(sk.skinId)) continue;
+        const entry = {};
+        const dir = `spine/op/${id}/${sk.stem}/`;
+        const sfront = fexliModel(`skin:${sk.stem}:front`, 'op', `${dir}front/`, sk.battleSpine?.front, idx);
+        if (!sfront) { notes.push(`${sk.skinId}: no Front skin Spine in research data`); continue; }
+        entry.spine = { front: sfront };
+        const sback = fexliModel(`skin:${sk.stem}:back`, 'op', `${dir}back/`, sk.battleSpine?.back, idx);
+        if (sback) entry.spine.back = sback;
+        // the 180×180 avatar rather than the full skin art (~2.5 MB each, ~435 MB for the whole set); `stem` is
+        // already filename-safe (skinId with @ and # turned into _), so it needs no sanitizing.
+        if (sk.avatar?.url) entry.avatar = leaf(alt(`char/avatar/skin/${sk.stem}.png`, skinAvatarUrl(sk), sk.avatar.bytes));
+        // the tall 立绘, for the shop card's 180×360 frame (the 商店立绘 choice, ui/skinPicker.js). Same source repo,
+        // its `portrait/` folder: ~90 KB each, and absent for a skin the source lacks → the card keeps the operator's
+        // own portrait (assetUrls.js skinPortraitUrl).
+        const purl = skinPortraitUrl(sk);
+        if (purl) entry.portrait = leaf(alt(`char/portrait/skin/${sk.stem}.png`, purl));
+        entry.name = sk.name;
+        entry.group = sk.group;
+        skins[sk.skinId] = entry;
+      }
+      if (Object.keys(skins).length) c.skins = skins;
+    }
     // skill icons (+ skill SFX) of every skill index; normal-mode attack / impact sounds only (a ranged operator's own
     // projectile banks projectile_chr_<name> as fallbacks — user playtest #4 item 6, audio.mjs pickUnitSfx)
     const short = id.replace(/^char_\d+_/, '');
     const sfx = pickUnitSfx(audio.unitBanks.get(id), { operator: true, projectile: {
       born: audio.bank(`battle.ON_PROJECTILE_BORN.projectile_chr_${short}`), hit: audio.bank(`battle.ON_PROJECTILE_HIT.projectile_chr_${short}`) } });
-    const { roles: u, mix } = unitSounds(audio, sfx, poolRef);
-    const skillSfx = {};
-    // Per-skill ATTACK / IMPACT sound (audio.mjs assignSkillModeSfx): a skill mode has its own swing and its own hit
-    // sound, and neither may play as the unit's normal attack / impact (银灰, 纯烬艾雅法拉). An operator whose every
-    // attack belongs to a skill mode has no normal bank at all (司霆惊蛰 — 解放者, she only attacks while a skill runs).
-    // With the local fx index, the bank's mode index is the operator's own mode and the skill's `mode` says which one
-    // runs (#679: 玛恩纳's S3 swing is `attack.3`, not the `_s` letter). Without the index the activation sound's
-    // letter, or else d/h/s for slots 1/2/3, stays ([ASSUMED], DESIGN §28.17). The client plays the slot while that
-    // skill is active (public/js/audio.js unit()).
-    const cm = charModes?.get(id) ?? null;
-    const skillRows = [];
-    for (const i of idx) {
-      const s = (o.skills || []).find((k) => k.index === i);
-      if (!s) continue;
-      const start = s.skillId ? audio.skillBanks.get(s.skillId)?.get('ON_SKILL_START') : null;
-      const linked = cm && s.skillId ? cm.skillMode.get(s.skillId) : undefined;
-      skillRows.push({
-        index: i, skillId: s.skillId ?? null,
-        mode: Number.isInteger(linked) ? linked : null,
-        start: start?.[0] ?? null,
-      });
+    if (Object.hasOwn(NORMAL_ATTACK_SOUND_BANKS, id)) {
+      const bank = NORMAL_ATTACK_SOUND_BANKS[id];
+      const paths = bank && audio.bank(`battle.${bank}`);
+      if (paths?.length) sfx.attack = paths;
+      else delete sfx.attack;
     }
-    const assigned = assignSkillModeSfx(audio.unitBanks.get(id), skillRows, cm?.modes ?? null, cm?.skillMode ?? null);
+    const { roles: u, mix } = unitSounds(audio, sfx);
+    const skillSfx = {};
+    const skillFx = {};
+    // Per-skill ATTACK / IMPACT sound (audio.mjs pickModeAttacks / pickModeHits): a skill mode has its own swing and its
+    // own hit sound, and neither may play as the unit's normal attack / impact (银灰, 纯烬艾雅法拉). An operator whose
+    // every attack belongs to a skill mode has no normal bank at all (司霆惊蛰 — 解放者, she only attacks while a skill
+    // runs — the report 「三技能攻击没有音效」); 赤刃明霄陈's S3 slashes swing `p_atk_hljdswd_s` and land `p_imp_hljdswd_s`
+    // where her normal attack uses the `_n` files (the report 「斩击音效应该和普通攻击不一样」). The mode letter of a skill
+    // index is read from that skill's own activation sound (`p_skill_lzxqlkl_s` → s = 技能3); without one (most operators
+    // carry no activation sound) we infer 技能1 / 2 / 3 = d / h / s ([ASSUMED], below). The client plays
+    // them while that skill is active (public/js/audio.js unit()).
+    const modeAttacks = pickModeAttacks(audio.unitBanks.get(id));
+    const modeHits = pickModeHits(audio.unitBanks.get(id));
     const attacks = {};
     const hits = {};
     const attackMix = {}, hitMix = {};
-    const attackPools = {}, hitPools = {};
     for (const i of idx) {
       const s = (o.skills || []).find((k) => k.index === i);
       if (!s) { notes.push(`${id}: skill index ${i} missing in research data`); continue; }
       const iconId = s.iconId || s.skillId;
       if (s.icon?.url && !skills[iconId]) skills[iconId] = leaf(alt(`skill/${safeName(iconId)}.png`, s.icon.url, s.icon.bytes));
       if (s.skillId) skillsById[s.skillId] = iconId;
-      const ss = audio.skillBanks.get(s.skillId)?.get('ON_SKILL_START');
+      const banks = SKILL_SOUND_BANKS[s.skillId];
+      const pathsFor = (role, fallback) => {
+        const paths = banks?.[role] ? audio.bank(`battle.${banks[role]}`) : null;
+        return paths?.length ? paths : fallback;
+      };
+      const ss = pathsFor('start', audio.skillBanks.get(s.skillId)?.get('ON_SKILL_START'));
       if (ss?.length) skillSfx[String(i)] = soundLeaf(ss);
-      const ak = assigned.attacks[String(i)];
-      if (ak) {
-        attacks[String(i)] = soundLeaf(ak);
-        const m = audio.mixOf?.(ak);
-        if (m) attackMix[String(i)] = m;
-        const pool = poolRef(ak);
-        if (pool) attackPools[String(i)] = pool;
+      for (const [event, signal] of Object.entries(SKILL_FX_SOUND_BANKS[s.skillId] || {})) {
+        const paths = audio.bank(`battle.ON_CUSTOM_TRIGGER.${signal}`);
+        if (paths.length) (skillFx[i] ??= {})[event] = soundLeaf(paths);
       }
-      const hk = assigned.hits[String(i)];
-      if (hk) {
-        hits[String(i)] = soundLeaf(hk);
-        const m = audio.mixOf?.(hk);
+      // [ASSUMED] Without a named activation mode, infer d/h/s from slot 1/2/3; see DESIGN §28.17.
+      const letter = skillModeLetter(ss?.[0]) ?? SLOT_MODE_LETTER[i];
+      const attackPaths = pathsFor('attack', modeAttacks[letter]);
+      if (attackPaths) {
+        attacks[String(i)] = soundLeaf(attackPaths);
+        const m = audio.mixOf?.(attackPaths);
+        if (m) attackMix[String(i)] = m;
+      }
+      const hitPaths = pathsFor('hit', modeHits[letter]);
+      if (hitPaths) {
+        hits[String(i)] = soundLeaf(hitPaths);
+        const m = audio.mixOf?.(hitPaths);
         if (m) hitMix[String(i)] = m;
-        const pool = poolRef(hk);
-        if (pool) hitPools[String(i)] = pool;
       }
     }
     const primarySkill = skillSfx[String(idx[0])];
     if (primarySkill) u.skill = primarySkill;
     if (Object.keys(skillSfx).length > 1) u.skills = skillSfx;
+    if (Object.keys(skillFx).length) u.skillFx = skillFx;
     if (Object.keys(attacks).length) u.attacks = attacks;
     if (Object.keys(hits).length) u.hits = hits;
     if (Object.keys(attackMix).length) u.attackMix = attackMix;
     if (Object.keys(hitMix).length) u.hitMix = hitMix;
-    if (Object.keys(attackPools).length) u.attackPools = attackPools;
-    if (Object.keys(hitPools).length) u.hitPools = hitPools;
     if (mix) u.mix = mix;
     if (Object.keys(u).length) unitsSfx[id] = u;
   }
@@ -559,7 +620,7 @@ export function buildPlan({ assets07, ops03, enemies05, maps05, audio, modelsDat
       notes.push(`${id}: official Spine from the local client when extracted (spineLocal)`);
     }
     tokens[id] = entry;
-    const { roles: u, mix } = unitSounds(audio, pickUnitSfx(audio.unitBanks.get(id)), poolRef);
+    const { roles: u, mix } = unitSounds(audio, pickUnitSfx(audio.unitBanks.get(id)));
     if (mix) u.mix = mix;
     if (Object.keys(u).length) unitsSfx[id] = u;
   }
@@ -630,7 +691,7 @@ export function buildPlan({ assets07, ops03, enemies05, maps05, audio, modelsDat
       if (banks?.size) break;
       if (other) banks = audio.unitBanks.get(other);
     }
-    const { roles: u, mix } = unitSounds(audio, pickUnitSfx(banks), poolRef);
+    const { roles: u, mix } = unitSounds(audio, pickUnitSfx(banks));
     if (mix) u.mix = mix;
     if (Object.keys(u).length) unitsSfx[id] = u;
   }
@@ -642,8 +703,17 @@ export function buildPlan({ assets07, ops03, enemies05, maps05, audio, modelsDat
   }
   const items = {};
   for (const [trapId, it] of Object.entries(assets07?.items || {})) items[trapId] = leaf(alt(`item/${trapId}.png`, it.icon?.url, it.icon?.bytes));
+  for (const [id, b] of Object.entries(extraBonds)) if (!bonds[id] && b.iconId) {
+    bonds[id] = leaf(alt(`bond/${id}.png`, joinUrl(RAW.aa2, `ui/autochess/[uc]autochesscommon/arts/bondicon/${b.iconId.toLowerCase()}.png`)));
+  }
+  for (const id of Object.keys(extraItems)) if (!items[id]) {
+    items[id] = leaf(alt(`item/${id}.png`, joinUrl(RAW.aa2, `ui/autochess/[uc]autochesscommon/arts/shopitemicon/${id}.png`)));
+  }
   const bands = {};
   for (const [bandId, b] of Object.entries(assets07?.bands || {})) bands[bandId] = leaf(alt(`band/${bandId}.png`, b.icon?.url, b.icon?.bytes));
+  for (const [bandId, b] of Object.entries(extraBands)) if (!bands[bandId] && b.iconId) {
+    bands[bandId] = leaf(alt(`band/${bandId}.png`, joinUrl(RAW.aa2, `ui/autochess/[uc]autochesscommon/arts/bandicon/${b.iconId}.png`)));
+  }
 
   // --- professions ----------------------------------------------------------
   const prof = { icon: {}, large: {}, battlecard: {}, sub: {} };
@@ -756,25 +826,7 @@ export function buildPlan({ assets07, ops03, enemies05, maps05, audio, modelsDat
   // `audio.voiceJp` (VOICE_JP_LANG): the same slots and lines in the Japanese dub, a second tree beside the Chinese one
   // (the owner's request of 2026-10-08) — same file names, `audio/voice/jp/`.
   const voiceSlotsByChar = indexVoice(charword, VOICE_ID_LANG, voiceSlots);
-  // `dirOf` (VOICE_OPTIONAL_TREES native): the operator's own-language folder, or nothing when it has no such dub
-  const voiceTree = (lang, dirOf = null) => {
-    const tree = {};
-    for (const [charId, slots] of voiceSlotsByChar) {
-      if (!chars[charId]) continue;          // only the operators this game can field (`chars`: the 138 pool charIds and the 自选 picks)
-      const dir = dirOf ? dirOf(charId) : null;
-      if (dirOf && !dir) continue;
-      const v = {};
-      for (const [slot, assets] of Object.entries(slots)) {
-        // one leaf per line (部署1 / 部署2 …): an array stays an array so the client can draw one — chaining them as
-        // alternatives of a single leaf would keep only the first line that landed on disk.
-        const lines = assets.map((a) => leaf(dir ? nativeVoiceAlt(a, dir) : voiceAlt(a, lang))).filter(Boolean);
-        if (!lines.length) continue;
-        v[slot] = lines.length === 1 ? lines[0] : lines;
-      }
-      if (Object.keys(v).length) tree[charId] = v;
-    }
-    return tree;
-  };
+  const voiceTree = (lang, dirOf = null) => buildVoiceTree(charword, voiceSlotsByChar, chars, lang, dirOf);
   const voice = voiceTree(voiceLang);
   if (!Object.keys(voice).length) notes.push('battle voice: charword_table.json has no slots (index missing?)');
 
@@ -802,7 +854,7 @@ export function buildPlan({ assets07, ops03, enemies05, maps05, audio, modelsDat
       voice,
       ...(voiceJp ? { voiceJp: voiceTree(VOICE_JP_LANG) } : {}),
       ...optionalTrees,
-      sfx: { ui: sfxUi, battle: sfxBattle, units: unitsSfx, pools: sfxPools },
+      sfx: { ui: sfxUi, battle: sfxBattle, units: unitsSfx },
     },
   };
   return { template, models, notes };

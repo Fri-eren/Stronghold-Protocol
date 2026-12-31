@@ -1,13 +1,315 @@
 {
   "about": "Spine metadata of the enemy models only the local client has (tools/local-extract/extract.py ENEMY_SPINES); data/assets.json enemies[id].spineLocal. Written by node tools/fetch-assets.mjs --local-spines (docs/ASSETS.md \"Enemy aliases\").",
   "models": {
+    "enemy_1104_lfkght_3": {
+      "skel": "enemy_1104_lfkght_3.skel",
+      "atlas": "enemy_1104_lfkght_3.atlas",
+      "textures": [
+        "enemy_1104_lfkght_3.png"
+      ],
+      "pma": false,
+      "anims": {
+        "idle": "Idle",
+        "deploy": "Idle",
+        "attack": {
+          "begin": null,
+          "loop": "Attack",
+          "end": null
+        },
+        "attackDown": null,
+        "skill": {
+          "begin": null,
+          "loop": "Skill_1",
+          "end": null,
+          "index": 0,
+          "idle": null
+        },
+        "die": "Die",
+        "move": {
+          "begin": null,
+          "loop": "Move",
+          "end": null
+        },
+        "stun": {
+          "begin": null,
+          "loop": "Stun",
+          "end": null
+        },
+        "skills": {
+          "0": {
+            "begin": null,
+            "loop": "Skill_1",
+            "end": null,
+            "index": 0,
+            "idle": null
+          },
+          "1": {
+            "begin": null,
+            "loop": "Skill_2",
+            "end": null,
+            "index": 1,
+            "idle": null
+          }
+        }
+      },
+      "animations": {
+        "Attack": 2,
+        "Default": 0,
+        "Die": 1.333,
+        "Idle": 8.333,
+        "Move": 1.333,
+        "Skill_1": 1.5,
+        "Skill_2": 5.833,
+        "Stun": 3.333
+      },
+      "events": [
+        "OnAttack"
+      ],
+      "hits": {
+        "Attack": [
+          0.967
+        ],
+        "Skill_1": [
+          0.4
+        ]
+      },
+      "bounds": {
+        "x": -212.197,
+        "y": -2.345,
+        "width": 660.002,
+        "height": 433.001
+      }
+    },
+    "enemy_1201_sfzhi": {
+      "skel": "enemy_1201_sfzhi.skel",
+      "atlas": "enemy_1201_sfzhi.atlas",
+      "textures": [
+        "enemy_1201_sfzhi.png"
+      ],
+      "pma": false,
+      "anims": {
+        "idle": "Idle",
+        "deploy": "Idle",
+        "attack": {
+          "begin": null,
+          "loop": "Attack",
+          "end": null
+        },
+        "attackDown": null,
+        "skill": {
+          "begin": null,
+          "loop": "Attack",
+          "end": null,
+          "via": "attack",
+          "index": 0,
+          "idle": null
+        },
+        "die": "Die",
+        "move": {
+          "begin": null,
+          "loop": "Move",
+          "end": null
+        },
+        "stun": null
+      },
+      "animations": {
+        "Attack": 1.367,
+        "Default": 0,
+        "Die": 1.067,
+        "Idle": 1.333,
+        "Move": 1.333
+      },
+      "events": [
+        "OnAttack"
+      ],
+      "hits": {
+        "Attack": [
+          0.5
+        ]
+      },
+      "bounds": {
+        "x": -283.5,
+        "y": -2.561,
+        "width": 577.5,
+        "height": 511.504
+      }
+    },
+    "enemy_1249_lysdb": {
+      "skel": "enemy_1249_lysdb.skel",
+      "atlas": "enemy_1249_lysdb.atlas",
+      "textures": [
+        "enemy_1249_lysdb.png"
+      ],
+      "pma": false,
+      "anims": {
+        "idle": "Idle",
+        "deploy": "Idle",
+        "attack": {
+          "begin": null,
+          "loop": "Attack",
+          "end": null
+        },
+        "attackDown": null,
+        "skill": {
+          "begin": null,
+          "loop": "Attack",
+          "end": null,
+          "via": "attack",
+          "index": 0,
+          "idle": null
+        },
+        "die": "Die",
+        "move": {
+          "begin": null,
+          "loop": "Move",
+          "end": null
+        },
+        "stun": null
+      },
+      "animations": {
+        "Attack": 0.733,
+        "Default": 0,
+        "Die": 0.7,
+        "Idle": 1.333,
+        "Move": 1.067
+      },
+      "events": [
+        "OnAttack"
+      ],
+      "hits": {
+        "Attack": [
+          0.333
+        ]
+      },
+      "bounds": {
+        "x": -158.365,
+        "y": -2.443,
+        "width": 284.16,
+        "height": 404.5
+      }
+    },
+    "enemy_1254_lypa": {
+      "skel": "enemy_1254_lypa.skel",
+      "atlas": "enemy_1254_lypa.atlas",
+      "textures": [
+        "enemy_1254_lypa.png"
+      ],
+      "pma": false,
+      "anims": {
+        "idle": "Idle",
+        "deploy": "Idle",
+        "attack": {
+          "begin": null,
+          "loop": "Attack_A",
+          "end": null,
+          "via": "attackAny"
+        },
+        "attackDown": null,
+        "skill": {
+          "begin": null,
+          "loop": "Attack_A",
+          "end": null,
+          "via": "attack",
+          "index": 0,
+          "idle": null
+        },
+        "die": "Die",
+        "move": {
+          "begin": null,
+          "loop": "Move",
+          "end": null
+        },
+        "stun": null
+      },
+      "animations": {
+        "Attack_A": 0.667,
+        "Attack_B": 0.667,
+        "Default": 0,
+        "Die": 1.167,
+        "Idle": 2,
+        "Move": 1.333
+      },
+      "events": [
+        "OnAttack"
+      ],
+      "hits": {
+        "Attack_A": [
+          0.167
+        ],
+        "Attack_B": [
+          0.167
+        ]
+      },
+      "bounds": {
+        "x": -161.659,
+        "y": -2.595,
+        "width": 291.5,
+        "height": 464.244
+      }
+    },
+    "enemy_1275_dwlock": {
+      "skel": "enemy_1275_dwlock.skel",
+      "atlas": "enemy_1275_dwlock.atlas",
+      "textures": [
+        "enemy_1275_dwlock.png"
+      ],
+      "pma": false,
+      "anims": {
+        "idle": "Idle",
+        "deploy": "Idle",
+        "attack": {
+          "begin": null,
+          "loop": "Attack",
+          "end": null
+        },
+        "attackDown": null,
+        "skill": {
+          "begin": "Skill_Begin",
+          "loop": "Skill_Loop",
+          "end": "Skill_End",
+          "index": 0,
+          "idle": null
+        },
+        "die": "Die",
+        "move": {
+          "begin": null,
+          "loop": "Move",
+          "end": null
+        },
+        "stun": null
+      },
+      "animations": {
+        "Attack": 1.333,
+        "Default": 0,
+        "Die": 1,
+        "Idle": 2.667,
+        "Move": 2,
+        "Skill_Begin": 0.667,
+        "Skill_End": 1.167,
+        "Skill_Loop": 1
+      },
+      "events": [
+        "OnAttack"
+      ],
+      "hits": {
+        "Attack": [
+          0.767
+        ]
+      },
+      "bounds": {
+        "x": -218.505,
+        "y": -1.315,
+        "width": 444.933,
+        "height": 503.495
+      }
+    },
     "enemy_1305_mhslim": {
       "skel": "enemy_1305_mhslim.skel",
       "atlas": "enemy_1305_mhslim.atlas",
       "textures": [
         "enemy_1305_mhslim.png"
       ],
-      "pma": true,
+      "pma": false,
       "anims": {
         "idle": "Idle",
         "deploy": "Idle",
@@ -61,7 +363,7 @@
       "textures": [
         "enemy_1305_mhslim_2.png"
       ],
-      "pma": true,
+      "pma": false,
       "anims": {
         "idle": "Idle",
         "deploy": "Idle",
@@ -108,6 +410,601 @@
         "width": 230,
         "height": 164
       }
+    },
+    "enemy_1373_ltnhor_2": {
+      "skel": "enemy_1373_ltnhor_2.skel",
+      "atlas": "enemy_1373_ltnhor_2.atlas",
+      "textures": [
+        "enemy_1373_ltnhor_2.png"
+      ],
+      "pma": false,
+      "anims": {
+        "idle": "Idle",
+        "deploy": "Idle",
+        "attack": {
+          "begin": null,
+          "loop": "Attack",
+          "end": null
+        },
+        "attackDown": null,
+        "skill": {
+          "begin": null,
+          "loop": "Attack",
+          "end": null,
+          "via": "attack",
+          "index": 0,
+          "idle": null
+        },
+        "die": "Die",
+        "move": {
+          "begin": null,
+          "loop": "Move",
+          "end": null
+        },
+        "stun": null
+      },
+      "animations": {
+        "Attack": 1.767,
+        "Default": 0,
+        "Die": 1,
+        "Idle": 1.5,
+        "Move": 2.333
+      },
+      "events": [
+        "OnAttack"
+      ],
+      "hits": {
+        "Attack": [
+          0.667
+        ]
+      },
+      "bounds": {
+        "x": -130.637,
+        "y": -0.758,
+        "width": 267.5,
+        "height": 387.811
+      }
+    },
+    "enemy_1376_ltndru": {
+      "skel": "enemy_1376_ltndru.skel",
+      "atlas": "enemy_1376_ltndru.atlas",
+      "textures": [
+        "enemy_1376_ltndru.png"
+      ],
+      "pma": false,
+      "anims": {
+        "idle": "Idle",
+        "deploy": "Idle",
+        "attack": {
+          "begin": null,
+          "loop": "Attack",
+          "end": null
+        },
+        "attackDown": null,
+        "skill": {
+          "begin": null,
+          "loop": "Attack",
+          "end": null,
+          "via": "attack",
+          "index": 0,
+          "idle": null
+        },
+        "die": "Die",
+        "move": {
+          "begin": null,
+          "loop": "Move",
+          "end": null
+        },
+        "stun": null
+      },
+      "animations": {
+        "Attack": 1.5,
+        "Default": 0,
+        "Die": 1,
+        "Idle": 2.667,
+        "Move": 2
+      },
+      "events": [
+        "OnAttack"
+      ],
+      "hits": {
+        "Attack": [
+          0.667
+        ]
+      },
+      "bounds": {
+        "x": -197.807,
+        "y": -8.293,
+        "width": 410.5,
+        "height": 406
+      }
+    },
+    "enemy_1401_pogpro_2": {
+      "skel": "enemy_1401_pogpro_2.skel",
+      "atlas": "enemy_1401_pogpro_2.atlas",
+      "textures": [
+        "enemy_1401_pogpro_2.png"
+      ],
+      "pma": false,
+      "anims": {
+        "idle": "Idle",
+        "deploy": "Idle",
+        "attack": {
+          "begin": null,
+          "loop": "Attack",
+          "end": null
+        },
+        "attackDown": null,
+        "skill": {
+          "begin": null,
+          "loop": "Attack",
+          "end": null,
+          "via": "attack",
+          "index": 0,
+          "idle": null
+        },
+        "die": "Die",
+        "move": {
+          "begin": null,
+          "loop": "Move",
+          "end": null
+        },
+        "stun": null
+      },
+      "animations": {
+        "Attack": 1.067,
+        "Default": 0,
+        "Die": 1,
+        "Idle": 1.333,
+        "Move": 0.667
+      },
+      "events": [
+        "OnAttack"
+      ],
+      "hits": {
+        "Attack": [
+          0.467
+        ]
+      },
+      "bounds": null
+    },
+    "enemy_9024_acsgnt": {
+      "skel": "enemy_9024_acsgnt.skel",
+      "atlas": "enemy_9024_acsgnt.atlas",
+      "textures": [
+        "enemy_9024_acsgnt.png"
+      ],
+      "pma": false,
+      "anims": {
+        "idle": "A_Idle",
+        "deploy": "A_Idle",
+        "attack": {
+          "begin": null,
+          "loop": "A_Attack",
+          "end": null,
+          "via": "attackAny"
+        },
+        "attackDown": null,
+        "skill": {
+          "begin": null,
+          "loop": "A_Attack",
+          "end": null,
+          "via": "attack",
+          "index": 0,
+          "idle": null
+        },
+        "die": "A_Die",
+        "move": {
+          "begin": null,
+          "loop": "A_Move",
+          "end": null
+        },
+        "stun": null
+      },
+      "animations": {
+        "A_Attack": 2,
+        "A_Change": 1,
+        "A_Default": 0,
+        "A_Die": 1,
+        "A_Idle": 2.667,
+        "A_Move": 2.667,
+        "B_Attack": 2,
+        "B_Change": 1,
+        "B_Default": 0,
+        "B_Die": 1,
+        "B_Idle": 2.667,
+        "B_Skill": 5
+      },
+      "events": [
+        "OnAttack"
+      ],
+      "hits": {
+        "A_Attack": [
+          0.733
+        ],
+        "B_Attack": [
+          0.8
+        ]
+      },
+      "bounds": null
+    },
+    "enemy_9027_acfnca": {
+      "skel": "enemy_9027_acfnca.skel",
+      "atlas": "enemy_9027_acfnca.atlas",
+      "textures": [
+        "enemy_9027_acfnca.png"
+      ],
+      "pma": false,
+      "anims": {
+        "idle": "Idle",
+        "deploy": "Start",
+        "attack": {
+          "begin": null,
+          "loop": "Idle",
+          "end": null,
+          "via": "idle"
+        },
+        "attackDown": null,
+        "skill": {
+          "begin": null,
+          "loop": "Idle",
+          "end": null,
+          "via": "attack",
+          "index": 0,
+          "idle": null
+        },
+        "die": "Die",
+        "move": {
+          "begin": null,
+          "loop": "Move_A_Loop",
+          "end": null
+        },
+        "stun": null
+      },
+      "animations": {
+        "Default": 0,
+        "Die": 1.567,
+        "Die_2": 1.567,
+        "Idle": 3.333,
+        "Move_A_Begin": 0.833,
+        "Move_A_End": 3,
+        "Move_A_Loop": 2.667,
+        "Start": 2.5
+      },
+      "events": [
+        "OnAttack"
+      ],
+      "hits": {
+        "Move_A_End": [
+          1.1
+        ]
+      },
+      "bounds": null
+    },
+    "enemy_9028_acfncb": {
+      "skel": "enemy_9028_acfncb.skel",
+      "atlas": "enemy_9028_acfncb.atlas",
+      "textures": [
+        "enemy_9028_acfncb.png"
+      ],
+      "pma": false,
+      "anims": {
+        "idle": "Idle",
+        "deploy": "Start",
+        "attack": {
+          "begin": null,
+          "loop": "Attack",
+          "end": null
+        },
+        "attackDown": null,
+        "skill": {
+          "begin": null,
+          "loop": "Attack",
+          "end": null,
+          "via": "attack",
+          "index": 0,
+          "idle": null
+        },
+        "die": "Die",
+        "move": {
+          "begin": null,
+          "loop": "Move",
+          "end": null
+        },
+        "stun": null
+      },
+      "animations": {
+        "Attack": 2.5,
+        "Default": 0,
+        "Die": 1,
+        "Idle": 1.2,
+        "Move": 1.2,
+        "Start": 1
+      },
+      "events": [
+        "OnAttack"
+      ],
+      "hits": {
+        "Attack": [
+          0.767
+        ]
+      },
+      "bounds": null
+    },
+    "enemy_9029_acfnc": {
+      "skel": "enemy_9029_acfnc.skel",
+      "atlas": "enemy_9029_acfnc.atlas",
+      "textures": [
+        "enemy_9029_acfnc.png"
+      ],
+      "pma": false,
+      "anims": {
+        "idle": "A_Idle",
+        "deploy": "A_Idle",
+        "attack": {
+          "begin": null,
+          "loop": "A_Attack",
+          "end": null,
+          "via": "attackAny"
+        },
+        "attackDown": null,
+        "skill": {
+          "begin": null,
+          "loop": "A_Attack",
+          "end": null,
+          "via": "attack",
+          "index": 0,
+          "idle": null
+        },
+        "die": "A_Die",
+        "move": null,
+        "stun": null
+      },
+      "animations": {
+        "A_Attack": 3.333,
+        "A_Default": 0,
+        "A_Die": 2.167,
+        "A_Idle": 3.333,
+        "A_Skill_1": 3.467,
+        "A_Skill_2": 2.5,
+        "B_Attack": 3.333,
+        "B_Default": 0,
+        "B_Die": 2.167,
+        "B_Idle": 3.333,
+        "B_Skill_1": 3.467,
+        "B_Skill_2": 3.333
+      },
+      "events": [
+        "OnAttack",
+        "OnPlayAudio"
+      ],
+      "hits": {
+        "A_Attack": [
+          0.733
+        ],
+        "A_Skill_1": [
+          2
+        ],
+        "B_Attack": [
+          0.733
+        ],
+        "B_Skill_1": [
+          2
+        ],
+        "B_Skill_2": [
+          0.833
+        ]
+      },
+      "bounds": null
+    },
+    "enemy_9030_acpara": {
+      "skel": "enemy_9030_acpara.skel",
+      "atlas": "enemy_9030_acpara.atlas",
+      "textures": [
+        "enemy_9030_acpara.png"
+      ],
+      "pma": false,
+      "anims": {
+        "idle": "Idle",
+        "deploy": "Idle",
+        "attack": {
+          "begin": null,
+          "loop": "Attack",
+          "end": null
+        },
+        "attackDown": null,
+        "skill": {
+          "begin": null,
+          "loop": "Attack",
+          "end": null,
+          "via": "attack",
+          "index": 0,
+          "idle": null
+        },
+        "die": "Die",
+        "move": {
+          "begin": null,
+          "loop": "Move",
+          "end": null
+        },
+        "stun": null
+      },
+      "animations": {
+        "Attack": 1.433,
+        "Default": 0,
+        "Die": 1,
+        "Idle": 1.333,
+        "Move": 1.6
+      },
+      "events": [
+        "OnAttack"
+      ],
+      "hits": {
+        "Attack": [
+          0.633
+        ]
+      },
+      "bounds": null
+    },
+    "enemy_9034_acblk": {
+      "skel": "enemy_9034_acblk.skel",
+      "atlas": "enemy_9034_acblk.atlas",
+      "textures": [
+        "enemy_9034_acblk.png"
+      ],
+      "pma": false,
+      "anims": {
+        "idle": "Idle",
+        "deploy": "Idle",
+        "attack": {
+          "begin": null,
+          "loop": "Attack",
+          "end": null
+        },
+        "attackDown": {
+          "begin": null,
+          "loop": "Attack_Down",
+          "end": null
+        },
+        "skill": {
+          "begin": null,
+          "loop": "Attack",
+          "end": null,
+          "via": "attack",
+          "index": 0,
+          "idle": null
+        },
+        "die": "Die",
+        "move": {
+          "begin": null,
+          "loop": "Move",
+          "end": null
+        },
+        "stun": null
+      },
+      "animations": {
+        "Attack": 1,
+        "Attack_Down": 1,
+        "Default": 0,
+        "Die": 1,
+        "Idle": 1.667,
+        "Move": 1
+      },
+      "events": [
+        "OnAttack"
+      ],
+      "hits": {
+        "Attack": [
+          0.4
+        ],
+        "Attack_Down": [
+          0.4
+        ]
+      },
+      "bounds": null
+    },
+    "enemy_9039_acrefm": {
+      "skel": "enemy_9039_acrefm.skel",
+      "atlas": "enemy_9039_acrefm.atlas",
+      "textures": [
+        "enemy_9039_acrefm.png"
+      ],
+      "pma": false,
+      "anims": {
+        "idle": "Idle",
+        "deploy": "Idle",
+        "attack": {
+          "begin": null,
+          "loop": "Attack",
+          "end": null
+        },
+        "attackDown": null,
+        "skill": {
+          "begin": null,
+          "loop": "Attack",
+          "end": null,
+          "via": "attack",
+          "index": 0,
+          "idle": null
+        },
+        "die": "Die",
+        "move": {
+          "begin": null,
+          "loop": "Move",
+          "end": null
+        },
+        "stun": null
+      },
+      "animations": {
+        "Attack": 1.167,
+        "Default": 0,
+        "Die": 1,
+        "Idle": 1.333,
+        "Move": 1.333
+      },
+      "events": [
+        "OnAttack"
+      ],
+      "hits": {
+        "Attack": [
+          0.567
+        ]
+      },
+      "bounds": null
+    },
+    "enemy_9040_accrit": {
+      "skel": "enemy_9040_accrit.skel",
+      "atlas": "enemy_9040_accrit.atlas",
+      "textures": [
+        "enemy_9040_accrit.png"
+      ],
+      "pma": false,
+      "anims": {
+        "idle": "Idle",
+        "deploy": "Idle",
+        "attack": {
+          "begin": null,
+          "loop": "Attack_A",
+          "end": null,
+          "via": "attackAny"
+        },
+        "attackDown": null,
+        "skill": {
+          "begin": null,
+          "loop": "Attack_A",
+          "end": null,
+          "via": "attack",
+          "index": 0,
+          "idle": null
+        },
+        "die": "Die",
+        "move": {
+          "begin": null,
+          "loop": "Move",
+          "end": null
+        },
+        "stun": null
+      },
+      "animations": {
+        "Attack_A": 3.6,
+        "Attack_B": 3.6,
+        "Default": 0,
+        "Die": 1,
+        "Idle": 2,
+        "Move": 2
+      },
+      "events": [
+        "OnAttack"
+      ],
+      "hits": {
+        "Attack_A": [
+          1.033
+        ],
+        "Attack_B": [
+          1.033
+        ]
+      },
+      "bounds": null
     }
   }
 }

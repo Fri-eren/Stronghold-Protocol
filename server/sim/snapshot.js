@@ -3,11 +3,10 @@
 // b.snap  = { fieldId, t, units: [[id, x, y, hp, maxHp, sp, spMax, flags, anim]], dp, killed, total, resolved }
 //   (hp of a countdown summon — unit.countdown, content/tokens.js startCountdown — is maxHp × the share of its life left)
 // UnitInfo = { id, kind, side, ownerId, defId, name, tier, golden, spine, avatar, x, y, facing, dir, maxHp, motion?, boss?, uid?,
-//   form?, skillIndex?, ammoSkill?, moduleId?, items?, standInFor?, diy?, skin? }  (ammoSkill = an ally whose skill is an ammo
-//   magazine: the HP bar shows its rounds as cells, b.snap `ammo`; standInFor = the replaced operator's charId of a 补位
+//   form?, skillIndex?, ammoSkill?, moduleId?, items?, standInFor?, diy?, skin?, potential?, cultivate? }  (ammoSkill = an
+//   ally whose skill is an ammo magazine: the HP bar shows its rounds as cells, b.snap `ammo`;
+//   standInFor = the replaced operator's charId of a 补位
 //   stand-in; diy = a 自选 piece's pick { charId, skillIndex, uniEquipId } — defId is its slot, spine / avatar the operator's;
-//   skin = the owning player's chosen skinId, docs/SKINS.md — the client draws that appearance instead of the operator's,
-//   falling back to the default model when it is not installed;
 //   form = the unit's current model form — an enemy's, content/enemies/helpers.js setForm:
 //   掠海漂移体 'crawl', 暴鸰 'bombed', 转译基底·α's forms …; a 傀儡师 fighting as its 替身 'doll', professions.js — a view built
 //   after the change, a field opened mid-battle, draws it: render/units.js FORMS)
@@ -20,13 +19,18 @@
 import { UF, ANIM } from '../../shared/constants.js';
 import { DIE_ANIM_TIME, ATTACK_ANIM_TIME, DEPLOY_ANIM_TIME } from './constants.js';
 import { enemyStealthed } from './targeting.js';
+import { unitStatsEntry } from '../../shared/protocol.js';
 
 const r2 = (v) => Math.round(v * 100) / 100;
 const r1 = (v) => Math.round(v * 10) / 10;
 
-/** Static per-unit info sent on spawn / in m.field. */
-export function unitInfo(u) {
+/** Static per-unit info sent on spawn / in m.field; opening metadata may supply already-computed stats. */
+export function unitInfo(u, stats = null) {
   const d = u.def || {};
+  const interval = u.s?.interval;
+  const atkInterval = Number.isFinite(interval) && interval > 0 ? Math.round(interval * 1000) / 1000 : undefined;
+  // Seed from the first published value, before a later buff can change the interval.
+  if (u._rateSent === undefined) u._rateSent = atkInterval;
   return {
     id: u.id,
     kind: u.kind,
@@ -36,18 +40,21 @@ export function unitInfo(u) {
     name: u.name,
     tier: d.tier ?? (d.rank === 'BOSS' ? 3 : d.rank === 'ELITE' ? 2 : 1),
     golden: !!d.golden,
+    // The unit's OWN attack interval in game seconds (units.js `s.interval`: bat × batPct × 100 / aspd, i.e. with the buffs
+    // this record carries). The renderer stretches the attack clip over it (render/attackRate.js): without it a view started
+    // from the operator's base-record guess and swung in slow motion until two attacks had been measured.
+    atkInterval,
     spine: d.spine ?? d.charId ?? u.defId,
-    // 皮肤 (docs/SKINS.md): the owning player's chosen skinId. `undefined` (not null) on purpose — JSON.stringify drops
-    // it, so an install with no skins produces the exact same wire format as before and the §8.2 contract holds; the key
-    // only appears where a skin is actually in play.
+    // 皮肤 (docs/SKINS.md): the owning player's chosen skinId. `undefined` (not null) on purpose — JSON.stringify
+    // drops it, so an install with no skins produces the exact same wire format as before and the §8.2 contract
+    // holds; the key only appears where a skin is actually in play.
     skin: u.skin ?? undefined,
     avatar: d.avatar ?? d.charId ?? u.defId,
-    ...(d.voice ? { voice: d.voice } : {}),
     x: r2(u.x),
     y: r2(u.y),
     facing: u.facing ?? 1,
     dir: u.dir ?? 'RIGHT',
-    maxHp: Math.max(1, Math.round(u.s.maxHp)),
+    maxHp: Math.max(1, Math.round((stats && typeof stats === 'object' ? stats : u.s).maxHp)),
     motion: u.motion === 'FLY' ? 'FLY' : undefined,
     boss: u.isBoss ? true : undefined,
     // the unit's current model form (an enemy's content/enemies/helpers.js setForm, a 傀儡师's 替身 — render/units.js FORMS): a
@@ -90,11 +97,14 @@ export function flagsOf(u) {
   // blocked 逐火 余烬 is drawn solid while the team beats it, and for 3 s after it slips away
   if (u.side === 'enemy' ? (f.stealth && enemyStealthed(u)) || f.camou : f.stealth || f.camou) bits |= UF.STEALTH;
   if (u.skill && u.skill.active && u.skill.kind !== 'passive') bits |= UF.SKILL;
+  if (u.side === 'ally' && u.buffs.some((b) => b.tags && b.tags.includes('overload'))) bits |= UF.OVERLOAD;
   if (u.s.shield > 0 || u.buffs.some((b) => b.shieldHits > 0)) bits |= UF.SHIELD;
   if (f.invulnerable) bits |= UF.INVULN;
   if (f.cold) bits |= UF.COLD;
   if (f.sleep) bits |= UF.SLEEP;
   if (u.motion === 'FLY') bits |= UF.FLYING;
+  // 过载 (塔露拉 S3): an ally whose active skill entered its overdrive half
+  if (u.side === 'ally' && u.buffs.some((b) => b.tags && b.tags.includes('overload'))) bits |= UF.OVERLOAD;
   return bits;
 }
 
@@ -106,6 +116,7 @@ export function animOf(u, t) {
   if (t < (u.skillAnimUntil ?? -1)) return ANIM.SKILL;
   if (t - u.lastAttackAt < ATTACK_ANIM_TIME) return u.skill && u.skill.active && u.skill.kind !== 'passive' ? ANIM.SKILL : ANIM.ATTACK;
   if (u.side === 'enemy' && u.moving && !u.blockedBy) return ANIM.MOVE;
+  if (t < (u.mem.moveAnimUntil ?? -1) && !u.blocking.length) return ANIM.MOVE;
   return ANIM.IDLE;
 }
 
@@ -213,13 +224,35 @@ export function chargeView(u) {
   return [Math.max(0, Math.min(sk.maxCharges, Math.floor(sk.charges || 0))), sk.maxCharges];
 }
 
-/** Units included in a snapshot: deployed & visible, plus recently dead ones (DIE animation). */
-export function snapshotUnits(units, t) {
+/**
+ * `moteView(u)` = a unit's orbiting 「微尘」: `[count, wide]` (wide = the S2 半径扩大), null without a ring: 魔王's T1
+ * 过往尘埃 (kits/ops/chess_char_4_25-cetsyr.js sets `unit.moteRing`, read when the snapshot is taken; at most three, six
+ * while S2 runs) — display only: render/motes.js draws that many motes circling her, the sim's own mote logic (a mote
+ * touching an operator, respawn after 6 s, S2 hitting enemies instead) is untouched.
+ */
+export function moteView(u) {
+  if (typeof u.moteRing !== 'function') return null;
+  const v = u.moteRing();
+  if (!Array.isArray(v) || !Number.isFinite(v[0])) return null;
+  const n = Math.max(0, Math.min(MOTE_MAX, Math.floor(v[0])));
+  if (n <= 0) return null;
+  return [n, v[1] ? 1 : 0];
+}
+
+/** Upper bound of the mote count a snapshot may carry (the sim's own caps: 3, six while S2 runs). */
+export const MOTE_MAX = 9;
+
+/** Units included in a snapshot: deployed & visible, plus recently dead ones (DIE animation).
+ * Optional detail DTOs follow the exact same selection, using only the stats already read by the tuple.
+ */
+export function snapshotUnits(units, t, unitStats = null) {
   const out = [];
   for (const u of units) {
     if (u.hidden) continue;
-    if (u.alive && u.deployed) out.push(unitTuple(u, t));
-    else if (!u.alive && t - u.deathAt < DIE_ANIM_TIME && u.deathAt > -Infinity) out.push(unitTuple(u, t));
+    if ((u.alive && u.deployed) || (!u.alive && t - u.deathAt < DIE_ANIM_TIME && u.deathAt > -Infinity)) {
+      out.push(unitTuple(u, t));
+      if (unitStats) unitStats.push(unitStatsEntry(u, u._s || null));
+    }
   }
   return out;
 }

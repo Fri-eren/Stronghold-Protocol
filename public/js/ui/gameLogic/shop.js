@@ -69,9 +69,10 @@ export function mergeTarget(priv, chessId, getChess = () => null) {
 }
 
 /** Whether every hand slot is taken (the server refuses every purchase / reward pick then: HAND_FULL, GitHub #82). */
-export function handFull(priv) {
+export function handFull(priv, kind = 'chess') {
   const hand = Array.isArray(priv?.hand) ? priv.hand : [];
-  return hand.length >= GEO.HAND_SIZE && hand.every((p) => p != null);
+  if (hand.length === GEO.HAND_SIZE) return hand.every(p => p != null);
+  return hand.filter(p => p && (p.kind === 'item') === (kind === 'item')).length >= (kind === 'item' ? GEO.TEMP_SIZE : GEO.HAND_SIZE);
 }
 
 /**
@@ -141,7 +142,7 @@ export function shopBlockReason(kind, { priv, editable, slot } = {}) {
   if (!priv) return t('尚未就绪');
   if (priv.alive === false) return t('你已被淘汰');
   if (kind === 'ready') {
-    if (priv.personalChoice) return t('请先完成教鞭选择');
+    if (priv.personalChoice) return priv.personalChoice.kind === 'command' ? t('请先完成指令选择') : t('请先完成教鞭选择');
     return priv.canReady === false ? t('临时整备区不为空，请先处理溢出的资源') : null;
   }
   if (!editable) {
@@ -154,7 +155,7 @@ export function shopBlockReason(kind, { priv, editable, slot } = {}) {
     if (!isObj(slot) || slot.sold) return kind === 'reward' ? t('已选择') : t('已售出');
     if ((Number(slot.price) || 0) > funds) return t('资金不足');
     // a full hand refuses every purchase / pick, a merge-completing one too (PRTS 卫戍协议/帮助 §手牌区, GitHub #82)
-    if (handFull(priv)) return t('整备区已满');
+    if (handFull(priv, slot.kind)) return t('整备区已满');
     return null;
   }
   if (kind === 'refresh') return (Number(shop.refreshPrice) || 0) > funds ? t('资金不足') : null;
@@ -181,7 +182,7 @@ export function readyFundsPrompt(priv, { ready = true, keptBands = null, autopla
   const funds = Math.trunc(Number(priv.funds) || 0);
   if (!(funds > 0)) return null;
   const kept = Array.isArray(keptBands) ? keptBands : ['band_cannot'];
-  if (typeof priv.bandId === 'string' && kept.includes(priv.bandId)) return null;
+  if (kept.includes(priv.effectBandId ?? priv.bandId)) return null;
   return {
     title: t('剩余资金'), micro: 'FUNDS LEFT', okText: t('准备就绪'), cancelText: t('继续整备'),
     text: t('还有 {funds} 资金未使用。休整期结束时，本回合的剩余资金将清零。确定准备就绪吗？', { funds }),

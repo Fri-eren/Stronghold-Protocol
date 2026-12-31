@@ -1,0 +1,210 @@
+{
+ "level_act3autochess_01": {
+  "levelId": "Activities/ACT3AUTOCHESS/level_act3autochess_01",
+  "kind": "normal"
+ },
+ "level_act3autochess_02": {
+  "levelId": "Activities/ACT3AUTOCHESS/level_act3autochess_02",
+  "kind": "normal"
+ },
+ "level_act3autochess_03": {
+  "levelId": "Activities/ACT3AUTOCHESS/level_act3autochess_03",
+  "kind": "normal"
+ },
+ "level_act3autochess_04": {
+  "levelId": "Activities/ACT3AUTOCHESS/level_act3autochess_04",
+  "kind": "normal"
+ },
+ "level_act3autochess_05": {
+  "levelId": "Activities/ACT3AUTOCHESS/level_act3autochess_05",
+  "kind": "normal"
+ },
+ "level_act3autochess_06": {
+  "levelId": "Activities/ACT3AUTOCHESS/level_act3autochess_06",
+  "kind": "normal"
+ },
+ "level_act3autochess_07": {
+  "levelId": "Activities/ACT3AUTOCHESS/level_act3autochess_07",
+  "kind": "normal"
+ },
+ "level_act3autochess_escaped_multi": {
+  "levelId": "Activities/ACT3AUTOCHESS/level_act3autochess_escaped_multi",
+  "kind": "escaped"
+ },
+ "level_act3autochess_escaped_single": {
+  "levelId": "Activities/ACT3AUTOCHESS/level_act3autochess_escaped_single",
+  "kind": "escaped"
+ },
+ "level_act3autochess_h01": {
+  "levelId": "Activities/ACT3AUTOCHESS/level_act3autochess_h01",
+  "kind": "hidden"
+ },
+ "level_act3autochess_h02": {
+  "levelId": "Activities/ACT3AUTOCHESS/level_act3autochess_h02",
+  "kind": "hidden"
+ },
+ "level_act3autochess_h03": {
+  "levelId": "Activities/ACT3AUTOCHESS/level_act3autochess_h03",
+  "kind": "hidden"
+ },
+ "level_act3autochess_h04": {
+  "levelId": "Activities/ACT3AUTOCHESS/level_act3autochess_h04",
+  "kind": "hidden"
+ },
+ "level_act3autochess_h05": {
+  "levelId": "Activities/ACT3AUTOCHESS/level_act3autochess_h05",
+  "kind": "hidden"
+ },
+ "level_act3autochess_h06": {
+  "levelId": "Activities/ACT3AUTOCHESS/level_act3autochess_h06",
+  "kind": "hidden"
+ },
+ "level_act3autochess_h07_01": {
+  "levelId": "Activities/ACT3AUTOCHESS/level_act3autochess_h07_01",
+  "kind": "hidden"
+ },
+ "level_act3autochess_h07_01_S": {
+  "levelId": "Activities/ACT3AUTOCHESS/level_act3autochess_h07_01_S",
+  "kind": "single"
+ },
+ "level_act3autochess_h07_02": {
+  "levelId": "Activities/ACT3AUTOCHESS/level_act3autochess_h07_02",
+  "kind": "hidden"
+ },
+ "level_act3autochess_h07_02_S": {
+  "levelId": "Activities/ACT3AUTOCHESS/level_act3autochess_h07_02_S",
+  "kind": "single"
+ },
+ "level_act3autochess_h07_03": {
+  "levelId": "Activities/ACT3AUTOCHESS/level_act3autochess_h07_03",
+  "kind": "hidden"
+ },
+ "level_act3autochess_h07_03_S": {
+  "levelId": "Activities/ACT3AUTOCHESS/level_act3autochess_h07_03_S",
+  "kind": "single"
+ },
+ "level_act3autochess_h07_04": {
+  "levelId": "Activities/ACT3AUTOCHESS/level_act3autochess_h07_04",
+  "kind": "hidden"
+ },
+ "level_act3autochess_h07_04_S": {
+  "levelId": "Activities/ACT3AUTOCHESS/level_act3autochess_h07_04_S",
+  "kind": "single"
+ },
+ "level_act3autochess_h07_06": {
+  "levelId": "Activities/ACT3AUTOCHESS/level_act3autochess_h07_06",
+  "kind": "hidden"
+ },
+ "level_act3autochess_h07_06_S": {
+  "levelId": "Activities/ACT3AUTOCHESS/level_act3autochess_h07_06_S",
+  "kind": "single"
+ },
+ "level_act3autochess_h07_07": {
+  "levelId": "Activities/ACT3AUTOCHESS/level_act3autochess_h07_07",
+  "kind": "hidden"
+ },
+ "level_act3autochess_h07_07_S": {
+  "levelId": "Activities/ACT3AUTOCHESS/level_act3autochess_h07_07_S",
+  "kind": "single"
+ },
+ "level_act3autochess_h07_08": {
+  "levelId": "Activities/ACT3AUTOCHESS/level_act3autochess_h07_08",
+  "kind": "hidden"
+ },
+ "level_act3autochess_h07_08_S": {
+  "levelId": "Activities/ACT3AUTOCHESS/level_act3autochess_h07_08_S",
+  "kind": "single"
+ },
+ "level_act3autochess_h07_09": {
+  "levelId": "Activities/ACT3AUTOCHESS/level_act3autochess_h07_09",
+  "kind": "hidden"
+ },
+ "level_act3autochess_h07_09_S": {
+  "levelId": "Activities/ACT3AUTOCHESS/level_act3autochess_h07_09_S",
+  "kind": "single"
+ },
+ "level_act3autochess_h07_10": {
+  "levelId": "Activities/ACT3AUTOCHESS/level_act3autochess_h07_10",
+  "kind": "hidden"
+ },
+ "level_act3autochess_h07_10_S": {
+  "levelId": "Activities/ACT3AUTOCHESS/level_act3autochess_h07_10_S",
+  "kind": "single"
+ },
+ "level_act3autochess_h07_11": {
+  "levelId": "Activities/ACT3AUTOCHESS/level_act3autochess_h07_11",
+  "kind": "hidden"
+ },
+ "level_act3autochess_h07_11_S": {
+  "levelId": "Activities/ACT3AUTOCHESS/level_act3autochess_h07_11_S",
+  "kind": "single"
+ },
+ "level_act3autochess_h08_01": {
+  "levelId": "Activities/ACT3AUTOCHESS/level_act3autochess_h08_01",
+  "kind": "hidden"
+ },
+ "level_act3autochess_h08_01_S": {
+  "levelId": "Activities/ACT3AUTOCHESS/level_act3autochess_h08_01_S",
+  "kind": "single"
+ },
+ "level_act3autochess_h08_02": {
+  "levelId": "Activities/ACT3AUTOCHESS/level_act3autochess_h08_02",
+  "kind": "hidden"
+ },
+ "level_act3autochess_h08_02_S": {
+  "levelId": "Activities/ACT3AUTOCHESS/level_act3autochess_h08_02_S",
+  "kind": "single"
+ },
+ "level_act3autochess_h08_03": {
+  "levelId": "Activities/ACT3AUTOCHESS/level_act3autochess_h08_03",
+  "kind": "hidden"
+ },
+ "level_act3autochess_h08_03_S": {
+  "levelId": "Activities/ACT3AUTOCHESS/level_act3autochess_h08_03_S",
+  "kind": "single"
+ },
+ "level_act3autochess_h08_04": {
+  "levelId": "Activities/ACT3AUTOCHESS/level_act3autochess_h08_04",
+  "kind": "hidden"
+ },
+ "level_act3autochess_h08_04_S": {
+  "levelId": "Activities/ACT3AUTOCHESS/level_act3autochess_h08_04_S",
+  "kind": "single"
+ },
+ "level_act3autochess_h08_05": {
+  "levelId": "Activities/ACT3AUTOCHESS/level_act3autochess_h08_05",
+  "kind": "hidden"
+ },
+ "level_act3autochess_h08_05_S": {
+  "levelId": "Activities/ACT3AUTOCHESS/level_act3autochess_h08_05_S",
+  "kind": "single"
+ },
+ "level_act3autochess_h08_06": {
+  "levelId": "Activities/ACT3AUTOCHESS/level_act3autochess_h08_06",
+  "kind": "hidden"
+ },
+ "level_act3autochess_h08_06_S": {
+  "levelId": "Activities/ACT3AUTOCHESS/level_act3autochess_h08_06_S",
+  "kind": "single"
+ },
+ "level_act3autochess_tr01": {
+  "levelId": "Activities/ACT3AUTOCHESS/level_act3autochess_tr01",
+  "kind": "training"
+ },
+ "level_act3autochess_tr02": {
+  "levelId": "Activities/ACT3AUTOCHESS/level_act3autochess_tr02",
+  "kind": "training"
+ },
+ "level_act3autochess_tr03": {
+  "levelId": "Activities/ACT3AUTOCHESS/level_act3autochess_tr03",
+  "kind": "training"
+ },
+ "level_act3autochess_tr04": {
+  "levelId": "Activities/ACT3AUTOCHESS/level_act3autochess_tr04",
+  "kind": "training"
+ },
+ "level_autochess_enemy_data": {
+  "levelId": "Activities/ACT3AUTOCHESS/level_autochess_enemy_data",
+  "kind": "enemy-data"
+ }
+}

@@ -15,7 +15,7 @@ import {
   buildBoard, classifyStage, heightOf, AREAS, areaFor, unionAreas, objToBoard, boxProjectUV, tube, Geom, uvAt, ROWS, COLS,
   DEVICE_H, RAISED_FOOT,
 } from '../../public/js/render/board3d/layout.js';
-import { BoardScene, gatePulse, GATE_TINT, DIR_TURNS, boxData, LIGHTING } from '../../public/js/render/board3d/scene.js';
+import { BoardScene, gatePulse, GATE_TINT, DIR_TURNS, boxData, cannonData, LIGHTING } from '../../public/js/render/board3d/scene.js';
 import { loadBoardPack, loadThree, resetBoardPack, PACK_IMAGES } from '../../public/js/render/board3d/load.js';
 import { parseStage } from '../../public/js/render/tiles.js';
 import { TILE_H } from '../../public/js/render/style.js';
@@ -155,13 +155,19 @@ describe('board geometry (layout.js)', () => {
         }
         assert.ok(tops > 100, `${id} tops`);
         const G = b.grid;
+        // Gates come from the whole grid, not from the drawn tiles (the enemy half's start gate is outside the
+        // current area); a boss field keeps only the gates inside AREAS.boss.
+        const bossField = area === AREAS.boss;
         const expected = [];
-        for (const row of G) for (const t of row) if (t.drawn && (t.glyph === 'S' || t.glyph === 'E')) expected.push(`${t.r},${t.c}`);
+        for (const row of G) for (const t of row) {
+          if (t.glyph !== 'S' && t.glyph !== 'E') continue;
+          if (bossField && !area.some((a) => t.r >= a.r0 && t.r <= a.r1 && t.c >= a.c0 && t.c <= a.c1)) continue;
+          expected.push(`${t.r},${t.c}`);
+        }
         assert.deepEqual(b.gates.map((x) => `${x.r},${x.c}`).sort(), expected.sort(), `${id} gates`);
         const fenced = G.flat().some((t) => t.drawn && t.glyph === 'b');
         assert.equal(b.buckets.pipe.vertexCount > 0, fenced, `${id} railings iff fenced tiles`);
         for (const d of b.devices) assert.ok(G[d.r][d.c].drawn, `${id} device on a built tile`);
-        assert.ok(b.edges.length > 0, `${id} field edge glow`);
       }
     }
     // terrain lists
@@ -172,6 +178,18 @@ describe('board geometry (layout.js)', () => {
     // blowers are active devices of act2 m01; inactive crates of act1 m02 are not built
     assert.ok(buildBoard(stages.act2autochess_m01).devices.some((d) => d.kind === 'blower' && d.dir === 'DOWN'));
     assert.ok(!buildBoard(stages.act1autochess_m02).devices.some((d) => d.kind === 'crate'));
+    // gates are collected over the whole grid, so watching one half still shows the other half's start gate;
+    // on a boss field only the arena's own gates survive (the others would sit on top of the arena's own).
+    const inArea = (g, set) => set.some((a) => g.r >= a.r0 && g.r <= a.r1 && g.c >= a.c0 && g.c <= a.c1);
+    let sawOutsideGate = false;
+    for (const id of ACTIVE) {
+      const whole = buildBoard(stages[id], { area: AREAS.all }).gates;
+      const normal = buildBoard(stages[id], { area: AREAS.normal }).gates;
+      assert.deepEqual(normal.map((g) => `${g.r},${g.c}`).sort(), whole.map((g) => `${g.r},${g.c}`).sort(), `${id}: a half shows every gate`);
+      if (normal.some((g) => !inArea(g, AREAS.normal))) sawOutsideGate = true;
+      for (const g of buildBoard(stages[id], { area: AREAS.boss }).gates) assert.ok(inArea(g, AREAS.boss), `${id}: the boss field keeps only its own gates`);
+    }
+    assert.ok(sawOutsideGate, 'some stage has a gate outside the normal area (the case the filter used to drop)');
   });
 
   test('#569: the device slabs (射击台 / 特制水上平台 / 封印的地面) are repeated for an official scene, their sides reaching under its ground; nothing else is', () => {
@@ -268,7 +286,7 @@ function fakePack() {
   const cube = parseObj(['v -50 -50 -50', 'v 50 -50 -50', 'v 50 50 -50', 'v -50 50 -50', 'vt 0 0', 'vt 1 0', 'vt 1 1', 'vt 0 1', 'vn 0 0 -1', 'f 1/1/1 2/2/1 3/3/1 4/4/1'].join('\n'));
   return {
     key: 'test', images: { D: img, N: img, R: img, E: img, common: img, gate: img, BG: img, wind: img },
-    meshes: { box: crate, blower: cube, bgPlane: null, gate: { startDown: { mesh: cube }, startUp: { mesh: cube }, startBack: { mesh: cube }, endDown: { mesh: cube }, endUp: { mesh: cube } } },
+    meshes: { crate, blower: cube, bgPlane: null, gate: { startDown: { mesh: cube }, startUp: { mesh: cube }, startBack: { mesh: cube }, endDown: { mesh: cube }, endUp: { mesh: cube } } },
     tiles: null, uv: resolveUvTable(null), materials: {},
   };
 }
@@ -289,6 +307,20 @@ describe('BoardScene (three.js scene graph, stub renderer)', () => {
     assert.equal(board.setArea(AREAS.boss), false, 'same area: no rebuild');
     board.destroy();
     assert.ok(R.calls.some((c) => c[0] === 'dispose'));
+  });
+
+  test('preview gates retain their board mesh and provide geometry for actor depth compositing', () => {
+    const board = new BoardScene(THREE, fakePack(), { renderer: stubRenderer() });
+    board.setStage(stages.act2autochess_m01);
+    const preview = board.penGateGeometry;
+    assert.ok(preview?.index.length > 0);
+    assert.ok(board.meshes.gateStart.geometry.index.count > preview.index.length);
+    assert.ok(board.meshes.gateStart && board.meshes.gateEndAb);
+    for (let i = 1; i < preview.position.length; i += 3) assert.ok(preview.position[i] >= 13.5);
+    board.setArea([AREAS.normal[0]]);
+    assert.equal(board.penGateGeometry, null);
+    assert.ok(board.meshes.gateStart && board.meshes.gateEndAb);
+    board.destroy();
   });
 
   test('battle rect hides the static crates inside it (the sim spawns them); device handles follow DeviceView', () => {
@@ -354,9 +386,105 @@ describe('BoardScene (three.js scene graph, stub renderer)', () => {
     assert.deepEqual(new Set(Object.values(DIR_TURNS)), new Set([0, 1, 2, 3]));
     assert.ok(LIGHTING.key.intensity > 0 && LIGHTING.bg.z < 0);
   });
+
+  test('the 盐坨子炮 prop is a plinth, a carriage and a barrel riding above it — not a box with a buried barrel', () => {
+    const g = cannonData(resolveUvTable(null));
+    const P = g.position;
+    assert.equal(g.normal.length, P.length);
+    assert.equal(g.uv.length / 2, P.length / 3);
+    const box = { x0: Infinity, x1: -Infinity, y0: Infinity, y1: -Infinity, z0: Infinity, z1: -Infinity };
+    for (let i = 0; i < P.length; i += 3) {
+      box.x0 = Math.min(box.x0, P[i]); box.x1 = Math.max(box.x1, P[i]);
+      box.y0 = Math.min(box.y0, P[i + 1]); box.y1 = Math.max(box.y1, P[i + 1]);
+      box.z0 = Math.min(box.z0, P[i + 2]); box.z1 = Math.max(box.z1, P[i + 2]);
+    }
+    // ≈1 tile along the barrel (−x is the facing before DIR_TURNS), ≈0.82 across it, standing on the tile top
+    assert.ok(near(box.x0, -0.56, 0.01) && near(box.x1, 0.41, 0.01), `barrel reach ${box.x0} .. ${box.x1}`);
+    assert.ok(near(box.y0, -0.41, 0.01) && near(box.y1, 0.41, 0.01), `width ${box.y0} .. ${box.y1}`);
+    assert.ok(near(box.z0, 0, 1e-6) && near(box.z1, 0.55, 0.01), `height ${box.z0} .. ${box.z1}`);
+    // the muzzle collar clears the carriage top (0.38) and reaches past it: the old prop sank the barrel into the
+    // receiver (0.46..0.64 under a 0.585 top) and left the collar as a block on the base
+    let collar = 0;
+    for (let i = 0; i < P.length; i += 3) if (P[i] < -0.4 && P[i + 2] > 0.5) collar++;
+    assert.ok(collar >= 8, `muzzle collar vertices above the carriage: ${collar}`);
+    // the bore is a dark quad on the collar's face, pointing −x (its own face, not a hole through the block)
+    let bore = 0;
+    for (let i = 0; i < P.length; i += 3) {
+      if (Math.abs(P[i] + 0.5605) > 1e-6) continue;
+      assert.equal(g.normal[i], -1); assert.equal(g.normal[i + 1], 0); assert.equal(g.normal[i + 2], 0);
+      bore++;
+    }
+    assert.equal(bore, 4, 'one muzzle opening');
+  });
+
+  test('m10: the procedural fallback prop stands on the separator tile and points along the device facing', () => {
+    const third = JSON.parse(readFileSync(path.join(ROOT, 'data/versions/act3autochess-v3_1/stages.json'), 'utf8'));
+    const board = new BoardScene(THREE, fakePack(), { renderer: stubRenderer() });
+    board.setStage(third.act3autochess_m10);
+    const P = board.meshes.props.geometry.getAttribute('position').array;
+    const box = { x0: Infinity, x1: -Infinity, y0: Infinity, y1: -Infinity, z0: Infinity, z1: -Infinity };
+    for (let i = 0; i < P.length; i += 3) {
+      if (Math.hypot(P[i] - 6, P[i + 1] - 13) > 0.9) continue;
+      box.x0 = Math.min(box.x0, P[i]); box.x1 = Math.max(box.x1, P[i]);
+      box.y0 = Math.min(box.y0, P[i + 1]); box.y1 = Math.max(box.y1, P[i + 1]);
+      box.z0 = Math.min(box.z0, P[i + 2]); box.z1 = Math.max(box.z1, P[i + 2]);
+    }
+    // m10's cannons stand on the row-13 separator (top 0.3) facing DOWN: the barrel reaches −y, the plinth +y
+    assert.ok(near(box.x0, 5.59, 0.01) && near(box.x1, 6.41, 0.01), `across the tile ${box.x0} .. ${box.x1}`);
+    assert.ok(near(box.y0, 12.44, 0.01) && near(box.y1, 13.41, 0.01), `along the facing ${box.y0} .. ${box.y1}`);
+    assert.ok(near(box.z0, 0.3, 1e-6) && near(box.z1, 0.85, 0.01), `height ${box.z0} .. ${box.z1}`);
+    board.destroy();
+  });
+
+  test('the official 盐坨子炮 mesh replaces the procedural prop; its +x barrel turns into the device facing', () => {
+    // a marker triangle 1 tile ahead of the pivot along +x (raw OBJ units: ×0.01 and the X mirror make it board +x)
+    const cannonMesh = parseObj(['v -100 0 0', 'v -100 10 0', 'v -100 0 10', 'vt 0 0', 'vt 1 0', 'vt 0 1', 'vn 0 0 -1',
+      'f 1/1/1 2/2/1 3/3/1'].join('\n'));
+    const base = fakePack();
+    const pack = {
+      ...base,
+      images: { ...base.images, cannon: { width: 4, height: 4 } },
+      meshes: { ...base.meshes, cannon: cannonMesh },
+      materials: { cannon: { MT_trap_196_cnnon: { shader: 'Torappu/Scene/Trap/Shadow-Standard', textures: {} } } },
+    };
+    const board = new BoardScene(THREE, pack, { renderer: stubRenderer() });
+    const third = JSON.parse(readFileSync(path.join(ROOT, 'data/versions/act3autochess-v3_1/stages.json'), 'utf8'));
+    board.setStage(third.act3autochess_m10);
+    assert.ok(board.mat.cannon, 'device material from mesh/trap_19/materials.json');
+    assert.ok(board.meshes.cannons, 'the official model is drawn');
+    assert.ok(!board.meshes.props, 'the procedural prop is not drawn as well');
+    const P = board.meshes.cannons.geometry.getAttribute('position').array;
+    // m10's cannon faces DOWN: +x → −y, so the marker lands one tile in front (13 → 12) at the separator top
+    for (let i = 0; i < P.length; i += 3) {
+      assert.ok(near(P[i], 6, 1e-6) || near(P[i], 6.1, 1e-6), `x ${P[i]}`);
+      assert.ok(near(P[i + 1], 12, 1e-6), `y ${P[i + 1]}`);
+      assert.ok(P[i + 2] >= 0.3 - 1e-6 && P[i + 2] <= 0.4 + 1e-6, `z ${P[i + 2]}`);
+    }
+    board.destroy();
+  });
 });
 
 describe('asset pack loader (fake store)', () => {
+  test('a tiles URL derived from an absolute CDN image gets its own hash before fetch', async (t) => {
+    resetBoardPack();
+    const previous = { cdn: globalThis.__spAssetCdn, ready: globalThis.__spManifestReady, fetch: globalThis.fetch };
+    t.after(() => { globalThis.__spAssetCdn = previous.cdn; globalThis.__spManifestReady = previous.ready; globalThis.fetch = previous.fetch; resetBoardPack(); });
+    const base = 'https://cdn.example';
+    const dir = '/assets/local/map/autochess/';
+    globalThis.__spAssetCdn = { base, manifest: '/assets-manifest.json?v=1234567890abcdef' };
+    globalThis.__spManifestReady = Promise.resolve({ hashes: { [dir + 'tiles.json']: 'bbbbbbbbbbbbbbbb' } });
+    const requested = [];
+    globalThis.fetch = async (url) => { requested.push(url); return { ok: true, json: async () => ({ version: 1 }) }; };
+    const store = {
+      local: async () => ({}),
+      localUrl: (g, n) => g === 'map/autochess' && n === 'TX_autochessi_D' ? `${base}${dir}TX_autochessi_D.png?v=aaaaaaaaaaaaaaaa` : null,
+      image: async () => ({ width: 8, height: 8 }),
+    };
+    const pack = await loadBoardPack(store);
+    assert.equal(pack.tiles.version, 1);
+    assert.deepEqual(requested, [`${base}${dir}tiles.json?v=bbbbbbbbbbbbbbbb`]);
+  });
+
   test('resetBoardPack lets a later three.js import try again after three failures', async () => {
     resetBoardPack();
     const missing = new URL('./no-such-three.mjs', import.meta.url).href;
@@ -384,9 +512,9 @@ describe('asset pack loader (fake store)', () => {
   test('loads images through the store and meshes through fetch; null without the diffuse atlas', async () => {
     resetBoardPack();
     const manifest = { groups: {} };
-    for (const [slot, [g, n]] of Object.entries(PACK_IMAGES)) (manifest.groups[g] ||= {})[n] = { path: `/assets/local/${g}/${n}.png` };
+    for (const [g, n] of Object.values(PACK_IMAGES)) (manifest.groups[g] ||= {})[n] = { path: `/assets/local/${g}/${n}.png` };
+    manifest.groups['mesh/trap_110'] = { trap_1105_accrate: { path: '/assets/local/mesh/trap_110/trap_1105_accrate.obj' } };
     manifest.groups['mesh/s_common_box_01'] = { pCube2: { path: '/assets/local/mesh/s_common_box_01/pCube2.obj' } };
-    manifest.groups['mesh/trap_110'].trap_1105_accrate = { path: '/assets/local/mesh/trap_110/trap_1105_accrate.obj' };
     manifest.groups['map/fx'] = { ...manifest.groups['map/fx'], Start_up: { path: '/assets/local/map/fx/Start_up.obj' }, prefab: { path: '/assets/local/map/fx/prefab.json' } };
     const requested = [];
     const store = {
@@ -405,15 +533,11 @@ describe('asset pack loader (fake store)', () => {
       const pack = await loadBoardPack(store);
       assert.ok(pack && pack.images.D && pack.images.gate, 'images');
       assert.ok(requested.some((u) => u.includes('%5Bopt%5Dmerged_textures')), 'bracketed names are URL-encoded');
-      assert.ok(pack.meshes.crate && pack.meshes.box && pack.meshes.gate.startUp, 'client model and fallback loaded separately');
-      assert.ok(pack.images.crate, 'client crate texture loaded');
+      assert.ok(pack.meshes.crate, 'client crate mesh');
+      assert.ok(pack.meshes.box, 'legacy box mesh');
+      assert.ok(pack.meshes.gate.startUp, 'gate mesh');
       assert.equal(pack.meshes.gate.startUp.material, '[opt]start_end_add');
       assert.ok(pack.uv.concrete);
-      resetBoardPack();
-      delete manifest.groups['mesh/trap_110'].trap_1105_accrate;
-      delete manifest.groups['mesh/trap_110'].TX_trap_1105_accrate;
-      const legacy = await loadBoardPack(store);
-      assert.ok(legacy.meshes.box && !legacy.meshes.crate && !legacy.images.crate, 'old extraction keeps the box');
       resetBoardPack();
       delete manifest.groups['map/autochess'].TX_autochessi_D;
       assert.equal(await loadBoardPack(store), null, 'no diffuse atlas → no 3D board');

@@ -4,10 +4,56 @@
 // a reloaded screen that watched a teammate's battle takes the watch back (resumedWatch).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { observeTarget, teammateProgress, cameraLayers, layerCamera, loneHalf, isClientCombat, resumedWatch } from '../../public/js/battle/observe.js';
+import { fieldFrameKey, fieldMatchesPhase } from '../../public/js/screens/game/early.js';
+import { observeTarget, teammateProgress, cameraLayers, layerCamera, loneHalf, isClientCombat, resumedWatch, returnField, spectatorNeighbors } from '../../public/js/battle/observe.js';
+
+test('reused field ids cannot replay frames from a previous battle', () => {
+  const first = { fieldId: 'u', battleId: 'battle-1', kind: 'unite', round: 2 };
+  const current = { ...first, battleId: 'battle-2' };
+  const pub = { phase: 'UNITE', round: 2, fields: [current] };
+  assert.notEqual(fieldFrameKey(first), fieldFrameKey(current));
+  assert.equal(fieldMatchesPhase(first, pub), false);
+  assert.equal(fieldMatchesPhase(current, pub), true);
+  assert.equal(fieldMatchesPhase(current, { ...pub, round: 3 }), false);
+  assert.equal(fieldMatchesPhase({ ...current, prep: true }, pub), false);
+  assert.equal(fieldMatchesPhase({ ...current, kind: 'normal' }, pub), false);
+  assert.equal(fieldFrameKey({ fieldId: 'u' }), 'u');
+});
 
 const P = (id, seat, extra = {}) => ({ playerId: id, seat, name: id.toUpperCase(), alive: true, ...extra });
 const pubOf = (phase, fields, players) => ({ phase, combatMode: 'client', fields, players });
+
+test('spectator arrows cycle surviving players in seat order, including teammates on the same field', () => {
+  const players = [P('viewer', 0, { alive: false }), P('c', 4), P('b', 3), P('gone', 2, { status: 'left' }), P('a', 1)];
+  const a = { fieldId: 'pair', playerId: 'a' }, b = { fieldId: 'pair', playerId: 'b' };
+  const c = { fieldId: 'solo', playerId: 'c' };
+  const fields = [
+    { fieldId: 'pair', kind: 'boss', players: ['a', 'b'], live: true },
+    { fieldId: 'solo', kind: 'boss', players: ['c'], live: false },
+  ];
+  const battle = pubOf('FINAL_ASSAULT', fields, players);
+  assert.deepEqual(spectatorNeighbors(battle, 'viewer', 'pair'), { prev: c, next: b });
+  assert.deepEqual(spectatorNeighbors(battle, 'viewer', 'pair', 'b'), { prev: a, next: c });
+  assert.deepEqual(spectatorNeighbors(battle, 'viewer', 'solo', 'c'), { prev: b, next: a });
+  assert.equal(spectatorNeighbors(pubOf('COMBAT', [fields[1]], players), 'viewer', 'solo'), null);
+  assert.deepEqual(spectatorNeighbors(pubOf('PREP', [], players), 'viewer', 'n:c'), {
+    prev: { fieldId: 'n:b', playerId: 'b' }, next: { fieldId: 'n:a', playerId: 'a' },
+  });
+  assert.equal(spectatorNeighbors(pubOf('SETTLE', [], players), 'viewer', 'n:c'), null);
+});
+
+test('return field requires a surviving player and their own board or battle', () => {
+  const prep = pubOf('PREP', [], []);
+  const opts = { watching: 'n:b' };
+  assert.equal(returnField(prep, 'a', opts), 'n:a');
+  assert.equal(returnField(prep, 'a', { ...opts, alive: false }), null);
+  assert.equal(returnField(prep, 'a', { ...opts, spectator: true }), null);
+  const mine = { fieldId: 'n:a', kind: 'normal', players: ['a'], live: false };
+  const theirs = { fieldId: 'n:b', kind: 'normal', players: ['b'], live: true };
+  assert.equal(returnField(pubOf('COMBAT', [mine, theirs], []), 'a', opts), 'n:a');
+  assert.equal(returnField(pubOf('COMBAT', [mine, theirs], []), 'a', { ...opts, alive: false }), null);
+  assert.equal(returnField(pubOf('COMBAT', [theirs], []), 'a', opts), null);
+});
 
 test('observeTarget: prep, own battle running / over, boss pairs, eliminated players', () => {
   const players = [P('a', 0), P('b', 1), P('c', 2, { alive: false })];
@@ -38,21 +84,28 @@ test('observeTarget: prep, own battle running / over, boss pairs, eliminated pla
   assert.deepEqual(observeTarget(P('d', 3), dead, 'a'), { fieldId: 'b2' }, 'eliminated: anything');
 });
 
-test('cameraLayers: ‹ LEFT / 全景 / RIGHT › with "你自己" / name / "无人在家"; none for normal or single boss fields', () => {
+test('cameraLayers: ‹ LEFT / 全景 / RIGHT › with "你自己" / name / "无人在家"; none for normal or prep fields', () => {
   const pub = { players: [P('a', 0), P('b', 1)] };
   const unite = { fieldId: 'u', kind: 'unite', rect: { r0: 9, r1: 12, c0: 0, c1: 20 }, players: ['a', 'b'], sides: { a: 'R', b: 'L' } };
   assert.deepEqual(cameraLayers(unite, pub, 'a').map((l) => [l.key, l.label]), [['L', 'B'], ['ALL', '全景'], ['R', '你自己']]);
   const single = { ...unite, players: ['b'], sides: { b: 'L' } };
   assert.deepEqual(cameraLayers(single, pub, 'a').map((l) => l.label), ['B', '全景', '无人在家']);
   assert.deepEqual(cameraLayers({ kind: 'normal' }, pub, 'a'), []);
-  assert.deepEqual(cameraLayers({ kind: 'boss', players: ['a'], sides: { a: 'L' } }, pub, 'a'), [], 'a solo boss field has no halves');
+  const boss = { fieldId: 'b1', kind: 'boss', players: ['a'], sides: { a: 'L' } };
+  assert.deepEqual(cameraLayers(boss, pub, 'a').map((l) => [l.key, l.label]),
+    [['L', '你自己'], ['ALL', '全景'], ['R', '无人在家']]);
+  assert.deepEqual(cameraLayers({ ...boss, prep: true }, pub, 'a'), []);
+  const hidden = { fieldId: 'b2', kind: 'hidden' };
+  const broadcast = { ...pub, fields: [{ ...hidden, players: ['a', 'b'] }] };
+  assert.deepEqual(cameraLayers(hidden, broadcast, 'a').map((l) => l.label), ['你自己', '全景', 'B']);
+  assert.equal(loneHalf(hidden, broadcast), null);
   assert.deepEqual(layerCamera(unite, 'R', 'R'), { rect: unite.rect, side: 'R', half: true });
   assert.deepEqual(layerCamera(unite, 'ALL', 'R'), { rect: unite.rect, side: 'R' });
   // a lone helper's 联防 starts on its half; 全景 stays the whole field (GitHub #635, PR #637)
   assert.equal(loneHalf(single), 'L');
   assert.equal(loneHalf({ ...unite, players: ['b'], sides: { b: 'R' } }), 'R');
   assert.equal(loneHalf(unite), null, 'two helpers start on 全景');
-  assert.equal(loneHalf({ kind: 'boss', players: ['a'], sides: { a: 'L' } }), null, 'boss fields keep their own rule');
+  assert.equal(loneHalf(boss), 'L', 'a solo boss field starts on its occupied half');
   assert.equal(loneHalf(null), null);
   assert.deepEqual(layerCamera(single, 'ALL', 'L'), { rect: unite.rect, side: 'L' });
 });

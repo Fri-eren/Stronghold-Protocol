@@ -53,9 +53,9 @@ class Client {
     page.on('requestfailed', (r) => { if (!/fonts\.(googleapis|gstatic)/.test(r.url())) this.problems.push(`requestfailed: ${r.url()} ${r.failure()?.errorText}`); });
     page.on('response', (r) => {
       if (r.status() >= 400) this.problems.push(`http ${r.status()}: ${r.url()}`);
-      // the served manifest's content-hashed URLs (docs/ASSETS.md): Spine files, audio through /media/~<hash>/, the rest
+      // this fork's release-versioned URLs (docs/ASSETS.md): Spine files, audio through /_v/<tag>/media/…, the rest
       const p = new URL(r.url()).pathname;
-      if (r.status() === 200 && /^\/(?:assets|media)\/~[0-9a-f]{16}\//.test(p)) {
+      if (r.status() === 200 && /^\/_v\/[0-9a-f]{16}\/(?:assets|media)\//.test(p)) {
         this.hashed[/\.(?:skel|atlas)$|\/spine\//.test(p) ? 'spine' : p.startsWith('/media/') ? 'media' : 'other']++;
       }
     });
@@ -461,8 +461,7 @@ describe('real server + real browsers', { skip: !ENABLED && 'set SP_REAL_E2E=1 (
     const { startServer } = await import('../../server/index.js');
     puppeteer = (await import('puppeteer-core')).default;
     srv = await startServer({ port: 0, host: '127.0.0.1', quiet: true });
-    // the content-hash index first, so the pages load the served manifests' /assets/~<hash>/… URLs like a player's
-    await srv.assetIndex?.whenReady();
+    // this fork serves the manifests' /_v/<tag>/… URLs (docs/ASSETS.md "Manifest URLs and cache busting")
     base = `http://127.0.0.1:${srv.port}`;
     mkdirSync(OUT, { recursive: true });
   });
@@ -479,10 +478,14 @@ describe('real server + real browsers', { skip: !ENABLED && 'set SP_REAL_E2E=1 (
       // ---- lobby & room --------------------------------------------------------------------------------------------
       await host.open();
       await host.enter('凯尔希');
+      // 创建同盟 creates the room at once (标准 in a fresh browser); the host changes the difficulty in the room
       await host.click('.mode-card', '同盟模拟');
-      await host.click('.diff-card', '险境模拟');
-      await host.click('.create-box button', '创建同盟');
+      await host.click('[data-testid="alliance-create"]');
       const room = (await host.waitFor((s) => !!s.room?.code, 'room created')).room;
+      await host.click('.rs-pill__diff');
+      await host.click('.modal__box.proto .diff-card', '险境模拟');
+      await host.click('.modal__box.proto .proto-start', '确认');
+      await host.page.waitForFunction(() => globalThis.__SP__.store.get().room?.difficulty === 'NORMAL' && !document.querySelector('.modal__box.proto'), { timeout: 10000 });
       await host.click('button', '添加 AI 队友');
       await guest.open(`?room=${room.code}`);
       await guest.enter('阿米娅');
@@ -513,10 +516,11 @@ describe('real server + real browsers', { skip: !ENABLED && 'set SP_REAL_E2E=1 (
           if (c === guest && !guestSkipped) {
             guestSkipped = true;
             // one skip — only while someone is left to pass to: the last player still to pick sees 跳过 disabled (PR #546)
-            const canSkip = await c.page.evaluate(() => [...document.querySelectorAll('.draft-detail__btns .btn')]
+            // (PR #828: 跳过选择 sits in the step header's turn line, .dturn .draft-skip, on the player's own turn)
+            const canSkip = await c.page.evaluate(() => [...document.querySelectorAll('.dturn .draft-skip')]
               .some((b) => b.textContent.includes('跳过') && !b.disabled));
             if (canSkip) {
-              await c.click('.draft-detail__btns .btn', '跳过');
+              await c.click('.dturn .draft-skip', '跳过');
               c.note('skipped once');
               continue;
             }
@@ -654,10 +658,8 @@ describe('real server + real browsers', { skip: !ENABLED && 'set SP_REAL_E2E=1 (
       assert.ok(did.inspected && did.bond, 'detail panel + bond popup');
       assert.ok(did.emote, 'emote bubble reached the teammate');
       assert.ok(did.enemies >= 0, 'enemy drawer opened');
-      if (srv.assetIndex) {
-        host.note(`content-hashed responses: ${JSON.stringify(host.hashed)}`);
-        assert.ok(host.hashed.spine > 0 && host.hashed.media > 0 && host.hashed.other > 0, `Spine, audio and art through hashed URLs: ${JSON.stringify(host.hashed)}`);
-      }
+      host.note(`release-versioned responses: ${JSON.stringify(host.hashed)}`);
+      assert.ok(host.hashed.spine > 0 && host.hashed.other > 0, `Spine and art through /_v/<tag>/ URLs: ${JSON.stringify(host.hashed)}`);
       await assertClean(both);
     } finally {
       console.log([...host.log, ...guest.log].join('\n'));

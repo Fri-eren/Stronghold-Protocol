@@ -1,4 +1,4 @@
-// server/update.js — the update package (docs/DEPLOY.md §1.5 and §7): the boot step that finishes an update extracted
+// server/update.js — the update package (custom_docs/operations/DEPLOY.md §1.5 and §7): the boot step that finishes an update extracted
 // over an install, and the install check `npm run doctor` shows. Node builtins only, so it loads whatever else the
 // install holds.
 //
@@ -27,6 +27,7 @@
 // No network, no automatic update: the update zip is a manual download from GitHub Releases, the same trust as the
 // full zip (whose code runs anyway).
 
+import { within } from './pathSafety.js';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -72,7 +73,7 @@ export function listedArtFiles(manifest) {
   const out = new Set();
   const walk = (v) => {
     if (typeof v === 'string') {
-      if (/^\/(?:assets|fonts)\//.test(v)) out.add(`public/${v.split('/').filter(Boolean).map(decodeURIComponent).join('/')}`);
+      if (/^\/(?:assets|fonts)\//.test(v)) out.add(`public/${v.split('?')[0].split('/').filter(Boolean).map(decodeURIComponent).join('/')}`);
     } else if (v && typeof v === 'object') for (const x of Object.values(v)) walk(x);
   };
   walk(manifest);
@@ -182,7 +183,7 @@ export function verifyFiles(root, files) {
   return { checked: files.size, missing, mismatched };
 }
 
-const inside = (root, p) => { const r = path.relative(root, p); return r !== '' && !r.startsWith('..') && !path.isAbsolute(r); };
+const inside = (root, p) => within(root, p, { allowRoot: false });
 
 /**
  * Delete the `removed` files that still hold bytes a base shipped, then the folders that leaves empty. `keep`: the

@@ -9,6 +9,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { makeBattle, enemyRec, checkInvariants } from '../helpers/battleHarness.js';
+import { terrainAt } from '../../server/sim/content/devices.js';
+import { COLS } from '../../server/sim/constants.js';
 import { KITTED_CHARS, OPERATOR_KITS, KITS } from '../../server/sim/content/kits/index.js';
 import { diyPool, validateDiyPicks, diyRecord } from '../../shared/diy.js';
 import { STONE } from '../../server/sim/content/kits/ops/op-wang.js';
@@ -47,10 +49,11 @@ const ENEMIES = {
 const FORMS_ALL = [[5, false, null], [6, false, null], ...[5, 6].flatMap((t) => [null, X].map((m) => [t, true, m]))];
 
 /** 望 as uid 1 at (row, col) facing RIGHT; `stones` = the tiles of her placed 棋子 (uids 2, 3 …). */
-function field({ tier = 5, elite = false, mod = null, skill = 0, row = 12, col = 3, stones = [], seed = 5, dp = 100, others = [] } = {}) {
+function field({ tier = 5, elite = false, mod = null, skill = 0, row = 12, col = 3, stones = [], seed = 5, dp = 100, others = [], stageId = null } = {}) {
   const op = { uid: 1, diy: { slot: SLOT[tier], charId: WANG, skillIndex: skill, uniEquipId: mod }, elite, row, col };
   const pieces = stones.map(([r, c], i) => ({ uid: 2 + i, kind: 'token', tokenId: STONE, ownerUid: 1, row: r, col: c }));
   const h = makeBattle({
+    ...(stageId ? { stageId } : {}),
     defs: { enemies: ENEMIES }, timeLimit: 900, autoFinish: false, seed,
     flags: { dpPerSec: 0, dpMax: 999 }, hooks: ['damaged', 'skillStart', 'skillEnd', 'statusApplied', 'death', 'deploy', 'ammoUsed'], captureNoisy: true,
     units: [op, ...pieces, ...others],
@@ -438,4 +441,31 @@ test('the hand: deploying her in prep brings 7 棋子 (TRP-X "可同时部署的
     const view = diyGameData(gd, new Map([[slot, rec]]));
     assert.deepEqual(view.placeableTokens(slot, { skillIndex: 1, moduleId: elite ? mod : null }), [{ tokenId: STONE, count: n }], `T${tier} ${elite ? 'elite' : 'normal'} ${mod ?? 'none'}`);
   }
+});
+
+// Community report: 望's 棋子 is treated as an operator — 源石地板 (活性源石) burns it and medics heal it back. A 棋子 is a
+// 非角色 unit (its kit's nonChar flag): a thing lying on the tile, not a character standing on it.
+test('棋子 is 非角色: 活性源石 does not burn it (an operator on the same terrain is), and no other unit heals it', () => {
+  const { h, u, st } = field({
+    tier: 6, elite: true, skill: 1, stones: [[11, 6]], stageId: 'act1autochess_m04',
+    others: [{ uid: 10, chessId: 'chess_char_1_01_a', row: 10, col: 6 }],
+  });
+  const s = st[0];
+  assert.equal(terrainAt(h.b, 11, 6), 'infection', 'the map is 活性源石 here');
+  assert.equal(terrainAt(h.b, 10, 6), 'infection');
+  assert.equal(s.s.flags.nonChar, true, 'the 棋子 carries the flag');
+  const hp0 = s.hp;
+  h.run(2);
+  assert.equal(s.findBuff('terrain:infection'), null, 'a 棋子 takes no terrain effect');
+  assert.equal(s.hp, hp0, '…and no 环境伤害');
+  const op = h.unit(10);
+  assert.ok(op.stats.taken > 0, 'an operator on the same terrain is burnt');
+  assert.ok(op.findBuff('terrain:infection'), '…and carries the effect');
+  // healing: never a heal target, and a heal from another unit restores nothing
+  s.hp = s.s.maxHp / 2;
+  assert.equal(h.b.heal(u, s, 100), 0, 'no heal from another unit');
+  assert.equal(h.b.injuredAlliesInKeys(new Set([11 * COLS + 6]), u).includes(s), false, 'never picked as a heal target');
+  assert.equal(s.hp, s.s.maxHp / 2, 'still damaged');
+  assert.equal(h.b.heal(s, s, 100), 100, 'its own heal (no other unit involved) still works');
+  done(h);
 });

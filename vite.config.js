@@ -1,0 +1,168 @@
+// Adapted from xinhai-ai/Stronghold-Protocol (GPL-3.0-or-later).
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { defineConfig, normalizePath } from 'vite';
+import fs from 'node:fs';
+
+const root = path.dirname(fileURLToPath(import.meta.url));
+const absolute = (rel) => normalizePath(path.join(root, rel));
+const themePath = (text) => text.replaceAll('/assets/ui-share-20261112/', '/build/assets/ui-share-20261112/')
+  .replaceAll('/ui-themes/20261113/', '/build/ui-themes/20261113/')
+  .replaceAll('/css/ui-themes-bridge.css', '/build/ui-themes/20261113/bridge.css')
+  .replaceAll('/css/theme-mobile.css', '/build/ui-themes/20261113/mobile.css')
+  .replaceAll('/css/screens/choice-theme.css', '/build/ui-themes/20261113/choice.css')
+  .replaceAll('/css/screens/loadout-theme.css', '/build/ui-themes/20261113/loadout.css')
+  .replaceAll('/css/screens/room-theme.css', '/build/ui-themes/20261113/room.css')
+  .replaceAll('/css/screens/strategy-detail.css', '/build/ui-themes/20261113/strategy-detail.css')
+  .replaceAll('/css/screens/sweep-theme.css', '/build/ui-themes/20261113/sweep.css')
+  .replaceAll('/css/emotes.css', '/build/ui-themes/20261113/communication.css');
+
+// Keep a production build self-contained: no source-module overlays or recipient-specific URL prefix.
+function uiThemeAssets() {
+  return {
+    name: 'stronghold-ui-theme-assets',
+    enforce: 'pre',
+    transform(code, id) {
+      if (!id.startsWith(absolute('public/js') + '/')) return;
+      const changed = code.replace(/(['"`])\/(?:assets\/ui-share-20261112\/|ui-themes\/20261113\/|css\/ui-themes-bridge\.css|css\/theme-mobile\.css|css\/screens\/(?:(?:loadout|room|sweep|choice)-theme|strategy-detail)\.css|css\/emotes\.css)/g,
+        match => match[0] + themePath(match.slice(1)));
+      return changed === code ? null : { code: changed, map: null };
+    },
+    generateBundle() {
+      const emitTree = (relative, transformText = false) => {
+        const directory = absolute(`public/${relative}`);
+        for (const name of fs.readdirSync(directory, { recursive: true })) {
+          const file = path.join(directory, name);
+          if (!fs.statSync(file).isFile()) continue;
+          const source = transformText ? themePath(fs.readFileSync(file, 'utf8')) : fs.readFileSync(file);
+          this.emitFile({ type: 'asset', fileName: `${relative}/${name.replaceAll('\\', '/')}`, source });
+        }
+      };
+      emitTree('assets/ui-share-20261112');
+      emitTree('ui-themes/20261113', true);
+      for (const [input, output] of [['ui-themes-bridge.css', 'bridge.css'], ['theme-mobile.css', 'mobile.css'], ['emotes.css', 'communication.css'], ['screens/loadout-theme.css', 'loadout.css'], ['screens/room-theme.css', 'room.css'], ['screens/strategy-detail.css', 'strategy-detail.css'], ['screens/sweep-theme.css', 'sweep.css'], ['screens/choice-theme.css', 'choice.css']]) {
+        this.emitFile({ type: 'asset', fileName: `ui-themes/20261113/${output}`, source: themePath(fs.readFileSync(absolute(`public/css/${input}`), 'utf8')) });
+      }
+    },
+  };
+}
+const browserData = '\0stronghold-browser-data';
+const guardedImports = new Map([
+  [absolute('server/sim/content/index.js'), ['./kits/index.js', ...['tokens', 'devices', 'enemies', 'bosses', 'bonds', 'garrisons', 'items', 'bands', 'choices'].map((name) => `./${name}.js`)]],
+  [absolute('server/sim/content/bands.js'), ['./bands/battle.js', './bands/meta.js']],
+  [absolute('server/sim/content/bonds.js'), ['./bonds/core.js', './bonds/addon.js', './support/meta.js']],
+  [absolute('server/sim/content/kits/index.js'), ['./ops/*.js']],
+]);
+
+/** The sim modules are fetched as /sim/* at run time and mapped onto server/sim/ for the bundle.
+ *  The worker pass is its own Rollup build and does not inherit this plugin, so it is registered there too
+ *  (public/js/battle/simHost.js bundles simWorker.js, whose runtime does import('/sim/detmath.js')). */
+const simPaths = () => ({
+  name: 'stronghold-sim-paths',
+  enforce: 'pre',
+  resolveId(source) {
+    if (source.startsWith('/sim/')) return absolute(`server${source}`);
+  },
+});
+
+function browserContracts() {
+  return {
+    name: 'stronghold-browser-contracts',
+    enforce: 'pre',
+    resolveId(source, importer) {
+      if (source === '/vendor/three.module.js') return absolute('public/vendor/three.module.js');
+      const resolved = source.startsWith('.') && importer
+        ? normalizePath(path.resolve(path.dirname(importer), source)) : normalizePath(source);
+      if (resolved === absolute('server/data.js')) return browserData;
+      if (resolved === absolute('server/sim/nodeData.js')) this.error('Node-only simulation data cannot enter the client bundle');
+    },
+    load(id) {
+      if (id === browserData) return `
+        import { getSimData } from ${JSON.stringify(absolute('server/sim/simdata.js'))};
+        export function getData() { return getSimData() || {}; }
+        export function resetData() {}
+      `;
+    },
+    transform(code, id) {
+      if (guardedImports.has(id)) {
+        // Keep the native loader/error isolation, but make its complete module set visible to Vite.
+        const kit = id === absolute('server/sim/content/kits/index.js');
+        const expression = kit ? 'import(`./ops/${file}`)' : 'import(path)';
+        if (!code.includes(expression)) this.error(`Guarded simulation loader changed: ${id}`);
+        const lookup = kit ? '`./ops/${file}`' : 'path';
+        return { code: `const __spContentLoaders = import.meta.glob(${JSON.stringify(guardedImports.get(id))});\n`
+          + code.replace(expression, `__spContentLoaders[${lookup}]()`), map: null };
+      }
+      if (id === absolute('public/js/render/app/pixi.js')) {
+        // Classic scripts must use the same retained content hashes as the HTML prefetches.
+        return { code: code.replace(/'\/vendor\/(pixi\.min\.js|pixi-spine\.js)'/g,
+          (_, name) => `new URL('../../../vendor/${name}', import.meta.url).href`), map: null };
+      }
+      if (id !== absolute('server/sim/simdata.js')) return;
+      const branch = this.parse(code).body.find((node) => node.type === 'IfStatement' && node.test.type === 'Identifier'
+        && node.test.name === 'IS_NODE');
+      if (!branch || branch.alternate) this.error('Cannot identify the simulation Node-only initializer');
+      return { code: code.slice(0, branch.start) + code.slice(branch.end), map: null };
+    },
+    transformIndexHtml: {
+      order: 'pre',
+      handler(html) {
+        return html
+          // The simulator is also loaded as native ESM at runtime. Keep the import map so the
+          // server can map its relative imports back into the same release namespace.
+          .replace(/\s*<link rel="modulepreload"[^>]*>/g, '')
+          .replace(/\s*<link rel="manifest"[^>]*>/, '')
+          .replace(/\s*<link rel="stylesheet" href="\/fonts\/fonts.css"\s*\/>/, '')
+          .replace("why === 'old' || !im", "why === 'old'");
+      },
+    },
+    generateBundle: {
+      order: 'post',
+      handler(_options, bundle) {
+        const html = bundle['index.html'];
+        if (!html || html.type !== 'asset') this.error('Missing client HTML');
+        let source = String(html.source);
+        for (const name of ['pixi.min.js', 'pixi-spine.js']) {
+          const asset = Object.values(bundle).find((item) => item.type === 'asset' && item.names.includes(name));
+          if (!asset) this.error(`Missing bundled vendor asset: ${name}`);
+          source = source.replace(`/vendor/${name}`, `/build/${asset.fileName}`);
+        }
+        source = source.replace(/(<script type="module"[^>]*)(><\/script>)/,
+          '$1 onerror="window.__spBootFail && window.__spBootFail(\'load\')"$2');
+        html.source = source.replace('<meta name="theme-color"', '<link rel="manifest" href="/manifest.json" />\n  <link rel="stylesheet" href="/fonts/fonts.css" />\n  <meta name="theme-color"');
+      },
+    },
+  };
+}
+
+export default defineConfig({
+  root: absolute('public'),
+  publicDir: false,
+  base: '/build/',
+  plugins: [simPaths(), uiThemeAssets(), browserContracts()],
+  // The module worker simHost.js spawns is bundled as ESM (it imports /vendor/acorn.mjs at run time).
+  worker: { format: 'es', plugins: () => [simPaths()] },
+  build: {
+    outDir: absolute('public/build'),
+    // An open tab may still need the preceding build's lazy modules after a deploy.
+    emptyOutDir: false,
+    target: ['chrome90', 'edge90', 'firefox108', 'safari16.4'],
+    assetsInlineLimit: 0,
+    manifest: true,
+    rollupOptions: {
+      // 服务端在请求时生成 /js/asset-cdn.js（Xinhai 的 static.js 按 SP_ASSETS_CDN / SP_DATA_CDN 写）：
+      // 构建必须把它留成同源外部 URL，否则会把磁盘上的空配置打进包。
+      external: [/^\/js\/asset-cdn\.js$/],
+      makeAbsoluteExternalsRelative: false,
+      output: {
+        onlyExplicitManualChunks: true,
+        manualChunks(id) {
+          if (/\/vendor\/(preact|hooks|htm)\.module\.js$/.test(id)) return 'ui-vendor';
+          if (/\/vendor\/three\.(core|module)\.js$/.test(id)) return 'three';
+          if (id.startsWith(absolute('shared') + '/')) return 'shared';
+          if (id === browserData || (id.includes('/server/sim/') && !id.endsWith('/constants.js'))) return 'simulation';
+        },
+      },
+    },
+  },
+});

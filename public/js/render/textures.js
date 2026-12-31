@@ -35,7 +35,6 @@ export function rng(seed) {
   };
 }
 
-const rgba = (r, g, b, a) => `rgba(${r | 0},${g | 0},${b | 0},${a})`;
 
 // =============================================================================================================
 // Tile materials
@@ -902,7 +901,7 @@ export function fxAtlas() {
   const canvas = makeCanvas(FX_W, FX_H);
   const ctx = canvas.getContext('2d');
   const { frames } = fxFrames();
-  for (const [name, [x, y, w, h, draw]] of Object.entries(FX_DRAW)) {
+  for (const [, [x, y, w, h, draw]] of Object.entries(FX_DRAW)) {
     ctx.save(); ctx.beginPath(); ctx.rect(x, y, w, h); ctx.clip();
     try { draw(ctx, x, y, w, h); } catch { /* keep blank */ }
     ctx.restore();
@@ -1061,6 +1060,7 @@ export function statusTexture(key) {
 // Tier chips (roman numerals), backdrop
 
 const ROMAN = ['', 'I', 'II', 'III', 'IV', 'V', 'VI'];
+const BADGE_COLORS = ['', '#aaa', '#eee', '#37e6ad', '#25c1e0', '#ffd02b', '#ff920e'];
 let _chips = null;
 
 function drawChips(c, w, h) {
@@ -1068,14 +1068,23 @@ function drawChips(c, w, h) {
   for (let g = 0; g < 2; g++) for (let t = 1; t <= 6; t++) {
     const x = t * w, y = g * h;
     c.save();
-    roundRect(c, x + 3, y + 3, w - 6, h - 6, 7);
-    const grad = c.createLinearGradient(0, y, 0, y + h);
-    if (g) { grad.addColorStop(0, '#ffe27a'); grad.addColorStop(1, '#d99a00'); }
-    else { grad.addColorStop(0, '#2c3335'); grad.addColorStop(1, '#111516'); }
-    c.fillStyle = grad; c.fill();
-    c.lineWidth = 2.5; c.strokeStyle = g ? '#fff3b8' : 'rgba(210,225,220,0.55)'; c.stroke();
-    c.fillStyle = g ? '#2a1a00' : '#f2f2f2';
-    c.font = `700 ${t >= 4 ? 24 : 27}px Bender, Oxanium, "Segoe UI", sans-serif`;
+    const left = x + 2, top = y + 2, right = x + w - 2, bottom = y + h - 2, cut = 7;
+    c.beginPath();
+    c.moveTo(left + cut, top);
+    c.lineTo(right - cut, top);
+    c.lineTo(right, top + cut);
+    c.lineTo(right, bottom - cut);
+    c.lineTo(right - cut, bottom);
+    c.lineTo(left + cut, bottom);
+    c.lineTo(left, bottom - cut);
+    c.lineTo(left, top + cut);
+    c.closePath();
+    c.fillStyle = g ? '#241d0e' : '#111517';
+    c.fill();
+    c.lineWidth = 2.5;
+    c.strokeStyle = c.fillStyle = BADGE_COLORS[t];
+    c.stroke();
+    c.font = '700 24px Bender, Oxanium, "Segoe UI", sans-serif';
     c.textAlign = 'center'; c.textBaseline = 'middle';
     c.fillText(ROMAN[t], x + w / 2, y + h / 2 + 1.5);
     c.restore();
@@ -1086,7 +1095,7 @@ function drawChips(c, w, h) {
 export function tierChip(tier, golden) {
   if (!_chips) {
     const P = PIXI();
-    const w = 64, h = 44;
+    const w = 44, h = 44;
     const canvas = makeCanvas(w * 7, h * 2);
     const base = P.BaseTexture.from(canvas);
     _chips = { canvas, base, tex: new Map(), w, h };
@@ -1256,10 +1265,10 @@ export function shadowTexture() {
   return _shadow;
 }
 
-/** Item pedestal composite (icon in a rounded frame coloured by tier). */
+/** Item pedestal composite (icon in a rounded frame coloured by tier), keyed by resolved icon URL, never item id. */
 const _items = new Map();
-export function itemTexture(key, img, color) {
-  const k = `${key}|${img ? 1 : 0}|${color}`;
+export function itemTexture(url, img, color) {
+  const k = `${url}|${img ? 1 : 0}|${color}`;
   let tex = _items.get(k);
   if (tex) return tex;
   const P = PIXI();

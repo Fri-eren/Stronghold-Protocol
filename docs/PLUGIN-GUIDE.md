@@ -571,7 +571,7 @@ JSON 里写 `partial: true` 和各类的 `dropped` 数量。`ok` 仍表示没有
 服务端模块、宿主样式或消息声明没有导入时，也会在开头写「部分导入 / Partial import」和「需要人工适配 / Needs manual adaptation」，
 JSON 写 `partial: true`、`needsManualAdaptation: true` 和双语原因 `manualReasons`；`ok` 只表示校验通过。[ASSUMED]
 
-### 导入与显示修复（0.3.1，§34.27）
+### 导入与显示修复（0.3.1，§54.27）
 
 「没有可应用的对象」按实际美术键判断：棋子用 `charId`，道具用 trap / icon 键，盟约用自身 id。
 有保留下来的记录共用该美术键时仍可应用，不会因为另一个棋子或脚本被跳过而误报。[ASSUMED]
@@ -752,7 +752,7 @@ Forge 的 baseId 是普通棋子 id，不当官方来源猜测。详见 [PLUGINS
 Forge 导入会转换新盟约、支持的装备/驻守效果/效果/召唤物；`traits` 只接受能对应已有驻守 `effectKey` 的记录。
 自定义行为逐项写进报告，不把说明文字当成已实现效果。灵巧钩索保留 2 阶、价格 2、攻速 +25 / +50。
 名单外的官方 `charId` 从本机官方 character/skill/range 表调用数据构建器同一套函数，按经济表练度和满潜能生成，
-再应用包的显式覆盖 [ASSUMED]；报告记录所读表的 SHA-256 版本。维护者 2026-10-17 决定改为按需补表（§34.33）：
+再应用包的显式覆盖 [ASSUMED]；报告记录所读表的 SHA-256 版本。维护者 2026-10-17 决定改为按需补表（§54.33）：
 只有导入确实需要这类干员，或 setup / 启动更新缺项检查发现已安装插件引用它们时，才下载缺失的
 `character_table.json`、`skill_table.json`、`range_table.json`、`uniequip_table.json`、`battle_equip_table.json`、
 `activity_table.json` 到 `.cache/gamedata/excel/`，共约 50 MB（未压缩估算），日志和报告会写具体表名、大小与原因。
@@ -785,7 +785,7 @@ Kazdel/Rhodes 同样不能仅靠数据恢复自定义行为。结城理原包未
 没有本机客户端、没有对应资源或跳过提取时，插件自带美术照常显示，否则仍可能缺图或使用通用棋子标记。
 提取后重启服务并刷新页面。不会下载官方美术，也不额外提取时装、完整立绘、语音或改动玩法数据。
 [ASSUMED] 已有安装素材的同名槽位优先，部分提取保留先前成功的槽位；检测要求基础图片与正反面模型，
-缓存官方表声明有精二时也检查精二图片。文件只写入忽略的本地美术目录，具体路径和隔离提取见 [ASSETS.md](ASSETS.md#official-operator-art-referenced-by-plugins-031)。
+缓存官方表声明有精二时也检查精二图片。文件只写入忽略的本地美术目录，具体路径和隔离提取见 [ASSETS.md](https://github.com/sganggs/Stronghold-Protocol/blob/v0.3.3/docs/ASSETS.md#official-operator-art-referenced-by-plugins-031)。
 
 借用官方特效，在干员 JSON 顶层写 `"fx":{"unit":"char_112_siege","skills":{"0":"skchr_siege_3"}}`。
 这里的 `0` 是本插件技能的第一个槽位，右边是要借用的官方技能。它只决定画面，不继承数值、技能逻辑或模型。
@@ -874,10 +874,10 @@ JSON 文件里写 `{ "dsl": 1, "meta": { "on": [{ "when": "gain", "do": [{ "gain
 完整事件、库存规则、schema 与可复制的两份规格见 [PLUGIN-DSL 第10节](PLUGIN-DSL.md#10-干员特质031671)。
 ## 声明式交互窗口（0.3.1，PR #682）
 
-感谢 **@DuolaCCCCat** 的 PR #682（#681）。把 [示例插件](examples/offers-demo/plugin.json) 所在目录复制到
+感谢 **@DuolaCCCCat** 的 PR #682（#681）。把 [示例插件](https://github.com/sganggs/Stronghold-Protocol/blob/v0.3.3/docs/examples/offers-demo/plugin.json) 所在目录复制到
 `plugins/offers-demo/`，执行 `node tools/plugin.mjs check plugins/offers-demo`，然后在房间中启用。
-示例没有脚本和官方美术；[窗口声明](examples/offers-demo/offers.json) 在第 1、3、9 轮的官方机变结束后打开，
-[候选卡片](examples/offers-demo/cards.json) 各自声明名称、说明、符号图标和收益。
+示例没有脚本和官方美术；[窗口声明](https://github.com/sganggs/Stronghold-Protocol/blob/v0.3.3/docs/examples/offers-demo/offers.json) 在第 1、3、9 轮的官方机变结束后打开，
+[候选卡片](https://github.com/sganggs/Stronghold-Protocol/blob/v0.3.3/docs/examples/offers-demo/cards.json) 各自声明名称、说明、符号图标和收益。
 
 清单用 `api: 2`、`permissions: ["offers"]` 和 `offers: ["offers.json"]`，只允许 content/script/trusted 类；
 JSON Schema 与清单读取器共同校验示例，检查路径、API、类别、权限及对应内容。只有本插件内的 JSON 数组或

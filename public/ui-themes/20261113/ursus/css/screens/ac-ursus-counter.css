@@ -1,0 +1,127 @@
+/* 乌萨斯齐心团 —— 倒计时 */
+.u-clock { position: relative; pointer-events: none; filter: drop-shadow(0 8px 18px rgba(0, 0, 0, .6)); }
+.u-clock .u-text.u-clock__num {
+  font-family: "Bender", Consolas, monospace;
+  font-size: 34px;
+  letter-spacing: .06em;
+  color: #f4efe2;
+  text-shadow: 0 0 12px rgba(242, 194, 0, .35), 0 3px 0 #000;
+}
+.u-clock.is-warn .u-text.u-clock__num {
+  color: #ffd451;
+  animation: u-clock-pulse 900ms ease-in-out infinite;
+}
+@keyframes u-clock-pulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50%      { opacity: .82; transform: scale(1.04); }
+}
+/* 进度条（借 --u-pct，用底边画出） */
+.u-clock::after {
+  content: "";
+  position: absolute;
+  left: 22%;
+  right: 22%;
+  bottom: 12%;
+  height: 3px;
+  background: linear-gradient(90deg, #f2c200 var(--u-pct, 0%), rgba(255, 255, 255, .12) var(--u-pct, 0%));
+  opacity: .8;
+}
+@media (prefers-reduced-motion: reduce) { .u-clock.is-warn .u-text.u-clock__num { animation: none; } }
+
+/* 官方倒计时是三只独立滚筒（0.png…9.png）：prefab 的 text_count_down 只留作占位，
+   三个 .u-clock__drum 各放一位数字，数值变化时单独滚动（2026-11-29）。 */
+.u-clock .u-text.u-clock__num { display: none; }
+/* 三鼓 = prefab text_count_down 的 96x52 设计框等分三格（每格 32x52），由 acUrsusCounter.js 逐位放数字。
+   无时限时在同一组滚筒里使用 single_desc 贴图。 */
+.u-clock__drums {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: stretch;
+  justify-content: center;
+  pointer-events: none;
+}
+.u-clock__drum {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  /* 0-9.png 每张都带透明边，墨迹比图框窄：裁掉就会切到数字，所以放开。 */
+  overflow: visible;
+}
+/* 数字尺寸的来由（2026-11-30 重测）：
+   0.png…9.png 与位图字页 font_ac_s_iron_1.png（104x212，3x4 格）的对应格逐像素同一张
+   （NCC 0.97~1.00、墨迹框一致），所以官方数字就是这套字形，长宽比 0.74（32x43 图框、26x35 墨迹）。
+   官方多人态的样例 .state/ursus-fix/ursus-prep.png 是 055：把 0.png 用模板匹配套进去得到缩放 1.62
+   （墨迹 42x57），它的鼓筒宽 153、本页 count_num_back 宽 144.6 → 按鼓宽归一后等效 1.62x0.945=1.53。
+   本页就取这个缩放：0-9.png 的墨迹是图框的 26/32 × 35/43，图框给 50px（设计像素，HUD 场景
+   .u-stage 再乘 1.35125）→ 屏幕墨迹 40x54（实测 0.png 在本页也匹配到 1.53）。宽 auto + flex:0 0 auto：只由高定标、等比缩放，
+   旧版 height:24%（百分比落到 .u-clock 上）+ max-width:88%（28.16）+ object-fit:fill 会把它横向压扁。 */
+/* 注意 ac-ursus-scene.css:9 的 ".u-scene .u-node img { width:100%; height:100%; object-fit:fill }"
+   是 2 个类 + 元素（0,2,1），比 ".u-clock__drum img"（0,1,1）高，所以这里必须带完整的 HUD 前缀压过它，
+   否则 img 会被拉成「格宽 x 文字框高」= 32x52 的非等比框（旧版数字被压扁的第二个原因）。 */
+html[data-ui-profile="ursus"] .gm :is(.gtop--ursus__clock, .ursus-choice-clock__scene) .u-clock__drum img {
+  flex: 0 0 auto;
+  width: auto;
+  height: 50px;
+  max-width: none;
+  max-height: none;
+  object-fit: contain;
+  filter: drop-shadow(0 1px 0 #2a1206) drop-shadow(0 0 5px rgba(255, 150, 30, .45));
+}
+.ursus-choice-clock { width: 1.74rem; height: .92rem; flex: none; pointer-events: none; }
+.ursus-choice-clock .ursus-choice-clock__scene { width: 100%; height: 100%; }
+.ursus-choice-clock .u-node img { object-fit: contain; }
+.ursus-choice-clock .u-clock::after { content: none; }
+.u-clock__drum img.is-roll { animation: u-clock-roll 180ms cubic-bezier(.2, .9, .2, 1) both; }
+html[data-ui-profile="ursus"] .gm .gtop--ursus .u-clock.is-untimed .u-clock__drum img { height: 23px; }
+@keyframes u-clock-roll {
+  0% { transform: translateY(-55%); opacity: .2; }
+  55% { transform: translateY(6%); opacity: 1; }
+  100% { transform: translateY(0); opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .u-clock__drum img.is-roll { animation: none; }
+}
+
+/* 官方三鼓是三层叠出来的：count_num_back（深色圆角框）→ 数字 → count_num_front（橘色玻璃网格）。
+   prefab 的节点顺序就是 img_back → text_count_down → img_front，所以网格在数字之上、框在最下。
+   旧版（2026-11-29）把 img_front 整块 display:none，又让场景内核给文本槽塞了 z-index:3（数字行在它里面），
+   结果网格没了、数字压在框上——就是「三鼓的框看不到」的来由（2026-11-30 按官方截图恢复）。
+   数字行仍然要在网格下面，这里把文本槽压到 2、网格提到 4（场景内核写的是行内 z-index，故用 !important）。 */
+.u-clock [data-path$="content_multi/img_front"] { display: block; z-index: 4; }
+.u-clock [data-path$="content_multi/text_count_down"] { z-index: 2 !important; }
+
+.u-clock { animation: u-clock-enter 460ms cubic-bezier(.2, .9, .2, 1) both; }
+@keyframes u-clock-enter {
+  0% { opacity: 0; transform: translateY(-8px) scale(.96); }
+  100% { opacity: 1; transform: none; }
+}
+@media (prefers-reduced-motion: reduce) { .u-clock { animation: none; } }
+
+.u-clock:not(.is-warn) [data-path$="content_multi/filled_last"] { opacity: 0 !important; }
+/* 官方平时没有那圈红色光晕（img_light_last 是最后十秒才亮的），静态态压掉。 */
+.u-clock:not(.is-warn) [data-path$="content_multi/back_last/light_last"],
+.u-clock:not(.is-warn) [data-path$="back_last/light_last"] { opacity: 0 !important; }
+.u-clock:is(.is-warn, .is-untimed) [data-path$="content_multi/filled_normal"] { opacity: 0 !important; }
+.u-clock.is-warn [data-path$="content_multi/filled_last"] { opacity: 1 !important; }
+
+/* filled_normal / filled_last 的 Unity Image.Type.Filled（360°）用 conic-gradient 蒙版还原；
+   --u-fill 由 acUrsusCounter 按剩余/本次最大值写入。 */
+.u-clock [data-path$="content_multi/filled_normal"],
+.u-clock [data-path$="content_multi/filled_last"] {
+  -webkit-mask-image: conic-gradient(from 0deg, #000 calc(var(--u-fill, 1) * 1turn), transparent 0);
+  mask-image: conic-gradient(from 0deg, #000 calc(var(--u-fill, 1) * 1turn), transparent 0);
+}
+
+/* ---- 位置：本层不再自带位移 ----------------------------------------------------------------
+   content_multi（表盘 img_bg_2 + 圆环 iflled_img_* + 三鼓 count_num_back）的位置由宿主决定：
+   hud.js 的 clockRight / clockTop 把整个 panel_countdown 摆到官方位置，场景倍率 1.35 由
+   hud.js 的 URSUS_HUD_UNITS 给出（见 ac-ursus-gtop.css 的同名 !important 规则——
+   那一层已经把本节点的 transform 归零，所以这里再写 translate/scale 都不生效）。
+   2026-11-30 官方整窗截图（.state/ursus-fix/official-full.png，game_y = 截图 y − 32）复议：
+     三鼓外框  官方 x 1739..1864、game y 53..114（125×61）
+               我们 x 1737..1864、y 49..113（127×64）→ 残差「右 2、下 2（按中心）」
+   残差在 2px 以内、且 bg_back / img_bg_1 已与官方对上（官方 1226..1920、我们 1224..1919），
+   所以这里不动位移，只保留下面「三鼓三层叠放」的修正。 */

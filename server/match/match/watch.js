@@ -8,7 +8,7 @@
 // Installed on Match.prototype by server/match/Match.js (a method container: never instantiated; `this` is the match).
 
 import { PHASE, ERR } from '../../../shared/constants.js';
-import { snapFrame } from '../fields.js';
+import { snapFrame, streamBattleId } from '../fields.js';
 import { OK, fail } from './common.js';
 
 export class MatchWatch {
@@ -144,6 +144,7 @@ export class MatchWatch {
     this.watchers.set(ps.playerId, f.fieldId);
     this._watchPrefSet(ps, f, playerId);
     this.sendTo(ps.playerId, this._startMsg(f, ps.playerId, { watch: !f.players.includes(ps.playerId) }));
+    if (this.bossPool && (f.kind === 'boss' || f.kind === 'hidden')) this.sendTo(ps.playerId, this._poolMessage());
     return OK;
   }
 
@@ -161,6 +162,7 @@ export class MatchWatch {
     if (!f) return;
     this.watchers.set(ps.playerId, f.fieldId);
     this.sendTo(ps.playerId, this._startMsg(f, ps.playerId, { watch: !f.players.includes(ps.playerId) }));
+    if (this.bossPool && (f.kind === 'boss' || f.kind === 'hidden')) this.sendTo(ps.playerId, this._poolMessage());
   }
 
   _defaultWatch() {
@@ -227,8 +229,9 @@ export class MatchWatch {
     if (f) {
       let meta;
       try { meta = f.battle.fieldMeta(); } catch (e) { this.reportError('fieldMeta', e); return; }
-      this.sendTo(playerId, { t: 'm.field', ...meta, fieldId: f.fieldId, kind: f.kind, live: !!f.live });
-      try { this.sendTo(playerId, snapFrame(f.fieldId, f.battle.snapshot())); } catch (e) { this.reportError('snapshot', e); }
+      const battleId = streamBattleId(this, f);
+      this.sendTo(playerId, { t: 'm.field', ...meta, fieldId: f.fieldId, battleId, round: this.round, kind: f.kind, live: !!f.live });
+      try { this.sendTo(playerId, snapFrame(f.fieldId, f.battle.snapshot(), battleId)); } catch (e) { this.reportError('snapshot', e); }
       return;
     }
     if (typeof fieldId === 'string' && fieldId.startsWith('n:')) {

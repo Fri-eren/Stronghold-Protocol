@@ -19,20 +19,20 @@
 // never touches the highlighted band or the buttons.
 
 import { useEffect, useMemo, useRef, useState } from '../../vendor/hooks.module.js';
-import { html, Button, Icon, MicroLabel, useTicker, secondsLeft } from '../ui/components.js';
-import { useGameData, BandIcon, RichText, PlayerAvatar, LpTower, Sprite } from '../ui/gameComponents.js';
+import { html, Button, Icon, MicroLabel, Modal, useTicker, secondsLeft } from '../ui/components.js';
+import { useGameData, BandIcon, RichText, PlayerAvatar, LpTower } from '../ui/gameComponents.js';
 import { StepHeader, ExitModal } from '../ui/matchChrome.js';
-import { MatchInfoDialog, matchInfoModel } from '../ui/matchInfo.js';
+// package (对局动画): the 「请选择策略」 band each time a pick becomes the player's (ui/matchIntro.js TurnBanner)
+import { TurnBanner } from '../ui/matchIntro.js';
 import { actions, act } from '../ui/gameActions.js';
 import { normalizeDraft, sortedPlayers } from '../ui/gameLogic.js';
 import { useStore } from '../store.js';
 import { data } from '../data.js';
 import { audio } from '../audio.js';
-import { TurnBanner } from '../ui/turnBanner.js';
-import { bootArtReady } from '../ui/protocolBoot.js';
-import { reducedMotion } from '../ui/device.js';
 import { modeOffBonds, bandOffBonds, bandOffLine } from '../ui/gameLogic.js';
 import { t, tParts, tName } from '../../../shared/i18n.js';
+import { AlliancePlayers, AllianceInfo } from './allianceOpening.js';
+import { openingArt } from './soloOpening.js';
 
 const cx = (...p) => p.flat().filter(Boolean).join(' ');
 
@@ -143,10 +143,10 @@ export function draftTip({ timed, turnSeconds = null, autoName = null, selected 
  * @param {any} pub m.public
  * @returns {{ deadline: number, total: number|null } | null}
  */
-export function draftClock(pub) {
-  const d = pub && typeof pub.draft === 'object' ? pub.draft : null;
+export function draftClock(pub, draft = null) {
+  const d = draft || (pub && typeof pub.draft === 'object' ? pub.draft : null);
   if (!d || d.untimed) return null;
-  const deadline = Number(pub.deadline) > 0 ? Number(pub.deadline) : Number(d.turnDeadline) || 0;
+  const deadline = Number(d.turnDeadline) > 0 ? Number(d.turnDeadline) : Number(pub.deadline) || 0;
   if (!(deadline > 0)) return null;
   return { deadline, total: Number(d.turnSeconds) > 0 ? Number(d.turnSeconds) : null };
 }
@@ -174,22 +174,39 @@ export function BandDraftScreen() {
   const roomSolo = useStore((s) => s.room?.mode === 'solo');
   const gd = useGameData();
   const [sel, setSel] = useState(null);
+  const [detailOpen, setDetailOpen] = useState(false);
   const [busy, setBusy] = useState(null);
   const [exit, setExit] = useState(false);
   const [skipped, setSkipped] = useState(false);
   const [infoOpen, setInfoOpen] = useState(false);
+  const [banner, setBanner] = useState(null);
 
   const mode = gd.config?.modes?.[pub?.modeId];
-  const offBonds = modeOffBonds(mode); // the bonds this mode never activates (标准: 10 of 23)
+  const offBonds = modeOffBonds(mode, gd.config);
   const solo = roomSolo || mode?.type === 'SINGLE' || String(pub?.modeId || '').includes('single');
   const bands = useMemo(() => allowedBands(gd.list('bands'), mode?.type || (solo ? 'SINGLE' : 'MULTI')), [gd.ready, mode?.type, solo, data.locale()]);
   const players = sortedPlayers(pub);
-  const draft = normalizeDraft(pub?.draft, players);
-  const myPick = draft.picks.get(myId) || priv?.bandId || null;
-  const myTurn = !myPick && (solo || draft.turnPid === myId);
-  const skipsLeft = draft.skipsLeft.has(myId) ? draft.skipsLeft.get(myId) : (skipped ? 0 : 1);
-  const canSkip = !solo && myTurn && skipsLeft > 0 && draft.order.filter((pid) => !draft.picks.has(pid)).length > 1;
+  const ownDraft = normalizeDraft(pub?.draft, players, myId);
+  const groups = ownDraft.groups || [];
+  const [viewGroupId, setViewGroupId] = useState(null);
+  const ownGroupId = ownDraft.groupId;
+  const viewed = groups.length > 1 && viewGroupId != null ? groups.find((g) => g.id === viewGroupId) : null;
+  const readOnly = !!viewed && viewed.id !== ownGroupId;
+  // A group page is read-only: choosing is only ever for one's own fixed group (the server enforces the same).
+  const draft = readOnly ? normalizeDraft({ ...pub?.draft, groups: [viewed] }, players, myId) : ownDraft;
+  const myPick = ownDraft.picks.get(myId) || priv?.bandId || null;
+  const myTurn = !readOnly && !myPick && (solo || ownDraft.turnPid === myId);
+  const skipsLeft = ownDraft.skipsLeft.has(myId) ? ownDraft.skipsLeft.get(myId) : (skipped ? 0 : 1);
+  const canSkip = !solo && !readOnly && myTurn && skipsLeft > 0 && ownDraft.order.filter((pid) => !ownDraft.picks.has(pid)).length > 1;
   const taken = solo ? new Map() : teammateBands(draft.picks, myId);
+  // AI 指定策略 (room.setBotBand): a strategy held for an AI seat counts as taken for everybody else until that seat
+  // picks it (m.public draft.reserved, bandId → the AI seat's playerId)
+  const reserved = solo ? {} : (pub?.draft?.reserved || {});
+  for (const [bid, pid] of Object.entries(reserved)) {
+    if (pid === myId || taken.has(bid)) continue;
+    const p = players.find((x) => x.playerId === pid);
+    taken.set(bid, [p || { playerId: pid, name: 'AI' }]);
+  }
   const pickers = new Map(); // bandId → players
   for (const [pid, bid] of draft.picks) {
     const p = players.find((x) => x.playerId === pid);
@@ -205,29 +222,28 @@ export function BandDraftScreen() {
     const next = draftSelection(sel, { bands, taken, myPick, myTurn, defaultId });
     if (next !== sel) setSel(next);
   }, [bands.length, myPick, myTurn, takenKey]);
-  // "your turn" cue: the sound, and the event's 请选择策略 band (ui/turnBanner.js) once its art is in
-  const [turnBanner, setTurnBanner] = useState(0);
-  useEffect(() => {
-    if (!myTurn || solo) return;
-    audio.sfx('yourTurn');
-    if (bootArtReady() && !reducedMotion()) setTurnBanner((n) => n + 1);
-  }, [myTurn]);
+  // "your turn" cue
+  useEffect(() => { if (myTurn && !solo) audio.sfx('yourTurn'); }, [myTurn]);
+  useEffect(() => { if (myTurn) setBanner(`${draft.turnPid || 'self'}|${Date.now()}`); }, [myTurn]);
   // the 本局信息 dialog never outlives the turn it was opened in: a turn change (a pick, a skip, a turn that ran out, an
   // AI pick) or my pick closes it, so whoever's turn begins sees the draft
   const turnKey = `${draft.turnPid || ''}|${myPick || ''}`;
   useEffect(() => { setInfoOpen(false); }, [turnKey]);
+  // A new draft / my own turn returns the viewer to its own group; browsing another group never outlives the stage.
+  useEffect(() => { setViewGroupId(null); }, [pub?.draft?.id]);
+  useEffect(() => { if (myTurn) setViewGroupId(null); }, [myTurn]);
 
   // one countdown (user playtest #4 item 4): the current turn's — m.public.deadline, the same clock as the picker's row
-  const clock = solo ? null : draftClock(pub);
+  const clock = solo ? null : draftClock(pub, draft);
   // the highlighted band is what a turn that runs out takes (Match.timeoutBand): report every change before my pick
   const timed = !solo && !!pub?.draft && !pub.draft.untimed;
   const focusSent = useRef(null);
   useEffect(() => {
     // (a spectator seat — community report #26 — is in no draft order: it never reports)
-    if (!timed || myPick || !sel || focusSent.current === sel || !draft.order.includes(myId)) return;
+    if (!timed || readOnly || myPick || !sel || focusSent.current === sel || !ownDraft.order.includes(myId)) return;
     focusSent.current = sel;
     act('g.bandFocus', { bandId: sel }, { sfx: false, quiet: true });
-  }, [sel, timed, myPick]);
+  }, [sel, timed, myPick, readOnly]);
 
   // what a timeout gives me: the highlighted band while free, else the default (never 队友已选 — match/phases.js timeoutBand)
   const autoId = autoPickBand(sel, { bands, taken, myPick, defaultId });
@@ -251,63 +267,63 @@ export function BandDraftScreen() {
   useTicker(clock ? 250 : 0);
   // the picker's row shows the step header's number (both read the one turn deadline)
   const turnSecs = clock ? secondsLeft(clock.deadline) : null;
-  const turnLen = Number(pub?.draft?.turnSeconds) > 0 ? Math.round(pub.draft.turnSeconds) : null;
+  const turnLen = Number(draft.turnSeconds) > 0 ? Math.round(draft.turnSeconds) : null;
   // 本局信息: the briefing's blocks (built only while the dialog is open) and the draft's state under it
-  const info = infoOpen ? matchInfoModel(pub, { bonds: gd.list('bonds'), chess: gd.chess, mode, priv, diyData: { chess: data.get('chess'), backups: data.get('backups') } }) : null;
   const infoStatus = infoOpen ? draftInfoStatus({ myPick, pickName: myPick ? gd.band(myPick)?.name : null, myTurn, turnName, secs: turnSecs,
     waiting: !solo && !draft.done }) : null;
 
-  return html`<div class="screen draft">
-    <div class="brief__bg" aria-hidden="true"></div>
-    <${StepHeader} step=${2} of=${2} title=${t('选择策略')} micro="STRATEGY // BAND CHECK" pub=${clock ? { ...pub, deadline: clock.deadline } : { ...pub, deadline: 0 }}
-      total=${clock ? clock.total : null} onExit=${() => setExit(true)} />
-    <main class="draft__main">
-      <aside class="draft-order">
+  return html`<div class=${cx('screen draft solo-opening solo-opening--step2 alliance-opening', detailOpen && 'has-band-detail')} style=${openingArt(gd.m)}>
+    <${StepHeader} step=${2} of=${3} title=${t('选择策略')} micro="STRATEGY // BAND CHECK" pub=${clock ? { ...pub, deadline: clock.deadline } : { ...pub, deadline: 0 }}
+      total=${clock ? clock.total : null} onExit=${() => setExit(true)}
+      extra=${html`<${Button} variant="secondary" icon="search" onClick=${() => setInfoOpen(true)}>${t('本局信息')}<//>`}
+      status=${html`<div class="alliance-turn-block"><span class="alliance-turn">${myTurn ? t('请选择策略') : myPick ? t('已选择') : t('等待轮到你')}</span>
+        ${!solo ? html`<${Button} variant="secondary" icon="chevrons" disabled=${!canSkip || !!busy} loading=${busy === 'skip'} onClick=${skip}
+          title=${skipsLeft > 0 ? t('跳过本轮，稍后再选') : t('跳过次数已用完')}>${t('跳过')}<//>` : null}</div>`} />
+    <main class="draft__main solo-opening__draft">
+      <aside class="draft-order brackets">
         <h3 class="brief-h"><span>${solo ? t('独立模拟') : t('决策顺序')}</span><${MicroLabel}>${solo ? 'FREE PICK' : 'RANDOM ORDER'}</${MicroLabel}></h3>
-        ${(solo ? players.filter((p) => p.playerId === myId) : draft.order.map((pid) => players.find((p) => p.playerId === pid)).filter(Boolean)).map((p, i) => {
-          const picked = draft.picks.get(p.playerId) || (p.playerId === myId ? myPick : p.bandId) || null;
-          const cur = !picked && (solo || draft.turnPid === p.playerId);
-          const pband = picked ? gd.band(picked) : null;
-          return html`<div key=${p.playerId} class=${cx('dorder', cur && 'is-cur', picked && 'is-done', p.playerId === myId && 'is-self')}>
-            ${!solo ? html`<span class="dorder__idx num">${i + 1}</span>` : null}
-            <${PlayerAvatar} player=${p} self=${p.playerId === myId} />
-            <div class="dorder__text">
-              <b class="dorder__name">${p.name || t('博士')}${p.isBot ? html`<span class="dorder__ai">AI</span>` : null}</b>
-              <span class="dorder__state">${picked ? html`<span class="t-mint">${pband?.name || t('已选择')}</span>`
-                : cur ? html`<span class="t-gold"><${Icon} name="hourglass" />${t('决策中')}${turnSecs != null ? html`<b class="num dorder__secs">${turnSecs}s</b>` : null}</span>`
-                : html`<span class="t-dim"><${Icon} name="dots" />${t('等待中')}</span>`}</span>
-            </div>
-            <span class="dorder__box">
-              ${picked ? html`<${BandIcon} bandId=${picked} size="sm" /><span class="dorder__check"><${Icon} name="check" /></span>`
-                : cur && p.playerId === myId ? html`<${Sprite} k="bandChoose/youturn_finger" class="dorder__finger" fallback=${html`<${Icon} name="chevronLeft" />`} />`
-                : null}
-            </span>
-          </div>`;
-        })}
+        ${groups.length > 1 ? html`<div class="draft-groups" role="tablist" aria-label=${t('卡池组')}>
+          ${groups.map((g, i) => {
+            const label = String.fromCharCode(65 + i);
+            const picked = Object.keys(g.picks || {}).length;
+            const active = (viewed ? viewed.id : ownGroupId) === g.id;
+            return html`<button key=${g.id} type="button" role="tab" aria-selected=${active ? 'true' : 'false'}
+              class=${cx('draft-groups__tab', `draft-groups__tab--${i % 5}`, active && 'is-on', g.id === ownGroupId && 'is-mine')}
+              title=${g.id === ownGroupId ? t('我的卡池组 {g}', { g: label }) : t('查看卡池组 {g}', { g: label })}
+              onClick=${() => setViewGroupId(g.id === ownGroupId ? null : g.id)}>
+              <b>${label}</b><span>${picked}/${g.order.length}</span>
+            </button>`;
+          })}
+        </div>` : null}
+        ${readOnly ? html`<p class="draft-groups__note" role="note"><${Icon} name="eye" />${t('只读：其他组的轮选不影响本组')}</p>` : null}
+        <${AlliancePlayers} players=${(solo ? players.filter(p => p.playerId === myId) : draft.order.map(pid => players.find(p => p.playerId === pid)).filter(Boolean))} myId=${myId} draft=${draft} />
         <${Button} variant="secondary" icon="search" block=${true} class="draft-order__info" data-testid="match-info-open"
           aria-haspopup="dialog" onClick=${() => setInfoOpen(true)}>${t('查看禁用盟约与干员')}<//>
         ${!solo ? html`<p class="draft-order__tip" data-testid="draft-tip">${draftTip({ timed, turnSeconds: turnLen, autoName: myPick ? null : autoName, selected: autoId === sel })}</p>` : null}
       </aside>
 
       <section class="draft-grid" role="listbox" aria-label=${t('策略')}>
-        ${bands.map((b) => {
+        ${[1, 2].map(type => html`
+          ${bands.some(b => (b.bandType || 1) === type) ? html`<h2 class="alliance-strategy-heading" role="presentation">${type === 1 ? t('泛用型策略') : t('盟约型策略')}</h2>` : null}
+          ${bands.filter(b => (b.bandType || 1) === type).map((b) => {
           const who = pickers.get(b.bandId) || [];
           const isTaken = taken.has(b.bandId);
           const offNames = bandOffBonds(b, offBonds).map((id) => gd.bond(id)?.name || id); // 本局禁用 (still selectable)
           return html`<button key=${b.bandId} type="button" role="option" aria-selected=${sel === b.bandId ? 'true' : 'false'} data-band=${b.bandId}
               aria-disabled=${isTaken ? 'true' : 'false'} title=${isTaken ? t('队友已选') : offNames.length ? bandOffLine(offNames) : undefined}
-              class=${cx('dband', sel === b.bandId && 'is-sel', myPick === b.bandId && 'is-mine', isTaken && 'is-taken', offNames.length && 'is-off')} onClick=${() => { setSel(b.bandId); audio.sfx('tab', { volume: 0.5 }); }}>
+              class=${cx('dband solo-band', detailOpen && sel === b.bandId && 'is-selected', sel === b.bandId && 'is-sel', myPick === b.bandId && 'is-mine', isTaken && 'is-taken', offNames.length && 'is-off')} onClick=${() => { setDetailOpen(!detailOpen || sel !== b.bandId); setSel(b.bandId); audio.sfx('tab', { volume: 0.5 }); }}>
             <${BandIcon} bandId=${b.bandId} size="lg" />
             <span class="dband__name">${b.name}</span>
             <span class="dband__lp num"><i></i>${b.totalHp}</span>
             <${BandOffTag} names=${offNames} />
             ${who.length ? html`<span class="dband__who">${who.slice(0, 4).map((p) => html`<${PlayerAvatar} key=${p.playerId} player=${p} size="sm" />`)}</span>` : null}
-            ${isTaken ? html`<span class="dband__taken">${t('队友已选')}</span>` : null}
+            ${reserved[b.bandId] && reserved[b.bandId] !== myId ? html`<span class="dband__taken is-ai">${t('AI 指定')}</span>`
+              : isTaken ? html`<span class="dband__taken">${t('队友已选')}</span>` : null}
           </button>`;
-        })}
+        })}`)}
       </section>
 
-      <aside class="draft-detail brackets">
+      <aside class="draft-detail solo-band-detail">
         ${band ? html`
           <div class="draft-detail__art">
             <${BandIcon} bandId=${band.bandId} size="xl" />
@@ -325,18 +341,19 @@ export function BandDraftScreen() {
             : selTaken ? html`<p class="draft-detail__status draft-detail__status--taken"><${Icon} name="close" />${t('队友已选，请选择其他策略')}</p>`
             : !myTurn ? html`<p class="draft-detail__status"><${Icon} name="hourglass" />${turnName ? t('{turnName} 正在决策…', { turnName }) : t('等待轮到你')}</p>` : null}
           <div class="draft-detail__btns">
-            ${!solo ? html`<${Button} variant="secondary" size="lg" icon="chevrons" disabled=${!canSkip} loading=${busy === 'skip'} onClick=${skip}
-              title=${skipsLeft > 0 ? t('跳过本轮，稍后再选') : t('跳过次数已用完')}>${t('跳过')}${skipsLeft > 0 ? '' : t('（已用）')}<//>` : null}
             <${Button} variant="primary" size="lg" icon="check" disabled=${!myTurn || !band || selTaken} loading=${busy === 'pick'} onClick=${confirm}>${selTaken ? t('队友已选') : t('确认选择')}<//>
           </div>
         </div>
       </aside>
     </main>
+    ${banner ? html`<${TurnBanner} key=${banner} text=${t('请选择策略')} onDone=${() => setBanner(null)} />` : null}
     <${ExitModal} open=${exit} onClose=${() => setExit(false)} solo=${solo} />
-    <${MatchInfoDialog} open=${infoOpen} onClose=${() => setInfoOpen(false)} model=${info}
-      status=${infoStatus ? html`<span class=${cx('minfo-dlg__turn', `is-${infoStatus.tone}`)}>
+    <${Modal} open=${infoOpen} onClose=${() => setInfoOpen(false)} title=${t('本局信息')} width="1100px" class="solo-info-modal" utility=${true}>
+      ${infoStatus ? html`<span class=${cx('minfo-dlg__turn', `is-${infoStatus.tone}`)}>
         <${Icon} name=${infoStatus.tone === 'mint' ? 'check' : 'hourglass'} />${infoStatus.text}${infoStatus.secs != null ? html`<b class="num">${infoStatus.secs}s</b>` : null}
-      </span>` : null} />
-    ${turnBanner ? html`<${TurnBanner} key=${turnBanner} onDone=${() => setTurnBanner(0)} />` : null}
+      </span>` : null}
+      ${infoOpen ? html`<${AllianceInfo} pub=${pub} priv=${priv} gd=${gd} />` : null}
+    <//>
   </div>`;
 }
+

@@ -44,6 +44,7 @@ import { KITTED_CHARS } from '../../sim/content/kits/index.js';
 import { checkDiyPicks } from '../../../shared/protocol.js';
 import { diyRecord, diySlot, diyTokenOwner } from '../../../shared/diy.js';
 import { atPotential } from '../../../shared/potential.js';
+import { operatorBondBanned } from '../../../shared/bondBans.js';
 
 const posIntOr = (v, d) => (Number.isInteger(v) && v > 0 ? v : d);
 const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
@@ -199,7 +200,8 @@ export class PlayerDiy {
       const slot = diySlot(slotId, gd.raw);
       if (!rec || !slot) continue;
       const bonds = Array.isArray(rec.bonds) ? rec.bonds : [];
-      if (bonds.length > 0 && bonds.every((b) => off.has(b))) { banned.push(slotId); continue; }
+      // shared/bondBans.js: "all bonds off" for 第一、二期, the official 第三期 "core first" rule for 规程.
+      if (operatorBondBanned(bonds, off, gd.bondBanRule, (b) => !!gd.bond(b)?.isCore)) { banned.push(slotId); continue; }
       const cap = gd.poolCopies(slotId);
       if (!(cap > 0)) continue;
       stock.entries.set(slotId, { cap, left: cap, tier: gd.tierOf(slotId), shopLevel: slot.shopLevel });
@@ -209,7 +211,7 @@ export class PlayerDiy {
 
   /** The copy accounting of base chess `baseId` for this player: its own stock for a slotted DIY slot, else the shared pool. */
   poolOf(baseId) {
-    return this.diyStock && this.diyStock.has(baseId) ? this.diyStock : this.m.pool;
+    return this.diyStock && this.diyStock.has(baseId) ? this.diyStock : this.pool;
   }
 
   /**

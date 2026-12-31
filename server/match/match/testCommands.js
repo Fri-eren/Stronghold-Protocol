@@ -1,5 +1,5 @@
 // server/match/match/testCommands.js — Match methods: g.test, the host's test-mode commands
-// (DESIGN §34.8 phase 2). Installed on Match.prototype by server/match/Match.js.
+// (DESIGN §54.8 phase 2). Installed on Match.prototype by server/match/Match.js.
 //
 // Every command calls a primitive the real match already uses (addFunds, acquireChess,
 // acquireItem, addLayers, pickBand, startRound, levelUp, addBounty, pickCard,
@@ -36,7 +36,8 @@
 //     fire at once). Turning them on re-arms the original duration, not the leftover.
 //   * Rate: 8 attempted commands of one type per 10s of scheduler time, counted before the
 //     audit. Guests (NOT_HOST) and spectators (SPECTATOR) share that bucket. TEST_FORBIDDEN
-//     does not. An oversized id or string is refused before it is traced (BAD_TARGET or
+//     does not. The host of an ordinary match with the console enabled skips this bucket.
+//     An oversized id or string is refused before it is traced (BAD_TARGET or
 //     BAD_MSG, never clamped). The audit keeps the parsed args, or { rejected: true } when
 //     the shape itself was refused.
 //   * bond count sets the ordinary extra-member bonus (0..99), allowing activation without
@@ -56,16 +57,21 @@ export class MatchTestCommands {
    * @param {{ cmd?: string, args?: object }} msg
    */
   applyTestCommand(ps, msg) {
-    if (this.test !== true) return fail(ERR.TEST_FORBIDDEN);
+    // A test match always allows these; an ordinary match allows them for the host while the room's developer console
+    // is enabled (Match.devCommands, SP_DEV_COMMANDS=0 disables it for a public server).
+    if (this.test !== true && !this.devCommands) return fail(ERR.TEST_FORBIDDEN);
     if (!ps) return fail(ERR.NOT_HOST);
     // [ASSUMED] Every seat shares one bucket per command, including a guest or a spectator.
     // The stamp happens before the refusal audit so those attempts consume a slot.
     const cmd = isTestCommand(msg?.cmd) ? msg.cmd : 'invalid';
-    if (!this._testRateAllows(cmd)) {
-      this._testAudit(ps, cmd, { rejected: true }, ERR.RATE);
-      return fail(ERR.RATE);
+    const unlimitedHost = this.consoleEnabled && !this.test && !ps.spectator && ps.playerId === this.hostId;
+    if (!unlimitedHost) {
+      if (!this._testRateAllows(cmd)) {
+        this._testAudit(ps, cmd, { rejected: true }, ERR.RATE);
+        return fail(ERR.RATE);
+      }
+      this._testStamp(cmd);
     }
-    this._testStamp(cmd);
     if (ps.spectator) {
       this._testAudit(ps, cmd, { rejected: true }, ERR.SPECTATOR);
       return fail(ERR.SPECTATOR);

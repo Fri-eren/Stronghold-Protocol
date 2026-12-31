@@ -34,8 +34,6 @@ function* walk(v) {
   yield* walk(v.props?.children);
 }
 const hasClass = (v, c) => typeof v?.props?.class === 'string' && v.props.class.split(/\s+/).includes(c);
-const iced = (card) => hasClass(card, 'is-frozen') && [...walk(card)].some((n) => hasClass(n, 'scard__ice'));
-const bare = (card) => !hasClass(card, 'is-frozen') && ![...walk(card)].some((n) => hasClass(n, 'scard__ice'));
 
 /** A solo match in its first prep with 梓兰's strategy, level 4 shop, funds for a few refreshes. */
 function orchid(seed = 12) {
@@ -49,8 +47,14 @@ function orchid(seed = 12) {
 }
 
 describe('#354: the card the 猎头顾问 freezes shows its frost', () => {
-  test('the wire: the active refresh freezes one copied card and leaves the shop toggle off; the cards read their own slot', () => {
+  test('the active refresh freezes one copied card in every theme while the shop toggle stays off', (t) => {
     const { h, ps } = orchid();
+    t.after(() => h.m.dispose());
+    const originalDocument = globalThis.document;
+    t.after(() => {
+      if (originalDocument === undefined) delete globalThis.document;
+      else globalThis.document = originalDocument;
+    });
     assert.deepEqual(h.m.handle('p_0', { t: 'g.refresh' }), { ok: true });
     const priv = ps.privateView();
     assert.equal(priv.shop.frozen, false, 'the 冻结 toggle is off');
@@ -59,12 +63,19 @@ describe('#354: the card the 猎头顾问 freezes shows its frost', () => {
     assert.equal(frozen.length, 1, 'exactly one card is frozen');
     assert.equal(chess.filter((s) => s.id === frozen[0].id).length, 2, 'one of the two operators of the same name');
     // the bar's frame and the button follow the toggle (off), each card follows its own slot
-    for (const s of priv.shop.slots.filter(Boolean)) {
-      const props = { slot: s, idx: 0, priv, frozen: slotFrozen(s, priv.shop.frozen), onBuy() {}, onDetail() {} };
-      const card = s.kind === 'item' ? ItemCard(props) : ChessCard(props);
-      assert.equal(s.frozen ? iced(card) : bare(card), true, `${s.id}: ${s.frozen ? 'frost' : 'no frost'}`);
+    for (const [theme, marker] of [['initial', 'initial-card-frost'], ['closure', 'scard__ice'], ['ursus', 'scard__ice']]) {
+      globalThis.document = { documentElement: { dataset: { uiProfile: theme } } };
+      for (const s of priv.shop.slots.filter(Boolean)) {
+        const props = { slot: s, idx: 0, priv, frozen: slotFrozen(s, priv.shop.frozen), onBuy() {}, onDetail() {} };
+        const card = s.kind === 'item' ? ItemCard(props) : ChessCard(props);
+        const frozen = !!s.frozen;
+        const label = `${theme}: ${s.id}`;
+        const frost = [...walk(card)].find((node) => node.type?.name === 'FrozenCardArt');
+        assert.equal(hasClass(card, 'is-frozen'), frozen, `${label} card state`);
+        assert.equal(!!frost, frozen, `${label} frost component`);
+        if (frost) assert.ok([...walk(frost.type(frost.props))].some((node) => hasClass(node, marker)), `${label} frost artwork`);
+      }
     }
-    h.m.dispose();
   });
 
   test('the toggle still freezes every unsold card, and the helper reads the slot and the toggle', () => {

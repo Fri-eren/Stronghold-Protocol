@@ -5,6 +5,8 @@ import { makeBattle, enemyRec, checkInvariants } from '../helpers/battleHarness.
 import { KITTED_CHARS } from '../../server/sim/content/kits/index.js';
 import { diyPool } from '../../shared/diy.js';
 import { performAttack, effectiveProfile } from '../../server/sim/ai.js';
+import { DataSource } from '../../server/sim/simdata.js';
+import { getVersionData } from '../../server/data.js';
 const C = 'char_4231_clemnt';
 const data = Object.fromEntries(['chess', 'backups'].map((f) => [f, JSON.parse(readFileSync(new URL(`../../data/${f}.json`, import.meta.url)))]));
 const approx = (a, b, label = '') => assert.ok(Math.abs(a - b) < 1e-5 * Math.max(1, Math.abs(b)), `${label}: ${a} != ${b}`);
@@ -51,11 +53,28 @@ test('克莱门莎 is selectable with authored skills in both slots, every form 
       assert.equal(u.skill.id, `skchr_clemnt_${skill + 1}`);
       assert.deepEqual([u.profile.dmgType, u.profile.canHitFly, u.s.blockCnt, u.base.bat], ['phys', false, 2, 1.2]);
       assert.ok(u.def.bonds.includes('egirShip'));
-      assert.equal(u.skill.rule, skill ? 'ACTIVE_RANGE' : 'DEFAULT');
+      assert.equal(u.skill.rule, ['DEFAULT', 'ACTIVE_RANGE', 'SKILL_RANGE'][skill]);
       done(h);
     }
   }
 });
+
+for (const version of ['act3autochess@V3_1', 'act3autochess@V3_1_1']) {
+  test(`${version}: 与海为敌 starts on the third tile ahead while an enemy blocked outside the skill grid does not trigger it`, () => {
+    const h = makeBattle({ data: new DataSource(getVersionData(version), null), defs,
+      units: [{ chessId: 'chess_char_6_04_a', row: 10, col: 4, dir: 'RIGHT' }], autoFinish: false });
+    h.step();
+    const u = h.unit(1);
+    u.skill.gainSp(999, 'test');
+    const blocked = h.spawn('dummy', { pos: [10, 3.32] });
+    h.run(0.5);
+    assert.equal(blocked.blockedBy, u);
+    assert.equal(u.skill.activations, 0);
+    h.spawn('dummy', { pos: [10, 7] });
+    assert.ok(h.runUntil(() => u.skill.active, 1));
+    done(h);
+  });
+}
 
 test('生死定夺 checks current versus initial DEF for each physical hit; scales before DEF, never elemental damage', () => {
   for (const potential of [1, 3, 6]) {

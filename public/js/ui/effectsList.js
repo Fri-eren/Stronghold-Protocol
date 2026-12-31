@@ -43,9 +43,10 @@ export function effectDesc(e) {
   return desc;
 }
 
-/** @param {{ effects: any[] }} props */
-export function EffectsList({ effects }) {
-  const list = (Array.isArray(effects) ? effects : []).filter((e) => e && (e.name || e.desc));
+/** @param {{ effects: any[], hideBandId?: string|null }} props */
+export function EffectsList({ effects, hideBandId = null }) {
+  const list = (Array.isArray(effects) ? effects : []).filter(e => e && (e.name || e.desc)
+    && !(hideBandId && e.iconKind === 'band' && [e.id, e.iconId, typeof e.iconId === 'string' ? e.iconId.replace(/^icon_/, 'band_') : null].includes(hideBandId)));
   if (!list.length) return null;
   const m = data.get('assets');
   return html`<div class="effects" aria-label=${t('生效中的效果')}>

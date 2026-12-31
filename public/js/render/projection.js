@@ -38,6 +38,8 @@
 // 800×360: ×0.83): a 2D pan / zoom of the image (principal point and focal length), so the perspective and the
 // three.js camera stay the official ones.
 
+import { parsePenRect } from './pen.js';
+
 export const DEG = Math.PI / 180;
 
 /** Arknights' standard battle camera (see header). */
@@ -425,6 +427,49 @@ export function clearHud(cam, hud, keep, viewport) {
   return out.update();
 }
 
+/** 棋盘放大 (2026-10-29, 手机横屏): the official prep camera is a 40° wide-angle framed for a 16:9 screen, so on a wider
+ * and shorter phone viewport (19.5:9 ≈ 2.17) the prep band only reaches ~53 % of the height and ~47 % of the width — the
+ * sand around it takes the rest (community report: "手机的地图还是太小了"). Zoom the image about the centre of the space
+ * between the HUD bands until the band fills it, never cropping it and never past `cap`: the band's near / far edges are
+ * the same world lines clearHud keeps clear, so the HUD guarantee still holds (clearHud runs after this and only pans when
+ * the zoom left the band off-centre). On a 16:9 screen the band already fills the height, so nothing moves there.
+ * @param {Camera} cam
+ * @param {{ rect: {c0:number, c1:number}, near: number, zNear?: number, far: number, zFar?: number }} band
+ * @param {{ width: number, height: number }} viewport CSS px
+ * @param {{ top?: number, bottom?: number }|null} hud CSS px the HUD covers along the top / bottom edge
+ * @param {{ cap?: number, gap?: number, margin?: number }} [opts]
+ * @returns {Camera} `cam` itself when there is nothing to gain
+ */
+export function fillBoard(cam, band, viewport, hud, opts) {
+  if (!cam || !band || !band.rect || !hud || typeof hud !== 'object') return cam;
+  const o = opts && typeof opts === 'object' ? opts : {};
+  const W = Math.max(1, finite(viewport?.width, 1)), H = Math.max(1, finite(viewport?.height, 1));
+  const top = Math.max(0, finite(hud.top, 0)), bottom = H - Math.max(0, finite(hud.bottom, 0));
+  if (!(bottom - top > 16)) return cam;
+  const zNear = finite(band.zNear, 0), zFar = finite(band.zFar, 0);
+  const yNear = cam.project(cam.tx, finite(band.near, 0), zNear).y;
+  const yFar = cam.project(cam.tx, finite(band.far, 0), zFar).y;
+  if (!Number.isFinite(yNear) || !Number.isFinite(yFar) || !(yNear > yFar)) return cam;
+  const left = cam.project(finite(band.rect.c0, 0) - 0.5, finite(band.near, 0), zNear);
+  const right = cam.project(finite(band.rect.c1, 0) + 0.5, finite(band.near, 0), zNear);
+  const bandW = Math.abs(right.x - left.x), bandH = yNear - yFar;
+  if (!(bandW > 1) || !(bandH > 1)) return cam;
+  const gap = Math.max(0, finite(o.gap, HUD_GAP));
+  const margin = Math.max(0, finite(o.margin, gap));
+  const cap = Math.max(1, finite(o.cap, 1.5));
+  // the image zooms by z about (W/2, the band space's centre): f = camera focal scale, image x' = xc + z(x − xc)
+  const z = Math.min(cap, (bottom - top - 2 * gap) / bandH, (W - 2 * margin) / bandW);
+  // a 16:9 screen already fills that space: a sub-2 % gain leaves the exact official camera in place (byte-identical framing,
+  // which the desktop look and the golden framing tests rely on)
+  if (!(z > 1.02)) return cam;
+  const xc = W / 2, yc = (top + bottom) / 2;
+  const out = cam.clone();
+  out.scale = cam.scale * z;
+  out.cx = xc + z * (cam.cx - xc);
+  out.cy = yc + z * (cam.cy - yc);
+  return out.update();
+}
+
 const sameRect = (a, b) => !!a && !!b && a.r0 === b.r0 && a.r1 === b.r1 && a.c0 === b.c0 && a.c1 === b.c1;
 
 /**
@@ -438,12 +483,50 @@ const sameRect = (a, b) => !!a && !!b && a.r0 === b.r0 && a.r1 === b.r1 && a.c0 
  */
 export function presetCamera(kind, viewport, options) {
   const opts = options && typeof options === 'object' ? options : {};
-  let k = kind === 'hidden' ? 'boss' : kind;
+  return zoomCamera(presetCameraBase(kind, viewport, opts), opts.zoom);
+}
+
+/**
+ * 缩放大小 (设置 → 缩放大小 / settings.cameraZoom, 2026-10-29): scale the camera image by `k` about the board's centre (its
+ * look-at point), so 0.5 shows more of the field and 1.5 a bigger board with the HUD covering a little more of the edges.
+ * 0.5–1.5 is the slider's range (cameraZoomFactor: 50 = 1 = the official framing). The anchor keeps the board centred:
+ * the focal length is scale · dist, so scaling `scale` alone would zoom about the principal point instead.
+ * @param {Camera} cam
+ * @param {number} [k] image scale (1 = the preset's own camera)
+ * @returns {Camera} `cam` itself when `k` is 1, else a clone
+ */
+export function zoomCamera(cam, k) {
+  const f = finite(k, 1);
+  if (!cam || !(Math.abs(f - 1) > 1e-6) || f <= 0) return cam;
+  const p = cam.project(cam.tx, cam.ty, 0, { x: 0, y: 0, s: 0, depth: 0 });
+  const out = cam.clone();
+  out.scale = cam.scale * f;
+  out.cx = p.x + f * (cam.cx - p.x);
+  out.cy = p.y + f * (cam.cy - p.y);
+  return out.update();
+}
+
+/** One half of a shared battlefield, retaining the centre column in both views. */
+export function halfRect(rect, side) {
+  const mid = Math.floor((rect.c0 + rect.c1) / 2);
+  return side === 'R' ? { ...rect, c0: mid } : { ...rect, c1: mid };
+}
+
+/** The preset camera before 镜头距离 (presetCamera applies it to this one). */
+function presetCameraBase(kind, viewport, opts) {
+  let k = kind === 'hidden' ? 'boss' : kind === 'bossPen' ? 'pen' : kind;
   if (!CAMERA_PRESETS[k]) k = 'normal';
   let rect = opts.rect ? normRect(opts.rect) : null;
   // the Final Assault prep happens on the boss field: a 'prep' camera asked for the boss rows is the boss one
   if (k === 'prep' && rect && rect.r1 <= 6) k = 'bossPrep';
   const preset = CAMERA_PRESETS[k];
+  const cfg = opts.config && typeof opts.config === 'object' ? opts.config : null;
+  // Third-season preview tiles moved beside the right gates. The imported stages specify their rect,
+  // but no enemy camera override; the legacy default still points behind the top of the map.
+  const penRect = k === 'pen' && cfg
+    ? parsePenRect(kind === 'bossPen' ? cfg.boss_enemy_place_rect : cfg.previewPlacement === 'right' ? cfg.enemy_place_rect : null)
+    : null;
+  if (!rect && penRect) rect = penRect;
   const side = opts.side === 'R' ? 'R' : 'L';
   const W = Math.max(1, finite(viewport?.width, 1)), H = Math.max(1, finite(viewport?.height, 1));
   const knownRect = !rect || sameRect(rect, preset.rect) || (k === 'prep' && rect.r0 >= 6 && rect.r1 <= 12 && rect.c1 <= 10)
@@ -453,10 +536,23 @@ export function presetCamera(kind, viewport, options) {
   if (useOfficial) {
     const table = opts.half && preset.half ? preset.half : opts.shop === false && preset.officialNoShop ? preset.officialNoShop : preset.official;
     const key = table[side];
-    const cfg = opts.config && typeof opts.config === 'object' ? opts.config : null;
-    const param = (cfg && parseCameraParam(cfg[key])) || parseCameraParam(OFFICIAL_PARAMS[key]);
+    const configured = cfg && parseCameraParam(cfg[key]);
+    const param = configured || parseCameraParam(OFFICIAL_PARAMS[key]);
     const cam = officialCamera(param, { width: W, height: H }, opts);
-    return preset.keep && opts.hud ? clearHud(cam, opts.hud, preset.keep, { width: W, height: H }) : cam;
+    if (penRect && !configured) {
+      // Keep the official pen's lens and pitch, translating its framing to the actual preview region.
+      cam.tx += (penRect.c0 + penRect.c1 - preset.rect.c0 - preset.rect.c1) / 2;
+      cam.ty += (penRect.r0 + penRect.r1 - preset.rect.r0 - preset.rect.r1) / 2;
+      cam.update();
+    }
+    if (!preset.keep || !opts.hud) return cam;
+    const band = preset.keep;
+    const plan = opts.rect ? normRect(opts.rect) : preset.rect;
+    // 手机横屏: first grow the board into the space the HUD leaves (fillBoard), then let clearHud pan it into place
+    const wideShort = W / H > 16 / 9 + 1e-6;   // a phone in landscape; 16:9 and squarer screens keep the official frame
+    const filled = opts.fill === false || !wideShort ? cam
+      : fillBoard(cam, { rect: plan, near: band.near, zNear: band.zNear, far: band.far, zFar: band.zFar }, { width: W, height: H }, opts.hud, { cap: opts.fillCap });
+    return clearHud(filled, opts.hud, preset.keep, { width: W, height: H });
   }
   if (!rect) {
     rect = { ...preset.rect };
@@ -465,8 +561,7 @@ export function presetCamera(kind, viewport, options) {
   }
   if (k === 'prep') rect = { ...rect, r0: Math.min(rect.r0, 7) };
   if (opts.half && (k === 'boss' || k === 'unite')) {
-    const mid = Math.floor((rect.c0 + rect.c1) / 2);
-    rect = side === 'R' ? { ...rect, c0: mid } : { ...rect, c1: mid };
+    rect = halfRect(rect, side);
   }
   // a narrow rect (e.g. a solo boss half) keeps the normal optics; wide ones use the preset's wider lens
   const wide = rect.c1 - rect.c0 >= 14;

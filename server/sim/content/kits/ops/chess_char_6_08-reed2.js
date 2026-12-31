@@ -8,7 +8,7 @@ import { num, tbb, moduleBb, live, enemiesIn, onDefaultSkill, aura } from '../sh
 // 焰影苇草 chess_char_6_08 (咒愈师) — S3 生命火种; 灼痕; 映耀
 
 function reed2(bb, chess, def) {
-  const t0 = tbb(def, 0), t1 = tbb(def, 1), tb = def?.traitBb || {}, mod = moduleBb(chess);
+  const t0 = tbb(def, 0), t1 = tbb(def, 1), mod = moduleBb(chess);
   const isDef = onDefaultSkill(chess);
   const selfAtk = (() => { for (const k of Object.keys(bb)) if (!k.startsWith('talent@') && (k === 'atk' || k.endsWith('.atk'))) return num(bb[k]); return 0; })();
   const sProb = num(bb['talent@prob'], num(t0.prob)), dot = num(bb['talent@s3_atk_scale']);

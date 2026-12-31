@@ -8,6 +8,25 @@ import { unitInfo } from '../snapshot.js';
 import { fin } from './util.js';
 
 export class BattleDeploy {
+  /** Deploy the rightmost matching 规程 bench operator on a vacated tile. Counts remain those of the battle spec. */
+  deployReserve(owner, bonds, { removeOwner = false } = {}) {
+    if (!owner || owner.mem.thirdReserveReplaced) return null;
+    const candidates = this.allyUnits.filter(u => u.ownerId === owner.ownerId && u.bondReserve && u.deferDeploy
+      && bonds.some(id => u.def.bonds?.includes(id))).sort((a, b) => b.reserveSlot - a.reserveSlot || b.id - a.id);
+    const reserve = candidates[0];
+    if (!reserve) return null;
+    const removed = owner.removed;
+    owner.removed = true;
+    let deployed = false;
+    try { deployed = this._deploy(reserve, { tile: [owner.tileR, owner.tileC] }); }
+    finally { owner.removed = deployed && removeOwner ? true : removed; }
+    if (!deployed) return null;
+    reserve.deferDeploy = false;
+    reserve.bondReserve = false;
+    owner.mem.thirdReserveReplaced = true;
+    return reserve;
+  }
+
   /**
    * Deploy `u` on its home tile, or on `tile` ([r, c]: a one-off landing tile — the home stays the board tile; an
    * operator that left the field comes back on its body tile, restTile). `keepSp` = { sp, charges }
@@ -32,6 +51,7 @@ export class BattleDeploy {
     u.removed = false;
     u.hidden = false;
     u.body = null;
+    u.mem.thirdReserveReplaced = false;
     u.countdown = null; // a countdown summon's content starts its new life in the deploy hook (content/tokens.js startCountdown)
     u.downAtHome = false; // a new deployment: a later knock-out lies where it falls again (Battle._layBody)
     u.x = C0; u.y = R0; u.tileR = R0; u.tileC = C0;
@@ -214,7 +234,7 @@ export class BattleDeploy {
     if (occ && occ.alive && occ !== unit) return false;
     if (at && this.downOn(at[0], at[1], unit)) return false;
     const ps = this.getPlayer(unit.ownerId);
-    const cost = unit.base.cost;
+    const cost = unit.base.cost * unit.s.costMul;
     let paid = 0;
     if (!free) {
       if (!ps || ps.dp + 1e-9 < cost) return false;
@@ -239,7 +259,7 @@ export class BattleDeploy {
       if (this.time + 1e-9 < u.respawnAt) continue;
       // the DP first: an operator past its timer mostly waits for DP, and the tile checks scan every ally
       const ps = this.getPlayer(u.ownerId);
-      const cost = u.base.cost;
+      const cost = u.base.cost * u.s.costMul;
       if (!ps || ps.dp + 1e-9 < cost) continue;
       const [r, c] = this.restTile(u);
       const occ = this._occ[r * COLS + c];

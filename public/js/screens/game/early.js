@@ -1,8 +1,28 @@
 // public/js/screens/game/early.js — which events are replayed when a field is entered late.
 
 import { fxForm } from '../../../../shared/protocol.js';
+import { PHASE } from '../../../../shared/constants.js';
 
 export const STATE_EV = new Set(['spawn', 'die', 'deploy', 'status', 'skill']);
+
+const battleKind = {
+  [PHASE.COMBAT]: 'normal', [PHASE.UNITE]: 'unite',
+  [PHASE.FINAL_ASSAULT]: 'boss', [PHASE.HIDDEN_CORE]: 'hidden',
+};
+
+export const fieldFrameKey = (msg) => msg?.battleId || msg?.fieldId;
+
+export function fieldMatchesPhase(field, pub) {
+  if (!field?.fieldId || !pub) return false;
+  if (field.round != null && pub.round != null && field.round !== pub.round) return false;
+  const kind = battleKind[pub.phase];
+  if (kind) {
+    if (field.prep || (field.kind && field.kind !== kind)) return false;
+    const advertised = Array.isArray(pub.fields) ? pub.fields.find((f) => f?.fieldId === field.fieldId)?.battleId : null;
+    return !advertised || !field.battleId || advertised === field.battleId;
+  }
+  return pub.phase === PHASE.SETTLE ? !field.prep : !!field.prep;
+}
 
 /** Event tuples replayed when a field is entered late: the state-bearing kinds and the fx that change an enemy's model
  *  form (shared/protocol.js fxForm — the field meta's UnitInfo `form` predates them). */

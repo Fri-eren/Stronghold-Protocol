@@ -1,5 +1,6 @@
 // public/js/render/app/pixi.js — load PIXI and pixi-spine once (one module-level promise).
 
+import { resourceUrl } from '../../resourceUrl.js';
 import { installPixiNoEval } from './pixiNoEval.js';
 
 const VENDOR = { pixi: '/vendor/pixi.min.js', spine: '/vendor/pixi-spine.js' };
@@ -9,12 +10,29 @@ let pixiPromise = null;
 function loadScript(src) {
   return new Promise((resolve, reject) => {
     const s = document.createElement('script');
-    s.src = src;
+    s.src = resourceUrl(src);
     s.async = false;
     s.onload = () => resolve();
     s.onerror = () => reject(new Error(`failed to load ${src}`));
     document.head.appendChild(s);
   });
+}
+
+let prefetched = false;
+/**
+ * Warm the two classic-script URLs (prefetch, lowest priority) without executing them: entering a match then finds them
+ * in the HTTP cache. Called once, after the page has loaded / when a room is entered — never while the app itself boots.
+ */
+export function prefetchPixi() {
+  if (prefetched || typeof document === 'undefined') return;
+  prefetched = true;
+  for (const src of Object.values(VENDOR)) {
+    const link = document.createElement('link');
+    link.rel = 'prefetch';
+    link.as = 'script';
+    link.href = resourceUrl(src);
+    document.head.appendChild(link);
+  }
 }
 
 /** Make sure PIXI and PIXI.spine exist (classic scripts; loaded once). */
@@ -31,4 +49,13 @@ export function ensurePixi() {
     pixiPromise.catch(() => { pixiPromise = null; });
   }
   return pixiPromise;
+}
+
+/** Pixi 7 retains extension objects across loss, but WebGL disables the extensions. */
+export function restorePixiExtensions(renderer) {
+  const canvas = renderer.view;
+  const restore = () => renderer.context.getExtensions();
+  // Run before Pixi's bubble listener rebuilds GPU resources using extension enums.
+  canvas.addEventListener('webglcontextrestored', restore, true);
+  return () => canvas.removeEventListener('webglcontextrestored', restore, true);
 }

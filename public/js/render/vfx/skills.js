@@ -402,6 +402,11 @@ export function resolveSkill(idx, { info = null, rec = null, unitKey = null, ski
     const s = find(id);
     if (s) return { ...out, skillId: id, skill: s, via: 'record' };
   }
+  // The season chess record uses a token-style ID for the skill in the character prefab.
+  if (key === 'char_618_acrbot' && skillIdsOf(srec).includes('sktok_acrbot_1')) {
+    const skill = find('skchr_acrbot_1');
+    if (skill) return { ...out, skillId: 'skchr_acrbot_1', skill, via: 'record' };
+  }
   const m = /^char_\d+_(.+)$/.exec(key);
   if (!srec && m && Number.isInteger(index)) {   // the naming only stands in for a missing record (it could name another skill)
     const id = `skchr_${m[1]}_${index + 1}`;
@@ -636,10 +641,13 @@ export function skillPlan(idx, unitKey, skillId, opts = {}) {
   if (!skill) return plan;
   plan.kind = kindOf(opts.rec, skill.rootClass);
   let attach = [];
-  if (Number.isInteger(skill.mode)) {
-    plan.mode = skill.mode;
-    plan.modeName = unit?.modes?.[skill.mode]?.name ?? null;
-    attach = attachUses(unit?.modes?.[skill.mode]);
+  // The ActiveBuffAbility switches 暴躁铁皮 to Sk1. Older indexes omit its mode reference.
+  const mode = Number.isInteger(skill.mode) ? skill.mode
+    : unitKey === 'char_618_acrbot' && id === 'skchr_acrbot_1' ? unit?.modes?.findIndex(m => m.name === 'Sk1') : null;
+  if (Number.isInteger(mode) && mode >= 0) {
+    plan.mode = mode;
+    plan.modeName = unit?.modes?.[mode]?.name ?? null;
+    attach = attachUses(unit?.modes?.[mode]);
   }
   if (typeof skill.rootClass === 'string' && skill.rootClass) plan.rootClass = skill.rootClass;
   const projs = isObj(idx.projectiles) ? idx.projectiles : {};
@@ -1319,10 +1327,15 @@ export function chargeKeys(plan) {
  *               client creates it on the ability's target, the index writes it as a start row); else on the view
  *               `extra.id` names (the fx's point without one)
  *   hold        how long a looping reached effect stays: a blackboard key of our skill record (seconds), 'fx' — the
- *               fx's own `duration` / `dur` / `hold` (the kit's area or lock time) —, else `holdS`
+ *               fx's own `duration` / `dur` / `hold` (the kit's area or lock time) —, 'lock' — a lock mark's: on the
+ *               enemy, at its last spot once it is gone, until its shell lands (SkillFx._lockOn) —, else `holdS`
  *   cover       fx kinds of the same owner at that tile that the reached effect draws (skipped while it plays)
  *   during      only while the skill lasts (SkillFx._lasts: on, its activation frame, COVER_AFTER_S after its end, or a
  *               binding of its owner still held — a lasting area's strikes); another fx of that kind is the kit's own
+ *   after       that window for this binding, in battle seconds (default COVER_AFTER_S): an instant skill whose kit keeps
+ *               landing hits long after the 0 (蕾缪安 S3's shells, 10 s) keeps its official look for that long
+ *   loaded      the prefab has to be compiled already, not merely listed: an instant fx (a blast) bound to a prefab
+ *               still loading would show its damage and no look, so the procedural one stays until it is there
  * or, instead of a projectile (history §32.14.43):
  *   attack      the node of the plan attack the fx stands for: its cast / range rows play on the owner at the fx, its hit
  *               groups and aims on the damage the fx's frame deals after it (SkillFx kit hits)
@@ -1369,13 +1382,20 @@ export const FX_BINDINGS = Object.freeze({
   // 焰影苇草 S2 (a 'strike' from a fireball's carrier every cooldown: id = the enemy, src = the carrier): the fireball
   // projectile_chr_reed2_fire's hit reed2_skill_02_hit on the enemy
   skchr_reed2_2: Object.freeze({ strike: binding({ owner: 'skill', projectile: 'projectile_chr_reed2_fire', holdS: 2, during: true }) }),
-  // 蕾缪安 S3: a 'lock' (id = the enemy, src = her, hold) is the aim projectile on it (projectile_chr_lemuen_s3_aim: its
-  // main lemuen_skill_03_crosshair_range and lemuen_skill_03_crosshair_02), held for the lock [ASSUMED 1.5 s without
-  // one]; a 'bombard' (id = her, its point) is projectile_chr_lemuen_s3_attack's reached lemuen_skill_03_hit_01. The
-  // falling shell ('bombardShell': the attack projectile's flight, not flown here) stays procedural
+  // 蕾缪安 S3: a 'lock' (id = the enemy, src = her) is the aim projectile on it (projectile_chr_lemuen_s3_aim: its
+  // main lemuen_skill_03_crosshair_range and lemuen_skill_03_crosshair_02), held as the lock mark is (hold 'lock': on
+  // the enemy, at its last spot once it is gone — the shell still falls there —, until that shell's 'bombard'; the
+  // fx's `hold` is a flag: read as a duration of 1 s, the crosshair went before its shell); a 'bombard' (id = her, its
+  // point) is projectile_chr_lemuen_s3_attack's reached lemuen_skill_03_hit_01. The falling shell ('bombardShell': the
+  // attack projectile's flight, not flown here) stays procedural. The bombard's `after` is the kit's own shell window
+  // (10 s, server/sim/content/kits/ops/chess_char_6_01-lemuen.js): the shells go on landing 0.3 s apart long after the
+  // skill ended (1.5 s with 5 locks, 9.9 s with 33), and COVER_AFTER_S (1 s) left the last ones exploding in the kit's
+  // own look instead of the official one — the same S3 drew two different blasts. `loaded`: the shell's blast is an
+  // instant, so the prefab has to be there — a placeholder still loading drew nothing while the damage number went up
+  // (the kit's own blast stays until it is)
   skchr_lemuen_3: Object.freeze({
-    lock: binding({ owner: 'src', keys: ['lemuen_skill_03_crosshair_range', 'lemuen_skill_03_crosshair_02'], hold: 'fx', holdS: 1.5, during: true }),
-    bombard: binding({ owner: 'id', projectile: 'projectile_chr_lemuen_s3_attack', at: 'point', holdS: 2, during: true }),
+    lock: binding({ owner: 'src', keys: ['lemuen_skill_03_crosshair_range', 'lemuen_skill_03_crosshair_02'], hold: 'lock', during: true }),
+    bombard: binding({ owner: 'id', projectile: 'projectile_chr_lemuen_s3_attack', at: 'point', holdS: 2, during: true, after: 10, loaded: true }),
   }),
   // 泡泡 S2 (chess_char_2_08-bubble.js): she makes no attack; every damage instance she takes strikes back at its source
   // ('counter': id = her, target = the attacker). The client's bubble_s_2 does it at ON_TAKE_DAMAGE — DamageViaAttr and
@@ -1415,6 +1435,50 @@ export const FX_BINDINGS = Object.freeze({
     zone: binding({ owner: 'id', keys: ['sleach_skill_03_flag_01', 'sleach_skill_03_range_loop_01', 'sleach_skill_03_range_loop_02'], at: 'point', hold: 'fx', holdS: 10, during: true, cover: ['zone'] }),
     aoe: binding({ owner: 'id', keys: ['sleach_skill_03_range_start_01', 'sleach_skill_03_range_start_02'], at: 'point', holdS: 7.5, during: true }),
   }),
+  // 塔露拉（char_4247_oxi, op-oxi.js）: S1 / S2 burst on the tile her wave reached ('aoe' at 'point', during the skill);
+  // S3 簇火 fires her own projectile_chr_oxi_s_3_heatwave along the kit's lane ('flight': the flying effect
+  // oxi_skill_03_trail_01 is stepped by SkillFx._flightBinding, so the bolt really travels instead of a row of stills)
+  // and bursts where it lands ('aoe', oxi_skill_03_hit_01).
+  // The three hit prefabs are the index's `oneshot` rows (`UberEffectEmitter._hitEffects` / `_inputTargetEffects`):
+  // play them once at the point and let their own particles die — holding them for a fixed 1.2 / 1.6 s looped the
+  // 10 s authored burst and cut it off (the /sim fx is called once per hit, not as a state).
+  skchr_oxi_1: Object.freeze({ aoe: binding({ owner: 'id', keys: ['oxi_skill_01_hit_01'], at: 'point', oneshot: true, during: true }) }),
+  skchr_oxi_2: Object.freeze({ aoe: binding({ owner: 'id', keys: ['oxi_skill_02_hit_01'], at: 'point', oneshot: true, during: true }) }),
+  skchr_oxi_3: Object.freeze({
+    flight: binding({ owner: 'id', projectile: 'projectile_chr_oxi_s_3_heatwave', at: 'point', fly: true, keys: [] }),
+    aoe: binding({ owner: 'id', keys: ['oxi_skill_03_hit_01'], at: 'point', oneshot: true, during: true }),
+  }),
+  // 冻河（char_4244_tocka, op-tocka.js）: her trigger effects land on an ally — S1 puts the 屏障 on the protected one
+  // ('shield', the index skill's 'loop' prefabs), S2 the ASPD buff ('buff'), each for its own blackboard duration.
+  skchr_tocka_1: Object.freeze({ shield: binding({ owner: 'id', keys: ['tocka_skill_01_buff_02', 'tocka_skill_01_buff_01'], hold: 'barrier_duration', during: true }) }),
+  skchr_tocka_2: Object.freeze({ buff: binding({ owner: 'id', keys: ['tocka_skill_02_buff_02'], hold: 'duration', during: true }) }),
+  // 国度（char_4246_dminon, op-dminon.js）: S1 / S2 keep their own loop on her while the skill is on (the index skills'
+  // 'loop' effects dminon_skill_01_buff_01 / _02_buff_01); the 国度 disc of S3 stays the drawn zone.
+  skchr_dminon_1: Object.freeze({ buff: binding({ owner: 'id', keys: ['dminon_skill_01_buff_01'], holdS: 20, during: true }) }),
+  skchr_dminon_2: Object.freeze({ buff: binding({ owner: 'id', keys: ['dminon_skill_02_buff_01'], holdS: 20, during: true }) }),
+  skchr_morphs_1: Object.freeze({ ghostBurst: binding({ owner: 'id', keys: ['morphs_skill_01_hit_01'], at: 'target' }) }),
+  skchr_morphs_2: Object.freeze({ nightmareWake: binding({ owner: 'id', keys: ['morphs_skill_02_range_01'], at: 'point', oneshot: true }) }),
+  skchr_makoto_1: Object.freeze({
+    personaStart: binding({ owner: 'id', keys: ['makoto_change_01', 'makoto_skill_01_buff_01'], oneshot: true }),
+    personaFinish: binding({ owner: 'id', keys: ['makoto_change_01'], oneshot: true }),
+  }),
+  skchr_makoto_2: Object.freeze({
+    personaStart: binding({ owner: 'id', keys: ['makoto_change_01', 'makoto_skill_02_range_02_start'], oneshot: true }),
+    personaFinish: binding({ owner: 'id', keys: ['makoto_change_01'], oneshot: true }),
+  }),
+  skchr_makoto_3: Object.freeze({
+    personaStart: binding({ owner: 'id', keys: ['makoto_change_01', 'makoto_skill_03_p1_range_01_start'], oneshot: true }),
+    personaChange: binding({ owner: 'id', keys: ['makoto_skill_03_p2_range_02_start'], oneshot: true }),
+    personaHeal: binding({ owner: 'id', keys: ['makoto_skill_01_heal_01'], at: 'target' }),
+    personaFinish: binding({ owner: 'id', keys: ['makoto_change_01'], oneshot: true }),
+  }),
+  skchr_oblvns_1: Object.freeze(Object.fromEntries(Array.from({ length: 8 }, (_, i) => [
+    `mujicaNote${i + 1}`, binding({ owner: 'id', projectile: `projectile_chr_oblvns_s1_${i + 1}`, fly: true, at: 'point' }),
+  ]))),
+  skchr_oblvns_3: Object.freeze({
+    mujicaOrgan: binding({ owner: 'id', projectile: 'projectile_chr_oblvns_s3_mag', fly: true, at: 'point' }),
+  }),
+  skchr_mortis_2: Object.freeze({ mortisShot: binding({ owner: 'id', keys: ['mortis_skill_2_hit_01'], at: 'target' }) }),
 });
 
 /**
@@ -1508,10 +1572,35 @@ export function coverOf(skillId, kind) {
   return !!list && list.includes(kind);
 }
 
+/**
+ * FX_COVER for an enemy's skill window (skillfx.js rule 5): unit key → prefabKey (lower case) → kit 'fx' kinds the
+ * window's official effects stand for. Keyed by unit, since enemy prefabKeys repeat across units ('doom', '1', '2' …).
+ * Covered only while that skill's window is open and shows its effects (skillfx.js `_ewinDraws`: the window drew, or the
+ * skill's attack's cast / range rows are installed — they play at the next sync): with 官方特效 off or the prefabs
+ * missing the procedural fx stays.
+ */
+export const ENEMY_FX_COVER = Object.freeze({
+  // 盐风主教昆图斯 【大潮】 (server/sim/content/bosses.js QUINTUS.Tidewater: 'tide' at the boss in the tick of its 'cast'):
+  // the skill's start / range rows in every form (enemy_dslily_skill_02_start_l / _r, enemy_dslily_skill_02_range) are
+  // the wave over the field (0.3.2, history §35.19)
+  enemy_1521_dslily: Object.freeze({ tidewater: Object.freeze(['tide']), tidewaterg1: Object.freeze(['tide']), tidewaterg2: Object.freeze(['tide']) }),
+});
+
+/** Whether an enemy skill's official effects stand for a kit fx kind (ENEMY_FX_COVER). */
+export function enemyCoverOf(unitKey, prefabKey, kind) {
+  const list = unitKey && prefabKey ? ENEMY_FX_COVER[unitKey]?.[lc(prefabKey)] : null;
+  return !!list && list.includes(kind);
+}
+
 /** Every key a skill's bindings can play (preloading). */
 export function bindingKeys(idx, skillId) {
   const out = new Set();
-  for (const bind of Object.values(FX_BINDINGS[lc(skillId)] || {})) for (const k of bindingEffects(idx, bind)) out.add(k);
+  for (const bind of Object.values(FX_BINDINGS[lc(skillId)] || {})) {
+    for (const k of bindingEffects(idx, bind)) out.add(k);
+    // a flying binding also needs its projectile's flying effect preloaded (the trail the bolt is drawn with)
+    const proj = bind.projectile ? idx?.projectiles?.[lc(bind.projectile)] : null;
+    if (proj?.main) out.add(proj.main);
+  }
   return [...out];
 }
 

@@ -1,7 +1,7 @@
 // Design-system components (Preact + htm, no build step). Styles live in css/components.css.
 //
 // Exports: html (bound htm), Icon, Button, Panel, MicroLabel, Chevrons, HexBadge, TierChip,
-// BondDisc, SevenSeg, Countdown, Modal, confirmDialog/alertDialog + DialogHost, Tooltip +
+// BondDisc, SevenSeg, NumFont, Countdown, Modal, confirmDialog/alertDialog + DialogHost, Tooltip +
 // TooltipLayer, ProgressBar, Tabs, Spinner, AvatarFrame, PhaseBanner, ResultDialog, PingPill, DifficultyTag,
 // DifficultyIcon, TextField, UiHosts (mount once: dialogs + tooltips), useTicker, secondsLeft/hasDeadline,
 // roman(), doctorNo().
@@ -14,11 +14,13 @@
 import { h, Fragment } from '../../vendor/preact.module.js';
 import { useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from '../../vendor/hooks.module.js';
 import htm from '../../vendor/htm.module.js';
-import { DIFFICULTY_NAMES, DIFFICULTY_COLORS } from '../../../shared/constants.js';
+import { DIFFICULTY_NAMES, difficultyLabel, DIFFICULTY_COLORS } from '../../../shared/constants.js';
 import { t } from '../../../shared/i18n.js';
 import { serverNow } from '../store.js';
 import { data, useData, localAsset } from '../data.js';
 import { uiUrl } from './assetUrls.js';
+import { recoverImageError } from '../image.js';
+import { PixBot } from './pixbots.js';
 
 /**
  * h() for htm with its static-subtree cache switched off. htm keeps the vnode it built for a fully static subtree in
@@ -42,6 +44,7 @@ const cx = (...parts) => parts.flat().filter(Boolean).join(' ');
 
 /** 24×24 glyph paths (original, simple geometric shapes). `eo` = even-odd fill rule. */
 export const ICONS = {
+  boxes: { d: 'M12 1 17 4v6l-5 3-5-3V4zm-6 11 5 3v6l-5 3-5-3v-6zm12 0 5 3v6l-5 3-5-3v-6z' },
   check: { d: 'M9.5 16.2 5.3 12l-1.4 1.4 5.6 5.6L20.1 8.4 18.7 7z' },
   close: { d: 'M6.4 5 5 6.4 10.6 12 5 17.6 6.4 19 12 13.4 17.6 19 19 17.6 13.4 12 19 6.4 17.6 5 12 10.6z' },
   exit: { d: 'M20 3H10v2h8v14h-8v2h10zM8.4 7.4 7 6l-6 6 6 6 1.4-1.4L4.8 13H15v-2H4.8z' },
@@ -67,6 +70,7 @@ export const ICONS = {
   key: { d: 'M14.5 3a6.5 6.5 0 1 1-2.6 12.5l-1.1 1.1H9v2H7v2H3v-3.6l5.5-5.5A6.5 6.5 0 0 1 14.5 3zm1.5 3a2 2 0 1 0 0 4 2 2 0 0 0 0-4z', eo: true },
   search: { d: 'M10 3a7 7 0 0 1 5.6 11.2l5.6 5.6-1.4 1.4-5.6-5.6A7 7 0 1 1 10 3zm0 2a5 5 0 1 0 0 10 5 5 0 0 0 0-10z', eo: true },
   info: { d: 'M12 2a10 10 0 1 1 0 20 10 10 0 0 1 0-20zm-1 8v7h2v-7zm0-3v2h2V7z', eo: true },
+  keyboard: { d: 'M3 5h18v14H3zm2 2v10h14V7zm2 2h2v2H7zm3 0h2v2h-2zm3 0h2v2h-2zm3 0h2v2h-2zM7 13h10v2H7z' },
   warn: { d: 'M12 2 1 21h22zm-1 7v6h2V9zm0 7.5v2h2v-2z', eo: true },
   play: { d: 'M7 4v16l13-8z' },
   mic: { d: 'M12 14a3 3 0 0 0 3-3V5a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.9V21H8v2h8v-2h-3v-3.1A7 7 0 0 0 19 11z' },
@@ -82,6 +86,13 @@ export const ICONS = {
   book: { d: 'M2 4h7.5A3.5 3.5 0 0 1 12 5.1 3.5 3.5 0 0 1 14.5 4H22v16h-7.5a1.5 1.5 0 0 0-1.5 1.5h-2A1.5 1.5 0 0 0 9.5 20H2zm2 2v12h5.5c.5 0 1 .1 1.5.3V7.5A1.5 1.5 0 0 0 9.5 6zm10.5 0A1.5 1.5 0 0 0 13 7.5v10.8c.5-.2 1-.3 1.5-.3H20V6z', eo: true },
   // 观战 (spectator seats; the same eye as gameComponents.js GIcon 'eye')
   eye: { d: 'M12 5c5 0 9 4.5 10 7-1 2.5-5 7-10 7S3 14.5 2 12c1-2.5 5-7 10-7zm0 3a4 4 0 1 0 0 8 4 4 0 0 0 0-8zm0 2a2 2 0 1 1 0 4 2 2 0 0 1 0-4z', eo: true },
+  // 房间列表 (the hub's room directory tile): three rows of a list
+  list: { d: 'M3 5h2v2H3zm4 0h14v2H7zM3 11h2v2H3zm4 0h14v2H7zM3 17h2v2H3zm4 0h14v2H7z' },
+  // 大厅背景与音乐 (ui/lobbyMedia.js): a framed picture (ridges and a sun) and a beamed pair of notes
+  image: { d: 'M3 4h18v16H3zM5 6v9.6l4-4.6 3.5 4 2.5-3 4 4.4V6zM16 7.5a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3z', eo: true },
+  music: { d: 'M18 3h2v13h-2zM8 5.4h2V18H8zM8 5.4 20 3v3L8 8.4zM14 16a3 3 0 1 1 6 0 3 3 0 1 1-6 0zM4 18a3 3 0 1 1 6 0 3 3 0 1 1-6 0z' },
+  // 大厅交流 / 房间交流: a speech bubble with two lines
+  chat: { d: 'M4 3h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H9l-5 4v-4H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zm2 4v2h12V7zm0 4v2h8v-2z', eo: true },
 };
 
 /**
@@ -186,65 +197,78 @@ export const roman = (n) => ROMAN[n | 0] || '';
 /**
  * Official tier chip sprite URL (web manifest `shopCard/img_chess_level_N`, else the local-client
  * `ui/battle/img_chess_level_N`), or null (CSS fallback).
- * @param {number} t 1..6
+ * `art: 'shop'` asks for the event's shop-card mark instead (`outer/chess_level_icon_N`: the bordered chip whose
+ * numeral and rim carry the tier's colour, which is what the shop cards wear in the client's own shop).
+ * @param {number} t 1..6 @param {'shop'|''} [art]
  */
-export function tierChipUrl(t) {
+export function tierChipUrl(t, art = '') {
+  if (art === 'shop') return uiUrl(data.get('assets'), `outer/chess_level_icon_${t}`) || null;
   return uiUrl(data.get('assets'), `shopCard/img_chess_level_${t}`) || localAsset('ui/battle', `img_chess_level_${t}`);
 }
 
 /**
  * Roman tier chip (I–VI): the official octagon sprite, or a CSS octagon in the official tier colours.
  * Golden = elite (精锐) variant (gold glow).
- * @param {{ tier: number, golden?: boolean, size?: 'sm'|'md'|'lg', class?: string }} props
+ * @param {{ tier: number, golden?: boolean, size?: 'sm'|'md'|'lg', art?: 'shop', class?: string }} props
  */
-export function TierChip({ tier, golden = false, size = 'md', class: cls }) {
+export function TierChip({ tier, golden = false, size = 'md', art = '', class: cls }) {
   const n = Math.max(1, Math.min(6, Number(tier) | 0 || 1));
-  const src = tierChipUrl(n);
+  const src = tierChipUrl(n, art);
   const [bad, setBad] = useState(null);
   const img = !!src && bad !== src;
   return html`<span class=${cx('tier', `tier--${n}`, `tier--${size}`, golden && 'tier--golden', img && 'tier--img', cls)} aria-label=${t('{tier}阶', { tier: n })}>
-    ${img ? html`<img src=${src} alt="" draggable=${false} onError=${() => setBad(src)} />` : roman(n)}
+    ${img ? html`<img crossorigin="anonymous" src=${src} alt="" draggable=${false} onError=${(event) => recoverImageError(event, () => setBad(src))} />` : roman(n)}
   </span>`;
 }
 
 /**
- * Bond disc: round glyph disc with segmented tier ring, stack count and name.
+ * Bond disc: round glyph disc with member progress (or tier progress), stack count and name.
  * @param {{ name?: string, icon?: string, count?: number, layers?: number, tier?: number, maxTier?: number,
  *   active?: boolean, disabled?: boolean, layersDisabled?: boolean, size?: 'sm'|'md'|'lg', showName?: boolean,
- *   onClick?: Function, class?: string, title?: string }} props
+ *   members?: number, requiredMembers?: number, onClick?: Function, class?: string, title?: string, ringGap?: number, children?: any }} props —
+ *   children render inside the disc itself (the strip's stage mark, ui/bondStrip.js, anchors to --disc there);
+ *   ringGap widens the SVG ring's segment gap (SVG units): a theme whose ring has its own 12 o'clock opening asks for it
  */
 export function BondDisc({
-  name = '', icon, count, layers, tier = 0, maxTier = 3, active = false, disabled = false, layersDisabled = false,
-  size = 'md', showName = true, onClick, class: cls, title,
+  name = '', icon, board, boardTotal, count, layers, tier = 0, maxTier = 3, active = false, disabled = false, layersDisabled = false,
+  size = 'md', showName = true, members, requiredMembers, onClick, class: cls, title, ringGap, children,
 }) {
   // Remember which URL failed (a per-URL flag can't race a reset effect).
   const [badSrc, setBadSrc] = useState(null);
   const imgOk = !!icon && badSrc !== icon;
-  const n = Math.max(1, Math.min(8, maxTier | 0 || 3));
-  const filled = Math.max(0, Math.min(n, tier | 0));
+  const memberRing = requiredMembers != null;
+  const n = Math.max(1, Math.min(8, (memberRing ? requiredMembers : maxTier) | 0 || 1));
+  // 独行 is inactive above its maximum, even with enough members to fill the ring.
+  const progress = memberRing ? (!active && members >= n ? 0 : members) : tier;
+  const filled = disabled ? 0 : Math.max(0, Math.min(n, progress | 0));
   const R = 46;
   const C = 2 * Math.PI * R;
-  const gap = n > 1 ? 5 : 0;
+  // A theme's own segment gap (the Ursus skin opens its 12 o'clock slot wide enough for the stage mark; its
+  // single-segment circles keep that opening too, unlike the default 0 of a closed ring).
+  const gap = ringGap ?? (n > 1 ? 9 : 0);
   const seg = C / n - gap;
   const stack = layers ?? count;
   const glyph = (name || '?').trim().charAt(0) || '?';
   const Tag = onClick ? 'button' : 'div';
   return html`<${Tag} type=${onClick ? 'button' : undefined}
-      class=${cx('bond', `bond--${size}`, active && 'is-active', disabled && 'is-disabled', layersDisabled && 'is-frozen', onClick && 'is-clickable', cls)}
+      class=${cx('bond', `bond--${size}`, active && 'is-active', disabled && 'is-disabled', layersDisabled && 'is-frozen', onClick && 'is-clickable', board && 'has-board', cls)}
       onClick=${onClick} title=${title || name}>
     <span class="bond__disc">
+      ${boardTotal ? html`<img crossorigin="anonymous" class="bond__board bond__board--total" src=${boardTotal} alt="" draggable=${false} aria-hidden="true" onError=${recoverImageError} />` : null}
+      ${board ? html`<img crossorigin="anonymous" class="bond__board" src=${board} alt="" draggable=${false} aria-hidden="true" onError=${recoverImageError} />` : null}
       <svg class="bond__ring" viewBox="-50 -50 100 100" aria-hidden="true">
         ${Array.from({ length: n }, (_, i) => html`<circle key=${i} r=${R}
           class=${i < filled ? 'on' : 'off'} stroke-dasharray=${`${seg} ${C - seg}`}
-          stroke-dashoffset=${-(i * C) / n - gap / 2} transform="rotate(-90)" />`)}
+          stroke-dashoffset=${-(i * C) / n - gap / 2} transform="rotate(-90) scale(1 -1)" />`)}
       </svg>
       <span class="bond__core">
         ${imgOk
-          ? html`<img class="bond__icon" src=${icon} alt="" draggable=${false} onError=${() => setBadSrc(icon)} />`
+          ? html`<img crossorigin="anonymous" class="bond__icon" src=${icon} alt="" draggable=${false} onError=${(event) => recoverImageError(event, () => setBadSrc(icon))} />`
           : html`<span class="bond__glyph">${glyph}</span>`}
       </span>
       ${stack != null ? html`<span class="bond__count">${stack}</span>` : null}
       ${disabled ? html`<span class="bond__ban" aria-label=${t('禁用')}><${Icon} name="close" /></span>` : null}
+      ${children}
     </span>
     ${showName && name ? html`<span class="bond__name">${name}</span>` : null}
   <//>`;
@@ -307,6 +331,25 @@ export function SevenSeg({ text, tone = 'mint', size, class: cls, flicker = fals
   </span>`;
 }
 
+/**
+ * The event's own bitmap digits (卫戍协议终端: the client's auto_chess_num_font atlas, one 32 × 68 cell per digit,
+ * advance 32, ink x 4–29 / y 5–52 — tools/import-initial-theme.mjs installs the atlas and
+ * ui-themes/20261113/initial/css/screens/official-pages.css masks the cells out of it). Drawn instead of the SVG
+ * SevenSeg on the terminal profile only; a glyph the atlas has no cell for is drawn as text (".numfont__x"), so a
+ * caller may still pass "1/2" or ":".
+ * @param {{ text: string|number, tone?: 'mint'|'orange', size?: string, class?: string, flicker?: boolean }} props
+ *   size = ink height (default via --nf-h)
+ */
+export function NumFont({ text, tone = 'mint', size, class: cls, flicker = false }) {
+  const s = String(text ?? '');
+  return html`<span class=${cx('numfont', tone === 'orange' && 'numfont--orange', flicker && 'is-flicker', cls)} style=${size ? `--nf-h:${size}` : undefined}
+      role="img" aria-label=${s}>
+    ${[...s].map((ch, i) => (/^\d$/.test(ch)
+      ? html`<span key=${i} class=${cx('numfont__d', `numfont__d--${ch}`)} aria-hidden="true"></span>`
+      : html`<span key=${i} class="numfont__x" aria-hidden="true">${ch}</span>`))}
+  </span>`;
+}
+
 // Shared ticker so every live countdown re-renders from one interval per period.
 const tickers = new Map(); // ms -> { subs:Set, id }
 /**
@@ -354,17 +397,21 @@ export function secondsLeft(deadline) {
  * match, Match.soloUntimed): renders nothing at all. It used to draw a "--" placeholder with the COUNTDOWN label,
  * which reads as a timer (user playtest #4 item 3; css/screens/loadout.css keeps hiding the old placeholder).
  * @param {{ deadline?: number, seconds?: number, total?: number, warnAt?: number, label?: string,
- *   size?: 'sm'|'md'|'lg', gauge?: boolean, onExpire?: Function, class?: string }} props
+ *   size?: 'sm'|'md'|'lg', gauge?: boolean, gaugeBars?: number, glyphs?: 'seg'|'numfont', onExpire?: Function,
+ *   class?: string }} props
  *   deadline: server epoch ms (live); seconds: static value (overrides deadline); total: seconds for the gauge.
+ *   glyphs: 'numfont' draws the terminal theme's official bitmap digits (ui/components.js NumFont) instead of the
+ *   SVG SevenSeg; the gauge reports its lit fraction in --lit so an image gauge (bar_solid) can be clipped to it.
  */
-export function Countdown({ deadline, seconds, total, warnAt = 10, label = 'COUNTDOWN', size = 'md', gauge = true, onExpire, class: cls }) {
+export function Countdown({ deadline, seconds, total, warnAt = 10, label = 'COUNTDOWN', size = 'md', gauge = true, gaugeBars = 5, glyphs = 'seg', onExpire, class: cls }) {
   const live = seconds == null && hasDeadline(deadline);
   useTicker(live ? 200 : 0);
   const remain = seconds != null && Number.isFinite(Number(seconds)) ? Math.max(0, Math.floor(Number(seconds))) : live ? secondsLeft(deadline) : null;
   const warn = remain != null && remain <= warnAt;
   const text = remain == null ? '--' : String(Math.min(999, remain)).padStart(2, '0');
-  const bars = 5;
-  const lit = remain == null ? 0 : Number.isFinite(total) && total > 0 ? Math.max(0, Math.min(bars, Math.ceil((remain / total) * bars))) : bars;
+  const bars = Number.isFinite(gaugeBars) ? Math.max(1, Math.min(12, Math.round(gaugeBars))) : 5;
+  // the official gauge rounds (the footage: 43 of 60 s → 5 of 7 lit, 5 s → 1, 2 s → none), it does not round up
+  const lit = remain == null ? 0 : Number.isFinite(total) && total > 0 ? Math.max(0, Math.min(bars, Math.round((remain / total) * bars))) : bars;
 
   const expiredFor = useRef(null);
   useEffect(() => {
@@ -377,12 +424,14 @@ export function Countdown({ deadline, seconds, total, warnAt = 10, label = 'COUN
 
   // untimed phase: no timer on screen (hooks above run unconditionally, so the component may toggle freely)
   if (remain == null) return null;
+  const artGlyphs = glyphs === 'numfont';
   return html`<div class=${cx('countdown', `countdown--${size}`, warn && 'is-warn', cls)} role="timer" aria-label=${remain == null ? t('无倒计时') : t('剩余{remain}秒', { remain })}>
     <div class="countdown__main">
-      <${SevenSeg} text=${text} tone=${warn ? 'orange' : 'mint'} flicker=${warn && remain > 0} />
-      ${label ? html`<span class="countdown__label">${label}</span>` : null}
+      ${artGlyphs ? html`<${NumFont} text=${text} tone=${warn ? 'orange' : 'mint'} flicker=${warn && remain > 0} />`
+        : html`<${SevenSeg} text=${text} tone=${warn ? 'orange' : 'mint'} flicker=${warn && remain > 0} />`}
+      ${label ? html`<span class=${cx('countdown__label', artGlyphs && label === 'COUNTDOWN' && 'countdown__label--art')}>${label}</span>` : null}
     </div>
-    ${gauge ? html`<div class="countdown__gauge" aria-hidden="true">
+    ${gauge ? html`<div class="countdown__gauge" style=${'--lit:' + (lit / bars)} aria-hidden="true">
       ${Array.from({ length: bars }, (_, i) => html`<i key=${i} class=${bars - i <= lit ? 'on' : ''}></i>`)}
     </div>` : null}
   </div>`;
@@ -395,10 +444,15 @@ const modalStack = []; // open modals, topmost last: only the topmost handles ke
 /**
  * Modal dialog (declarative). Esc / backdrop click call onClose.
  * @param {{ open: boolean, title?: any, micro?: string, tone?: string, onClose?: Function, actions?: any,
- *   width?: string, closeOnBackdrop?: boolean, class?: string, veilClass?: string, children?: any }} props
- * `veilClass` styles the backdrop itself (e.g. a dialog that dims the field without blurring it).
+ *   width?: string, closeOnBackdrop?: boolean, utility?: boolean, class?: string, children?: any }} props
+ *
+ * `utility`: this dialog is a management surface (settings, resources, announcements, about, resume, imports,
+ * match info …) and opts into css/utility-mobile.css. Its requested `width` moves to `--utility-width` so the mobile
+ * layer can resize it without an inline-style override, and the header gains a keyboard-accessible close button.
+ * Gameplay dialogs (reward / choice / equipment replacement / in-match confirmations) deliberately stay out: the
+ * battlefield, shop and HUD keep their own geometry.
  */
-export function Modal({ open, title, micro, tone = 'mint', onClose, actions, width, closeOnBackdrop = true, class: cls, veilClass, children }) {
+export function Modal({ open, title, micro, tone = 'mint', onClose, actions, width, closeOnBackdrop = true, utility = false, class: cls, veilClass, children }) {
   const boxRef = useRef(null);
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
@@ -448,14 +502,17 @@ export function Modal({ open, title, micro, tone = 'mint', onClose, actions, wid
     };
   }, [open]);
   if (!open) return null;
-  return html`<div class=${cx('modal', veilClass)} role="presentation"
+  return html`<div class=${cx('modal', utility && 'modal--utility', veilClass)} role="presentation"
       onMouseDown=${(e) => { if (closeOnBackdrop && e.target === e.currentTarget && onClose) onClose(); }}>
-    <div ref=${boxRef} class=${cx('modal__box', 'brackets', `modal__box--${tone}`, cls)} role="dialog" aria-modal="true" tabindex="-1"
-         style=${width ? `width:${width}` : undefined}>
+    <div ref=${boxRef} class=${cx('modal__box', 'brackets', `modal__box--${tone}`, utility && 'utility-modal', cls)} role="dialog" aria-modal="true" tabindex="-1"
+         style=${width ? utility ? `--utility-width:${width}` : `width:${width}` : undefined}>
       <div class="modal__stripe" aria-hidden="true"></div>
       ${title || micro ? html`<header class="modal__head">
-        ${micro ? html`<${MicroLabel}>${micro}<//>` : null}
-        ${title ? html`<h2 class="modal__title">${title}</h2>` : null}
+        <div class="modal__titles">
+          ${micro ? html`<${MicroLabel}>${micro}<//>` : null}
+          ${title ? html`<h2 class="modal__title">${title}</h2>` : null}
+        </div>
+        ${utility && onClose ? html`<button type="button" class="utility-modal__close" aria-label=${t('关闭')} onClick=${onClose}><${Icon} name="close" /></button>` : null}
       </header>` : null}
       <div class="modal__body">${children}</div>
       ${actions ? html`<footer class="modal__actions">${actions}</footer>` : null}
@@ -484,13 +541,13 @@ function closeDialog(id, result) {
 
 /**
  * Imperative confirm dialog (requires <UiHosts/> or <DialogHost/> mounted).
- * @param {{ title?: string, text?: any, okText?: string, cancelText?: string, tone?: string, danger?: boolean, micro?: string }} opts
+ * @param {{ title?: string, text?: any, okText?: string, cancelText?: string, tone?: string, danger?: boolean, micro?: string, utility?: boolean }} opts
  * @returns {Promise<boolean>}
  */
 export const confirmDialog = (opts) => openDialog(opts, 'confirm');
 /**
  * Imperative alert dialog.
- * @param {{ title?: string, text?: any, okText?: string, tone?: string, micro?: string }} opts
+ * @param {{ title?: string, text?: any, okText?: string, tone?: string, micro?: string, utility?: boolean }} opts
  * @returns {Promise<true>}
  */
 export const alertDialog = (opts) => openDialog(opts, 'alert');
@@ -516,14 +573,14 @@ export function DialogHost() {
   }, []);
   const d = dialogs[0];
   if (!d) return null;
-  const { title = t('确认'), text, okText = t('确认'), cancelText = t('取消'), tone, danger, micro = 'CONFIRMATION' } = d.opts;
+  const { title = t('确认'), text, okText = t('确认'), cancelText = t('取消'), tone, danger, micro = 'CONFIRMATION', utility = false } = d.opts;
   const isConfirm = d.kind === 'confirm';
   // Enter confirms unless a specific button has focus (then the native click decides).
   const onKey = (e) => {
     if (e.key === 'Enter' && e.target?.tagName !== 'BUTTON') { e.preventDefault(); closeDialog(d.id, true); }
   };
   return html`<div onKeyDown=${onKey}>
-    <${Modal} key=${d.id} open=${true} title=${title} micro=${micro} tone=${tone || (danger ? 'red' : 'mint')}
+    <${Modal} key=${d.id} open=${true} title=${title} micro=${micro} tone=${tone || (danger ? 'red' : 'mint')} utility=${utility}
       onClose=${() => closeDialog(d.id, isConfirm ? false : true)}
       actions=${html`
         ${isConfirm ? html`<${Button} variant="secondary" onClick=${() => closeDialog(d.id, false)}>${cancelText}<//>` : null}
@@ -535,19 +592,91 @@ export function DialogHost() {
 
 // ---- Tooltip -----------------------------------------------------------------------------------
 
-let tipState = null; // { id, content, aside, rect, placement }
+let tipState = null; // { id, content, aside, rect, placement, tipClass, bounds, avoid }
 let tipSeq = 0;
 const tipListeners = new Set();
 const setTip = (s) => { tipState = s; for (const fn of [...tipListeners]) fn(); };
 
+/** @typedef {{ left: number, top: number, right: number, bottom: number, width: number, height: number }} TipRect */
+
+/**
+ * Where the tooltip box goes (TooltipLayer; pure). Without `bounds` / `avoid` (every tooltip but the 特训敌人's): the
+ * `placement` side of the anchor, flipped when it leaves the viewport, centred on the anchor and clamped into the
+ * viewport (8 px margin) — the rule as it always was. With them (ui/matchEnemies.js): the area is the viewport narrowed
+ * to `bounds` (a dialog's box) wherever the box still fits in it; a side is taken only when the box fits there, and only
+ * when it covers none of `avoid` (the leader block's text) — else it slides sideways past what it covers while still
+ * over the anchor, else the other side is tried; then the same in the whole viewport (out of the dialog rather than
+ * over the leader); when no side is clean, the side that fits (or the roomier one) covering the least of `avoid`.
+ * @param {TipRect} r the anchor's box
+ * @param {{ width: number, height: number }} b the tooltip box's size
+ * @param {{ placement?: 'top'|'bottom', vw: number, vh: number, m?: number, bounds?: TipRect|null, avoid?: TipRect[] }} o
+ * @returns {{ top: number, left: number, place: 'top'|'bottom' }}
+ */
+export function placeTooltip(r, b, { placement = 'top', vw, vh, m = 8, bounds = null, avoid = [] }) {
+  if (!bounds && !avoid.length) {
+    let place = placement;
+    let top = place === 'bottom' ? r.bottom + m : r.top - b.height - m;
+    if (place === 'top' && top < m) { place = 'bottom'; top = r.bottom + m; }
+    if (place === 'bottom' && top + b.height > vh - m) { place = 'top'; top = Math.max(m, r.top - b.height - m); }
+    let left = r.left + r.width / 2 - b.width / 2;
+    left = Math.max(m, Math.min(vw - b.width - m, left));
+    top = Math.max(m, Math.min(vh - b.height - m, top));
+    return { top: Math.round(top), left: Math.round(left), place };
+  }
+  const screen = { left: m, top: m, right: vw - m, bottom: vh - m };
+  const area = { ...screen };
+  if (bounds) {
+    const l = Math.max(area.left, bounds.left + m), rr = Math.min(area.right, bounds.right - m);
+    if (rr - l >= b.width) { area.left = l; area.right = rr; }
+    const tp = Math.max(area.top, bounds.top + m), bt = Math.min(area.bottom, bounds.bottom - m);
+    if (bt - tp >= b.height) { area.top = tp; area.bottom = bt; }
+  }
+  const hits = (x, y) => avoid.filter((a) => x < a.right && x + b.width > a.left && y < a.bottom && y + b.height > a.top);
+  const covered = (x, y) => avoid.reduce((sum, a) => sum
+    + Math.max(0, Math.min(x + b.width, a.right) - Math.max(x, a.left)) * Math.max(0, Math.min(y + b.height, a.bottom) - Math.max(y, a.top)), 0);
+  const out = (top, left, place) => ({ top: Math.round(top), left: Math.round(left), place });
+  const yOf = (place) => (place === 'top' ? r.top - b.height - m : r.bottom + m);
+  const fitsIn = (A, place) => yOf(place) >= A.top - 0.5 && yOf(place) + b.height <= A.bottom + 0.5;
+  const centreIn = (A) => Math.max(A.left, Math.min(A.right - b.width, r.left + r.width / 2 - b.width / 2));
+  const sides = placement === 'bottom' ? ['bottom', 'top'] : ['top', 'bottom'];
+  const clean = (A) => {
+    for (const place of sides) {
+      if (!fitsIn(A, place)) continue;
+      const top = yOf(place);
+      const x0 = centreIn(A);
+      const hit = hits(x0, top);
+      if (!hit.length) return out(top, x0, place);
+      // past the right edge of what it covers, or before its left edge — still over the anchor
+      for (const x of [Math.max(...hit.map((a) => a.right)) + m, Math.min(...hit.map((a) => a.left)) - m - b.width]) {
+        if (x < A.left || x + b.width > A.right || x >= r.right || x + b.width <= r.left) continue;
+        if (!hits(x, top).length) return out(top, x, place);
+      }
+    }
+    return null;
+  };
+  const found = clean(area) || (bounds ? clean(screen) : null);
+  if (found) return found;
+  const open = sides.filter((place) => fitsIn(area, place));
+  const tries = open.length ? open : [r.top - area.top >= area.bottom - r.bottom ? 'top' : 'bottom'];
+  const x0 = centreIn(area);
+  const best = tries.map((place) => ({ place, top: Math.max(area.top, Math.min(area.bottom - b.height, yOf(place))) }))
+    .reduce((a, c) => (covered(x0, c.top) < covered(x0, a.top) ? c : a));
+  return out(best.top, x0, best.place);
+}
+
 /**
  * Hover/focus tooltip around its children. Content renders in <TooltipLayer/> (fixed, viewport-clamped).
- * `aside`: a second section in the same clamped, scrollable box; stacked on narrow screens.
- * @param {{ text: any, aside?: any, placement?: 'top'|'bottom', delay?: number, block?: boolean, class?: string, children?: any }} props
+ * `aside`: a second section in the same clamped, scrollable box; stacked on narrow screens. `tipClass`: a class on the
+ * tooltip box itself (`class` goes on the anchor around the children). Where it points (placeTooltip): by default the
+ * whole anchor; `anchor` — a selector of the element inside it the box points at instead (a row's icon); `within` — a
+ * selector of an ancestor whose box bounds it too (a dialog); `avoid(anchorEl)` — the elements it must not cover.
+ * @param {{ text: any, aside?: any, placement?: 'top'|'bottom', delay?: number, block?: boolean, tap?: boolean, id?: string, class?: string, tipClass?: string,
+ *   anchor?: string, within?: string, avoid?: (el: Element) => Iterable<Element>, children?: any }} props
  */
 const TOUCH_TIP_MS = 450;
 
-export function Tooltip({ text, aside = null, placement = 'top', delay = 120, block = false, class: cls, children }) {
+export function Tooltip({ text, aside = null, placement = 'top', delay = 120, block = false, tap = false, id, class: cls, tipClass = null,
+  anchor = null, within = null, avoid = null, children }) {
   const ref = useRef(null);
   const idRef = useRef(0);
   const timer = useRef(null);
@@ -557,16 +686,21 @@ export function Tooltip({ text, aside = null, placement = 'top', delay = 120, bl
   textRef.current = text;
   asideRef.current = aside;
   if (!idRef.current) idRef.current = ++tipSeq;
-  const show = () => {
+  const show = (wait = delay) => {
     clearTimeout(timer.current);
     if (textRef.current == null || textRef.current === '') return;
     timer.current = setTimeout(() => {
       const el = ref.current;
       const content = textRef.current; // the text of the render current when the delay ends (a click may change it)
       if (!el || !el.isConnected || content == null || content === '') return;
-      setTip({ id: idRef.current, content, aside: asideRef.current, rect: el.getBoundingClientRect(), placement,
+      const at = (anchor && el.querySelector(anchor)) || el;
+      const box = within ? el.closest(within) : null;
+      let keepOff;
+      try { keepOff = avoid ? [...avoid(el)].map((x) => x.getBoundingClientRect()).filter((x) => x.width > 0 && x.height > 0) : []; } catch { keepOff = []; }
+      setTip({ id: idRef.current, tipId: id, tap, anchor: el, content, aside: asideRef.current, rect: at.getBoundingClientRect(), placement, tipClass,
+        bounds: box ? box.getBoundingClientRect() : null, avoid: keepOff,
         hold: () => clearTimeout(timer.current), hide });
-    }, delay);
+    }, wait);
   };
   const hide = () => {
     clearTimeout(timer.current);
@@ -574,12 +708,17 @@ export function Tooltip({ text, aside = null, placement = 'top', delay = 120, bl
   };
   // A click hides the tooltip until the pointer leaves: the focus it gives the button must not bring it back
   // (with the text of the click's closure) over whatever the click opened. Keyboard focus still shows it.
-  // Touch: a tap never shows it (the compatibility mouseenter that follows a tap is ignored); a long press
+  // Default touch behaviour: a tap never shows it (compatibility mouseenter is ignored); a long press
   // (≥ 450 ms) does. Ordinary tips expire after release; compound lists stay open for scrolling until dismissed.
   const touchAt = useRef(0);
   const longTimer = useRef(null);
   const onPointerDown = (e) => {
     pressed.current = true;
+    if (tap) {
+      clearTimeout(timer.current);
+      if (e.pointerType !== 'mouse') touchAt.current = Date.now();
+      return;
+    }
     hide();
     clearTimeout(longTimer.current);
     if (e && e.pointerType && e.pointerType !== 'mouse') {
@@ -588,6 +727,7 @@ export function Tooltip({ text, aside = null, placement = 'top', delay = 120, bl
     }
   };
   const onPointerEnd = (e) => {
+    if (tap) { pressed.current = false; return; }
     if (!e || e.pointerType === 'mouse') return;
     touchAt.current = Date.now();
     clearTimeout(longTimer.current);
@@ -595,6 +735,12 @@ export function Tooltip({ text, aside = null, placement = 'top', delay = 120, bl
   };
   const onMouseEnter = () => { if (Date.now() - touchAt.current > 900) show(); };
   const onFocusIn = () => { if (!pressed.current && Date.now() - touchAt.current > 900) show(); };
+  const onClick = tap ? (e) => {
+    e.stopPropagation();
+    pressed.current = false;
+    if (tipState?.id === idRef.current) hide();
+    else show(0);
+  } : undefined;
   const onLeave = () => {
     pressed.current = false;
     if (Date.now() - touchAt.current > 900) {
@@ -611,7 +757,7 @@ export function Tooltip({ text, aside = null, placement = 'top', delay = 120, bl
   }, [text, aside]);
   return html`<span ref=${ref} class=${cx('tt-anchor', block && 'tt-anchor--block', cls)}
       onMouseEnter=${onMouseEnter} onMouseLeave=${onLeave} onFocusIn=${onFocusIn} onFocusOut=${onLeave} onPointerDown=${onPointerDown}
-      onPointerUp=${onPointerEnd} onPointerCancel=${onPointerEnd} onContextMenu=${(e) => { if (Date.now() - touchAt.current < 900) e.preventDefault(); }}>
+      onPointerUp=${onPointerEnd} onPointerCancel=${onPointerEnd} onClick=${onClick} onContextMenu=${(e) => { if (Date.now() - touchAt.current < 900) e.preventDefault(); }}>
     ${children}
   </span>`;
 }
@@ -623,8 +769,15 @@ export function TooltipLayer() {
   const [pos, setPos] = useState(null);
   useEffect(() => {
     tipListeners.add(force);
-    const outside = (e) => { if (tipState?.aside && !e.target?.closest?.('.tooltip')) tipState.hide?.(); };
-    const escape = (e) => { if (e.key === 'Escape') tipState?.hide?.(); };
+    const outside = (e) => {
+      if ((tipState?.aside || tipState?.tap) && !e.target?.closest?.('.tooltip')
+          && !(tipState.tap && tipState.anchor.contains(e.target))) tipState.hide?.();
+    };
+    const escape = (e) => {
+      if (e.key !== 'Escape') return;
+      if (tipState?.tap) { e.preventDefault(); e.stopPropagation(); }
+      tipState?.hide?.();
+    };
     document.addEventListener('pointerdown', outside);
     document.addEventListener('keydown', escape);
     window.addEventListener('resize', force);
@@ -633,26 +786,16 @@ export function TooltipLayer() {
   useLayoutEffect(() => {
     const el = boxRef.current;
     if (!tipState || !el) { if (pos) setPos(null); return; }
-    const r = tipState.rect;
     const b = el.getBoundingClientRect();
-    const vw = window.innerWidth;
-    const vh = window.innerHeight;
-    const m = 8;
-    let place = tipState.placement;
-    let top = place === 'bottom' ? r.bottom + m : r.top - b.height - m;
-    if (place === 'top' && top < m) { place = 'bottom'; top = r.bottom + m; }
-    if (place === 'bottom' && top + b.height > vh - m) { place = 'top'; top = Math.max(m, r.top - b.height - m); }
-    let left = r.left + r.width / 2 - b.width / 2;
-    left = Math.max(m, Math.min(vw - b.width - m, left));
-    top = Math.max(m, Math.min(vh - b.height - m, top));
-    const next = { top: Math.round(top), left: Math.round(left), place, id: tipState.id };
+    const next = { ...placeTooltip(tipState.rect, b, { placement: tipState.placement, vw: window.innerWidth, vh: window.innerHeight,
+      bounds: tipState.bounds, avoid: tipState.avoid || [] }), id: tipState.id };
     if (!pos || pos.top !== next.top || pos.left !== next.left || pos.id !== next.id || pos.place !== next.place) setPos(next);
   });
   if (!tipState) return null;
   const ready = pos && pos.id === tipState.id;
   const hasAside = tipState.aside != null && tipState.aside !== '';
   const off = 'top:-9999px;left:-9999px';
-  return html`<div ref=${boxRef} class=${cx('tooltip', hasAside && 'tooltip--compound', ready && 'is-shown', ready && `tooltip--${pos.place}`)} role="tooltip"
+  return html`<div ref=${boxRef} id=${tipState.tipId} class=${cx('tooltip', tipState.tipClass, hasAside && 'tooltip--compound', ready && 'is-shown', ready && `tooltip--${pos.place}`)} role="tooltip"
     tabIndex=${hasAside ? 0 : undefined} onMouseEnter=${() => tipState?.hold?.()} onMouseLeave=${() => tipState?.hide?.()}
     onFocusIn=${() => tipState?.hold?.()} onPointerDown=${() => tipState?.hold?.()}
     onFocusOut=${(e) => { if (!e.currentTarget.contains(e.relatedTarget)) tipState?.hide?.(); }}
@@ -741,7 +884,7 @@ export function AvatarFrame({ name = '', src, size = 'md', seat = 0, host, bot, 
       ready && 'is-ready', offline && 'is-offline', dead && 'is-dead', empty && 'is-empty', cls)} style=${`--seat-hue:${hue}`}>
     <div class="avatar__img">
       ${empty ? html`<${Icon} name="plus" class="avatar__empty" />`
-        : imgOk ? html`<img src=${src} alt="" draggable=${false} onError=${() => setBadSrc(src)} />`
+        : imgOk ? html`<img crossorigin="anonymous" src=${src} alt="" draggable=${false} onError=${(event) => recoverImageError(event, () => setBadSrc(src))} />`
         : bot ? html`<${Icon} name="robot" class="avatar__bot" />`
         : html`<span class="avatar__glyph">${glyph}</span>`}
     </div>
@@ -784,9 +927,11 @@ export function PhaseBanner({ title, sub, micro, tone = 'mint', mode = 'inline',
 
 /**
  * The round's result box (the official round result dialog, shown at settlement; GitHub #235, PR #112 by @Convey123):
- * a centred framed plate — tone-coloured frame and corner ticks, chevrons either side of the title — that opens, holds
- * `duration` ms and closes by itself. Purely presentational: ui/gameLogic/phases.js (roundResultBox / uniteResultBox /
- * battleResultBox) picks the words, screens/game.js the moment (SETTLE). `pointer-events: none`: it never takes a click.
+ * a centred plate in the look of the event's in-match popups (2026-10-13, video 8:44): a glowing tone-coloured frame,
+ * the robot in brackets with corner crosses on the left (ui/pixbots.js; worried when LP was lost), the title large with
+ * the line under it, chevrons as trim — it opens, holds `duration` ms and closes by itself. Purely presentational:
+ * ui/gameLogic/phases.js (roundResultBox / uniteResultBox / battleResultBox) picks the words, screens/game.js the moment
+ * (SETTLE). `pointer-events: none`: it never takes a click.
  * @param {{ title: any, sub?: any, micro?: string, tone?: 'mint'|'orange'|'red', duration?: number, onDone?: Function }} props
  *   duration (ms) > 0 auto-hides then calls onDone. Re-key to replay.
  */
@@ -802,15 +947,21 @@ export function ResultDialog({ title, sub, micro, tone = 'mint', duration = 2800
   if (gone) return null;
   return html`<div class=${cx('rdialog', `rdialog--${tone}`, leaving && 'is-leaving')} role="status" aria-live="polite">
     <div class="rdialog__box">
-      <span class="rdialog__tick rdialog__tick--tl"></span><span class="rdialog__tick rdialog__tick--tr"></span>
-      <span class="rdialog__tick rdialog__tick--bl"></span><span class="rdialog__tick rdialog__tick--br"></span>
-      ${micro ? html`<span class="rdialog__micro">${micro}</span>` : null}
-      <div class="rdialog__row">
-        <${Chevrons} count=${3} tone=${tone} class="rdialog__chev" />
-        <span class="rdialog__title">${title}</span>
-        <${Chevrons} count=${3} tone=${tone} dir="left" class="rdialog__chev" />
+      <div class="rdialog__art" aria-hidden="true">
+        <span class="rdialog__tick rdialog__tick--tl"></span><span class="rdialog__tick rdialog__tick--tr"></span>
+        <span class="rdialog__tick rdialog__tick--bl"></span><span class="rdialog__tick rdialog__tick--br"></span>
+        <i class="rdialog__brk rdialog__brk--l"></i><i class="rdialog__brk rdialog__brk--r"></i>
+        <${PixBot} kind=${tone === 'mint' ? 'cheer' : 'blade'} class="rdialog__bot" />
       </div>
-      ${sub ? html`<span class="rdialog__sub">${sub}</span>` : null}
+      <div class="rdialog__text">
+        ${micro ? html`<span class="rdialog__micro">${micro}</span>` : null}
+        <div class="rdialog__row">
+          <span class="rdialog__title">${title}</span>
+          <${Chevrons} count=${3} tone=${tone} class="rdialog__chev" />
+        </div>
+        ${sub ? html`<span class="rdialog__sub">${sub}</span>` : null}
+      </div>
+      <${Chevrons} count=${3} tone=${tone} dir="left" class="rdialog__chev rdialog__chev--trim" />
     </div>
   </div>`;
 }
@@ -851,22 +1002,23 @@ export function PingPill({ ms, online = true, class: cls }) {
  * @param {{ difficulty: string, class?: string }} props
  */
 export function DifficultyIcon({ difficulty, class: cls }) {
+  if (/^\d+$/.test(String(difficulty))) difficulty = Number(difficulty) <= 3 ? 'FUNNY' : Number(difficulty) <= 8 ? 'NORMAL' : 'HARD';
   useData('assets');
   const [badSrc, setBadSrc] = useState(null);
   const ui = DIFFICULTY_NAMES[difficulty] ? data.get('assets')?.ui : null;
   const src = ui && typeof ui === 'object' ? ui[`modeIcon/mode_${String(difficulty).toLowerCase()}_icon`] : null;
   if (typeof src === 'string' && src && badSrc !== src) {
-    return html`<img class=${cx('icon', 'dicon', cls)} src=${src} alt="" draggable=${false} onError=${() => setBadSrc(src)} />`;
+    return html`<img crossorigin="anonymous" class=${cx('icon', 'dicon', cls)} src=${src} alt="" draggable=${false} onError=${(event) => recoverImageError(event, () => setBadSrc(src))} />`;
   }
   return html`<${Icon} name="rook" class=${cls} />`;
 }
 
 /**
  * Difficulty tag: coloured glyph + name (标准/险境/绝境/终极模拟).
- * @param {{ difficulty: string, size?: 'sm'|'md'|'lg', class?: string, code?: string }} props
+ * @param {{ difficulty: string, label?: string, size?: 'sm'|'md'|'lg', class?: string, code?: string }} props
  */
-export function DifficultyTag({ difficulty, size = 'md', class: cls, code }) {
-  const name = DIFFICULTY_NAMES[difficulty] ? t(DIFFICULTY_NAMES[difficulty]) : difficulty || '—';
+export function DifficultyTag({ difficulty, label, size = 'md', class: cls, code }) {
+  const name = label ?? (DIFFICULTY_NAMES[difficulty] ? difficultyLabel(difficulty) : difficulty || '—');
   const color = DIFFICULTY_COLORS[difficulty] || 'var(--text-lo)';
   return html`<span class=${cx('dtag', `dtag--${size}`, cls)} style=${`--d-color:${color}`}>
     <${DifficultyIcon} difficulty=${difficulty} class="dtag__icon" />
@@ -875,19 +1027,63 @@ export function DifficultyTag({ difficulty, size = 'md', class: cls, code }) {
   </span>`;
 }
 
+let measureCanvas = null;
+
 /**
- * Bracketed text input.
- * @param {{ label?: any, micro?: string, value: string, onInput: (v: string) => void, onEnter?: Function,
- *   placeholder?: string, maxLength?: number, transform?: (v: string) => string, autoFocus?: boolean,
- *   disabled?: boolean, size?: 'md'|'lg'|'code', icon?: string, class?: string, inputRef?: any, name?: string }} props
+/**
+ * Whether `text` fits an input's inner width in the input's own ::placeholder font (TextField `placeholderShort`); the
+ * letter spacing is added per character, as a canvas measures without it. Where the pseudo-element's style cannot be
+ * read the input's own font stands in; where nothing can be measured, it fits (the whole placeholder stays).
+ * @param {HTMLInputElement} input
+ * @param {string} text
  */
-export function TextField({ label, micro, value, onInput, onEnter, placeholder, maxLength, transform, autoFocus, disabled, size = 'md', icon, class: cls, inputRef, name, hint, invalid }) {
+export function placeholderFits(input, text) {
+  try {
+    let st = null;
+    try { st = getComputedStyle(input, '::placeholder'); } catch { st = null; }
+    if (!st?.fontSize) st = getComputedStyle(input);
+    measureCanvas ||= document.createElement('canvas');
+    const ctx = measureCanvas.getContext('2d');
+    if (!ctx) return true;
+    ctx.font = `${st.fontStyle} ${st.fontWeight} ${st.fontSize} ${st.fontFamily}`;
+    const width = ctx.measureText(text).width + (parseFloat(st.letterSpacing) || 0) * [...text].length;
+    const cs = getComputedStyle(input);
+    return width <= input.clientWidth - parseFloat(cs.paddingLeft || '0') - parseFloat(cs.paddingRight || '0');
+  } catch { return true; }
+}
+
+/**
+ * Bracketed text input. `ariaLabel` names a field without a visible label; `modalFocus` marks the input as the one a
+ * surrounding `Modal` focuses when it opens (`data-autofocus`); `placeholderShort` stands in for `placeholder` while the
+ * whole one does not fit the field (placeholderFits — checked as the field resizes, e.g. a window or 文字大小 change
+ * that moves a neighbour, and as web fonts arrive). `type` / `autocomplete` / `inputMode` are the caller's own (ours'
+ * additions that upstream dropped; the defaults keep the old behaviour).
+ * @param {{ label?: any, micro?: string, value: string, onInput: (v: string) => void, onEnter?: Function,
+ *   placeholder?: string, placeholderShort?: string, maxLength?: number, transform?: (v: string) => string, autoFocus?: boolean,
+ *   disabled?: boolean, size?: 'md'|'lg'|'code'|string, icon?: string, class?: string, inputRef?: any, name?: string,
+ *   type?: string, autocomplete?: string, inputMode?: string, hint?: any, invalid?: boolean,
+ *   ariaLabel?: string, modalFocus?: boolean }} props
+ */
+export function TextField({ label, micro, value, onInput, onEnter, placeholder, placeholderShort, maxLength, transform, autoFocus, disabled, size = 'md', icon, class: cls, inputRef, name, type = 'text', autocomplete = 'off', inputMode, hint, invalid, ariaLabel, modalFocus = false }) {
   const localRef = useRef(null);
   const ref = inputRef || localRef;
   const composing = useRef(false);
   useEffect(() => {
     if (autoFocus) setTimeout(() => ref.current?.focus(), 60);
   }, []);
+  const [phShort, setPhShort] = useState(false);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!placeholderShort || !placeholder || !el) { setPhShort(false); return undefined; }
+    let live = true;
+    const check = () => { if (live) setPhShort(!placeholderFits(el, placeholder)); };
+    check();
+    const ro = typeof ResizeObserver === 'function' ? new ResizeObserver(check) : null;
+    ro?.observe(el);
+    const fonts = globalThis.document?.fonts;
+    fonts?.addEventListener?.('loadingdone', check);
+    return () => { live = false; ro?.disconnect(); fonts?.removeEventListener?.('loadingdone', check); };
+  }, [placeholder, placeholderShort]);
   const handle = (e) => {
     let v = e.currentTarget.value;
     if (!composing.current && transform) {
@@ -901,8 +1097,9 @@ export function TextField({ label, micro, value, onInput, onEnter, placeholder, 
     ${label || micro ? html`<span class="field__label">${label}${micro ? html`<span class="micro">${micro}</span>` : null}</span>` : null}
     <span class="field__box brackets">
       ${icon ? html`<${Icon} name=${icon} class="field__icon" />` : null}
-      <input id=${id} ref=${ref} class="field__input" name=${name} value=${value} placeholder=${placeholder}
-        maxLength=${maxLength} disabled=${disabled} autocomplete="off" spellcheck=${false}
+      <input id=${id} ref=${ref} class="field__input" name=${name} value=${value} placeholder=${phShort && placeholderShort ? placeholderShort : placeholder}
+        maxLength=${maxLength} disabled=${disabled} type=${type} autocomplete=${autocomplete} inputmode=${inputMode}
+        spellcheck=${false} aria-label=${ariaLabel} data-autofocus=${modalFocus ? '' : undefined}
         onInput=${handle}
         oncompositionstart=${() => { composing.current = true; }}
         oncompositionend=${(e) => { composing.current = false; handle(e); }}

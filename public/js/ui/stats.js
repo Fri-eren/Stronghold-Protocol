@@ -35,7 +35,12 @@
 // (cosmetic plugins only included; a record from before 0.3.0: null — format v2, MIGRATIONS[1]). Such a match is
 // unofficial: the aggregates leave it out unless asked to take it in (aggregateStats `modded` — the overview's
 // 「含插件对局」 switch); the history lists it with its mark.
-// Test matches (DESIGN §34.8) never create local records, including quits. Server awards are
+// Official versions (DESIGN §35.23, M1): every record of another version names it — `version` (a registry id, only when
+// it is not 第二期下半; format v3, MIGRATIONS[2]: a record without one played 第二期下半) — and its id does not include
+// it (a record's id stays what it was). 统计数据 filters by version (recordsOfVersion: the version shown by default,
+// 全部版本 on request) and the levels count the records of one season (recordsOfSeason: 第一期 / 第二期 each have their own
+// 卫戍认证 table).
+// Test matches (DESIGN §54.8) never create local records, including quits. Server awards are
 // zero; a live marker latches until the next match. Legacy marked imports are dropped on load
 // and merge, and pure aggregates/badge helpers exclude them even if handed a raw record.
 //
@@ -48,11 +53,13 @@
 // Pure logic, no Preact / DOM: Node-testable (test/ui/stats.test.js); localStorage is touched only by loadStats /
 // saveStats / their helpers.
 
-import { PHASE } from '../../../shared/constants.js';
+import { parseLegacyBackup } from '../history/legacyBackup.js';
+import { PHASE, MAX_SEATS } from '../../../shared/constants.js';
 import { sanitizeName } from './playerName.js';
+import { DEFAULT_VERSION, versionById } from '../../../shared/versions.js';
 
 /** Current record-envelope version (bump + add a MIGRATIONS step when the record shape changes). */
-export const STATS_VERSION = 2;
+export const STATS_VERSION = 3;
 /** localStorage key under the app's `sp.pref.` prefix (store.js loadPref). */
 export const STATS_PREF_KEY = 'stats';
 /** Oldest records are dropped beyond this many matches. */
@@ -63,6 +70,11 @@ export const FULL_KEEP = 30;
 export const MAX_CHARS = 800_000;
 /** Largest export file the page reads. */
 export const IMPORT_MAX_CHARS = 8_000_000;
+
+const listeners = new Set();
+export function subscribeStats(listener) { listeners.add(listener); return () => listeners.delete(listener); }
+const notifyStats = () => { for (const listener of listeners) listener(); };
+if (typeof window !== 'undefined') window.addEventListener('storage', (e) => { if (e.key === FULL_KEY) notifyStats(); });
 
 const FULL_KEY = `sp.pref.${STATS_PREF_KEY}`;
 const DAMAGED_KEY = `${FULL_KEY}.damaged`;
@@ -87,6 +99,43 @@ export function contentOf(c) {
 }
 /** Did the record's match play gameplay plugins (unofficial)? @param {any} rec */
 export const isModdedRecord = (rec) => !!(isObj(rec) && rec.content);
+
+/** A record's official version field (see the header): a registry id other than 第二期下半, else null. @param {unknown} v */
+export const versionOf = (v) => (typeof v === 'string' && v !== DEFAULT_VERSION && versionById(v) ? v : null);
+
+/** The official version a record played (第二期下半 without `version`). @param {any} rec */
+export const recordVersion = (rec) => versionOf(rec?.version) ?? DEFAULT_VERSION;
+
+/**
+ * The records of one official version (see the header): `version` a registry id, or 'all' / null — every record.
+ * @param {any[]} records @param {string|null} version
+ */
+export function recordsOfVersion(records, version) {
+  const list = Array.isArray(records) ? records : [];
+  return !version || version === 'all' ? list : list.filter((r) => recordVersion(r) === version);
+}
+
+/**
+ * The records of one season (see the header: 第一期 / 第二期 — the activity a version belongs to), every record when
+ * `season` is null.
+ * @param {any[]} records @param {string|null} season
+ */
+export function recordsOfSeason(records, season) {
+  const list = Array.isArray(records) ? records : [];
+  return season ? list.filter((r) => (versionById(recordVersion(r))?.season ?? DEFAULT_VERSION) === season) : list;
+}
+/**
+ * The records the achievement blocks read — 卫戍成就's peak alliance (highestBondRecord) and 策略记录's special marks
+ * (strategyBadgeIds), on 统计数据 and in the lobby's 成就统计 window: a match with gameplay plugins is unofficial and stays
+ * out (#643 checklist §二.6 「不计插件对局」, DESIGN §32.6) unless `withModded` (统计数据's 「含插件对局」) takes it in.
+ * A filter for the callers, not inside the two helpers: the storage budget (fitToBudget) keeps the peak of every record.
+ * @param {any[]} records
+ * @param {boolean} [withModded]
+ */
+export function achievementRecords(records, withModded = false) {
+  const all = Array.isArray(records) ? records : [];
+  return withModded ? all : all.filter((r) => !isModdedRecord(r));
+}
 const int = (v, d) => (Number.isFinite(v) ? Math.round(v) : d);
 const num = (v) => (Number.isFinite(v) ? v : null);
 const bool = (v, d = false) => (typeof v === 'boolean' ? v : d);
@@ -94,7 +143,10 @@ const bool = (v, d = false) => (typeof v === 'boolean' ? v : d);
 const str = (v, max = 64) => (typeof v === 'string' && v.length ? v.slice(0, max) : null);
 
 // per-record bounds (an imported file is foreign data: nothing a row holds may grow without limit)
-const MAX_PLAYERS = 6; // the game seats 4
+// The seats one record keeps: a room's 4 / 8 / 10 / 16 / 20 humans plus the spectator seats that shared the result
+// frame. It used to be 6 ("the game seats 4"), which silently dropped every row past seat 6 — a 8-player match's
+// record then lost the player's own row (selfRowOf fell back to a teammate, and 总览 counted a teammate's result).
+const MAX_PLAYERS = MAX_SEATS + 2;
 const MAX_LINEUP = 12;
 const MAX_ITEMS = 4;
 const MAX_BONDS = 24;
@@ -144,11 +196,9 @@ function fnv1a(s) {
  */
 export function recordId(res, myId) {
   const r = isObj(res) ? res : {};
-  const parts = [r.seed ?? '-', r.durationMs ?? '-', r.modeId ?? '-', r.roundsPassed ?? '-', r.victory ? 1 : 0, myId ?? '-'];
-  // A test result must not collide with a real match of the same seed. The suffix is absent otherwise, so a
-  // normal id stays byte-identical.
-  if (r.test === true) parts.push('test');
-  return `r1.${fnv1a(parts.join('|'))}`;
+  const fields = [r.seed ?? '-', r.durationMs ?? '-', r.modeId ?? '-', r.roundsPassed ?? '-', r.victory ? 1 : 0, myId ?? '-'];
+  if (r.test === true) fields.push('test');
+  return `r1.${fnv1a(fields.join('|'))}`;
 }
 
 /**
@@ -184,6 +234,7 @@ function normalizePlayerRow(raw, quit = false) {
     seat: int(p.seat, 0),
     name: str(p.name, MAX_NAME) || '',
     isBot: bool(p.isBot),
+    ...(Number.isInteger(p.aiTakeoverRound) && p.aiTakeoverRound >= 1 ? { aiTakeoverRound: p.aiTakeoverRound } : {}),
     left: bool(p.left),
     alive: bool(p.alive, true),
     victory: bool(p.victory), // server semantics: team won AND this player was still in at the end
@@ -214,7 +265,15 @@ export function normalizeRecord(raw) {
   // a record IS a played match — no usable players array, no record
   if (!Array.isArray(r.players)) return null;
   const quit = r.end === 'quit';
-  const players = r.players.filter(isObj).slice(0, MAX_PLAYERS).map((p) => normalizePlayerRow(p, quit));
+  const rows = r.players.filter(isObj);
+  const kept = rows.slice(0, MAX_PLAYERS);
+  // a cap must never drop the row the record is about: keep the self row in place of the last kept one
+  const selfId = str(r.selfId);
+  if (selfId && !kept.some((p) => p.playerId === selfId)) {
+    const self = rows.find((p) => p.playerId === selfId);
+    if (self) kept[kept.length - 1] = self;
+  }
+  const players = kept.map((p) => normalizePlayerRow(p, quit));
   if (!players.length) return null;
   const rec = {
     id: str(r.id),
@@ -237,20 +296,20 @@ export function normalizeRecord(raw) {
     teamLp: num(r.teamLp),
     roomMode: r.roomMode === 'solo' || r.roomMode === 'coop' ? r.roomMode : null,
     selfId: str(r.selfId),
+    ...(str(r.cloudAccountId) ? { cloudAccountId: str(r.cloudAccountId) } : {}),
     // the room's cosmetic plugins (see the header): its visual set, null without any (or a record from before 0.3.0)
     vs: vsOf(r.vs),
     // the room's gameplay plugins (see the header): its content set, null for the original game
     content: contentOf(r.content),
+    // the official version it played (see the header): a registry id other than 第二期下半, else left out
+    ...(versionOf(r.version) ? { version: versionOf(r.version) } : {}),
+    ...(r.test === true ? { test: true, testActions: int(r.testActions, 0) } : {}),
     players,
   };
-  // Only the literal true. A hand-edited string cannot mark a real match as a test, and a missing key leaves
-  // the content id of a normal record unchanged.
-  if (r.test === true) rec.test = true;
-  if (rec.test === true && Number.isInteger(r.testActions) && r.testActions >= 0 && r.testActions <= 1e6) rec.testActions = r.testActions;
   if (r.compact === true) rec.compact = true;
   // an id-less (hand-made) record gets a content id, so both copies of it land on the same key (`vs` and `content` left
   // out: the id of a record from before 0.3.0 stays the same)
-  if (!rec.id) rec.id = `c.${fnv1a(JSON.stringify({ ...rec, vs: undefined, content: undefined }))}`;
+  if (!rec.id) rec.id = `c.${fnv1a(JSON.stringify({ ...rec, vs: undefined, content: undefined, version: undefined, cloudAccountId: undefined }))}`;
   return rec;
 }
 
@@ -265,6 +324,9 @@ export function normalizeRecord(raw) {
  */
 export const MIGRATIONS = {
   1: (stats) => ({ v: 2, records: (Array.isArray(stats.records) ? stats.records : []).map((r) => (isObj(r) ? { ...r, content: null } : r)) }),
+  // 2 → 3 (0.3.2, DESIGN §35.23): records name another official version (`version`); one without played 第二期下半 —
+  // nothing to rewrite, the version keeps an older build from stripping the field
+  2: (stats) => ({ v: 3, records: Array.isArray(stats.records) ? stats.records : [] }),
 };
 
 /** Newest first (the stored order): by time, then id. */
@@ -330,10 +392,25 @@ export function loadStats() {
   return { ...stats, newer, dropped, damaged: false };
 }
 
+/**
+ * The stored records for a glance (the lobby's 成就统计 card): read and migrated in memory only — nothing is written back
+ * and an unreadable or newer value reads as no records, so the 统计数据 page still finds it and says so.
+ * @returns {any[]}
+ */
+export function peekStatsRecords() {
+  const raw = readRaw();
+  if (raw == null) return [];
+  let parsed;
+  try { parsed = JSON.parse(raw); } catch { return []; }
+  if (!isObj(parsed) || !Array.isArray(parsed.records)) return [];
+  const { stats, newer } = migrateStats(parsed);
+  return newer ? [] : stats.records;
+}
+
 // ---- compaction + the storage budget ---------------------------------------------------------------------------
 
 const COMPACT_FRAME = ['id', 'v', 't', 'end', 'victory', 'roundsPassed', 'lastRound', 'hiddenReached', 'hiddenCleared', 'reason', 'modeId',
-  'difficulty', 'roomMode', 'durationMs', 'selfId', 'vs', 'content', 'test', 'testActions'];
+  'difficulty', 'roomMode', 'durationMs', 'selfId', 'cloudAccountId', 'vs', 'content', 'version', 'test', 'testActions'];
 
 /**
  * The compact form of a record: the frame and the player's OWN row without lineup, bonds and name — everything the
@@ -350,8 +427,8 @@ export function compactRecord(rec) {
   out.players = self ? [{
     playerId: self.playerId, seat: self.seat, alive: self.alive, victory: self.victory, roundsPassed: self.roundsPassed,
     eliminatedRound: self.eliminatedRound, bandId: self.bandId, title: self.title, left: self.left, stats: self.stats,
+    ...(Number.isInteger(self.aiTakeoverRound) ? { aiTakeoverRound: self.aiTakeoverRound } : {}),
     trophies: self.trophies,
-    reward: self.reward,
     ...(usedBondIds.length ? { usedBondIds } : {}),
     ...(self.creditedKills != null ? { creditedKills: self.creditedKills } : {}),
   }] : [];
@@ -383,8 +460,9 @@ export function fitToBudget(records, maxChars = MAX_CHARS) {
 export function highestBondRecord(records) {
   let best = null;
   for (const record of records) {
-    if (record.end === 'quit' || record.compact || record.test === true) continue;
+    if (record.test === true || record.end === 'quit' || record.compact) continue;
     const player = selfRowOf(record);
+    if (Number.isInteger(player?.aiTakeoverRound)) continue;
     for (const bond of player?.bonds || []) {
       if (!bond.active || !Number.isFinite(bond.layers) || bond.layers <= 0) continue;
       if (!best || bond.layers > best.bond.layers) best = { record, player, bond };
@@ -401,12 +479,13 @@ export function highestBondRecord(records) {
  */
 export function saveStats(stats) {
   if (stats.newer) return false;
-  let recs = fitToBudget(stats.records.filter(r => r.test !== true));
+  let recs = fitToBudget(stats.records.filter(record => record.test !== true));
   for (;;) {
     try {
       const ls = globalThis.localStorage;
       if (!ls) return false; // no storage at all (disabled by the browser)
       ls.setItem(FULL_KEY, JSON.stringify({ v: STATS_VERSION, records: recs }));
+      notifyStats();
       return true;
     } catch { /* quota or storage disabled — fall through to shrinking */ }
     if (recs.length <= 8) return false; // a small history that still does not fit is foreign quota pressure
@@ -433,9 +512,9 @@ export function roomModeOf(modeId, roomMode) {
  * without players (the error-path settlement) or matches the local player did not take part in (spectator
  * seats get every result pushed too — eliminated players, who ARE in players[], keep recording).
  * @param {any} res raw m.result payload
- * @param {{ myId?: string|null, roomMode?: string|null, vs?: string|null, content?: any, now?: number }} ctx
+ * @param {{ myId?: string|null, roomMode?: string|null, vs?: string|null, content?: any, version?: string|null, now?: number }} ctx
  *   vs: the room's visual set (room.state.content.vs); content: room.state.content (its content set when it played
- *   gameplay plugins) — see the header
+ *   gameplay plugins); version: the official version it played (null / 第二期下半: left out) — see the header
  * @returns {any|null}
  */
 export function buildRecord(res, ctx = {}) {
@@ -467,6 +546,7 @@ export function buildRecord(res, ctx = {}) {
     selfId: myId,
     vs: vsOf(ctx.vs),
     content: contentOf(ctx.content),
+    version: ctx.version ?? null,
     players: r.players,
   });
 }
@@ -477,9 +557,9 @@ export function buildRecord(res, ctx = {}) {
  * What the page remembers of the match on screen, so that giving it up can still be recorded: when the page first saw
  * it, whether that was at the start (a duration is only kept then), and the last round the player was seen alive in
  * (the server tells the others at the settlement, a leaver nothing).
- * @returns {{ active: boolean, test: boolean, startedAt: number, sawStart: boolean, aliveRound: number|null }}
+ * @returns {{ active: boolean, startedAt: number, sawStart: boolean, aliveRound: number|null, test: boolean }}
  */
-export const createLiveMatch = () => ({ active: false, test: false, startedAt: 0, sawStart: false, aliveRound: null });
+export const createLiveMatch = () => ({ active: false, startedAt: 0, sawStart: false, aliveRound: null, test: false });
 
 /** The module's own tracker (fed by installStatsRecorder, read by recordQuit). */
 export const liveMatch = createLiveMatch();
@@ -493,11 +573,7 @@ export const liveMatch = createLiveMatch();
 export function observeMatch(live, state, now = Date.now()) {
   const pub = state?.match?.public;
   const inMatch = !!pub && !!pub.phase && pub.phase !== PHASE.LOBBY && pub.phase !== PHASE.RESULT && !state.match.result;
-  if (!inMatch) {
-    live.active = false;
-    if (!pub && state?.room?.test !== true) live.test = false;
-    return live;
-  }
+  if (!inMatch) { live.active = false; return live; }
   const round = Number(pub.round) || 0;
   if (!live.active) {
     live.active = true;
@@ -541,7 +617,7 @@ export function buildQuitRecord(state, ctx = {}) {
   const now = int(ctx.now, Date.now());
   const pub = state?.match?.public;
   const myId = str(state?.me?.playerId);
-  if (pub?.test === true || state.room?.test === true || live.test === true || !pub || !myId || state.match.result || !live.active) return null;
+  if (!pub || !myId || state.match.result || !live.active || live.test || pub.test === true || state.room?.test === true) return null;
   const row = Array.isArray(pub.players) ? pub.players.find((p) => isObj(p) && p.playerId === myId) : null;
   if (!row) return null; // a spectator seat is no player of the match
   const alive = row.alive !== false;
@@ -552,7 +628,7 @@ export function buildQuitRecord(state, ctx = {}) {
   return normalizeRecord({
     v: STATS_VERSION,
     t: now,
-    id: `q.${fnv1a([myId, live.startedAt, pub.modeId ?? '-', state.room?.code ?? '-', ...(pub.test === true ? ['test'] : [])].join('|'))}`,
+    id: `q.${fnv1a([myId, live.startedAt, pub.modeId ?? '-', state.room?.code ?? '-'].join('|'))}`,
     end: 'quit',
     victory: false,
     roundsPassed,
@@ -572,8 +648,11 @@ export function buildQuitRecord(state, ctx = {}) {
     selfId: myId,
     vs: vsOf(state.room?.content?.vs),
     content: contentOf(state.room?.content),
+    // the room's version, else the frames' (m.public `version`; absent = 第二期下半, as versions.js matchFrameVersion)
+    version: state.room ? state.room.version ?? null : str(pub.version) ?? null,
     players: [{
       playerId: myId, seat: row.seat, name: row.name, isBot: false, left: true, alive, victory: false, roundsPassed,
+      ...(Number.isInteger(row.aiTakeoverRound) ? { aiTakeoverRound: row.aiTakeoverRound } : {}),
       eliminatedRound: alive ? null : live.aliveRound, lp: row.lp, bandId: row.bandId,
     }],
   });
@@ -603,12 +682,11 @@ export function recordToResult(rec) {
     hiddenBossId: r.hiddenBossId,
     seed: r.seed,
     durationMs: r.durationMs,
+    ...(r.test ? { test: true, testActions: r.testActions } : {}),
     teamLp: r.teamLp,
     players: r.players,
   };
   if (Number.isFinite(r.lastRound)) res.lastRound = r.lastRound;
-  if (r.test === true) res.test = true;
-  if (Number.isInteger(r.testActions)) res.testActions = r.testActions;
   return res;
 }
 
@@ -619,7 +697,7 @@ export function recordToResult(rec) {
  * @returns {{ stats: { v: number, records: any[] }, added: boolean }}
  */
 export function appendRecord(stats, record) {
-  if (!record || record.test === true || !record.id) return { stats, added: false };
+  if (!record || !record.id || record.test === true) return { stats, added: false };
   if (stats.records.some((r) => r.id === record.id)) return { stats, added: false };
   const records = [record, ...stats.records].slice(0, MAX_RECORDS);
   return { stats: { v: STATS_VERSION, records }, added: true };
@@ -643,7 +721,7 @@ function storeRecord(rec) {
  * @returns {any|null}
  */
 export function recordResult(res, ctx = {}) {
-  if (liveMatch.test === true) return null;
+  if (liveMatch.active && liveMatch.test) return null;
   return storeRecord(buildRecord(res, ctx));
 }
 
@@ -685,6 +763,9 @@ export function mergeStats(a, b) {
  *   not be read; name = newest usable imported self nickname (the caller only adopts it when its current name is empty)
  */
 export function importStats(raw, current) {
+  if (raw?.format === 'stronghold-match-history') {
+    raw = { v: STATS_VERSION, records: parseLegacyBackup(JSON.stringify(raw)).map((r) => buildRecord(r.result, { myId: r.playerId, now: r.endedAt })).filter(Boolean) };
+  }
   if (isObj(raw) && raw.kind != null && raw.kind !== 'local-stats') {
     const err = new Error('not a stats export'); // the page shows its own text
     err.code = 'stats-bad-file';
@@ -720,7 +801,8 @@ export function exportStats(stats) {
     kind: 'local-stats',
     v: STATS_VERSION,
     exportedAt: new Date().toISOString(),
-    records: fitToBudget(Array.isArray(stats?.records) ? stats.records : []),
+    records: fitToBudget(Array.isArray(stats?.records) ? stats.records : [])
+      .map(({ cloudAccountId, ...record }) => record),
   };
 }
 
@@ -765,8 +847,8 @@ export function roundsOf(rec) {
  */
 export function countsTowardStats(rec) {
   if (!isObj(rec)) return false;
-  // Legacy test records never count. There is no switch that counts it (DESIGN §34.8).
-  if (rec.test === true) return false;
+  // Legacy test records never count. There is no switch that counts it (DESIGN §54.8).
+  if (rec.test === true || Number.isInteger(selfRowOf(rec)?.aiTakeoverRound)) return false;
   if (rec.end !== 'quit') return true;
   const self = selfRowOf(rec);
   if (!self) return false;
@@ -784,9 +866,9 @@ function usedBondIdsOf(player) {
 export function strategyBadgeIds(records, bands) {
   const clears = new Map();
   for (const rec of Array.isArray(records) ? records : []) {
-    if (!rec || rec.end === 'quit' || rec.test === true || rec.difficulty === 'TRAINING' || rec.modeId === 'mode_training_1') continue;
+    if (!rec || rec.test === true || rec.end === 'quit' || rec.difficulty === 'TRAINING' || rec.modeId === 'mode_training_1') continue;
     const self = selfRowOf(rec);
-    if (!self?.bandId || !selfWon(rec, self)) continue;
+    if (!self?.bandId || Number.isInteger(self.aiTakeoverRound) || !selfWon(rec, self)) continue;
     clears.set(self.bandId, (clears.get(self.bandId) || 0) + 1);
   }
   return Object.values(bands || {}).filter((band) => Number.isInteger(band.victorCount) && band.victorCount > 0
@@ -806,13 +888,12 @@ export function strategyBadgeIds(records, bands) {
  */
 export function aggregateStats(records, { modded: withModded = false } = {}) {
   const all = Array.isArray(records) ? records : [];
-  // Test matches stay out of every tally, including the 「含插件对局」 set. `total` still counts the history row.
-  const testN = all.filter((r) => isObj(r) && r.test === true).length;
-  const countable = all.filter((r) => !(isObj(r) && r.test === true));
-  const official = withModded ? countable : countable.filter((r) => !isModdedRecord(r));
+  const eligible = all.filter((r) => r?.test !== true);
+  const official = withModded ? eligible : eligible.filter((r) => !isModdedRecord(r));
   const rs = official.filter(countsTowardStats);
   const out = {
-    total: all.length, count: rs.length, excluded: official.length - rs.length, modded: countable.length - official.length, test: testN, wins: 0,
+    total: all.length, count: rs.length, excluded: official.length - rs.length,
+    test: all.length - eligible.length, modded: eligible.length - official.length, wins: 0,
     rounds: { total: 0, max: 0 },
     duration: { totalMs: 0 },
     hidden: { reached: 0, cleared: 0 },

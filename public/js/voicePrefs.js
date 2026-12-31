@@ -19,9 +19,17 @@ export function sanitizeVoiceOverrides(raw) {
   return out;
 }
 
+/**
+ * The manifest tree of a dub: `audio.voice` / VOICE_TREES — or, in a manifest of this fork's earlier releases, its
+ * `voiceByLang` alias ({ cn, jp, en }).
+ */
+export function dubTree(audio, lang) {
+  return audio?.[TREE[lang]] ?? audio?.voiceByLang?.[lang] ?? null;
+}
+
 /** This server's manifest lists at least one line of `charId` in `lang`. */
 function hasTree(audio, charId, lang) {
-  const slots = audio?.[TREE[lang]]?.[charId];
+  const slots = dubTree(audio, lang)?.[charId];
   return !!slots && typeof slots === 'object' && !Array.isArray(slots) && Object.keys(slots).length > 0;
 }
 
@@ -30,8 +38,8 @@ function hasTree(audio, charId, lang) {
  * Without `opts.audio` (tests and callers from before the extra dubs) the 0.2.3 rule stands: an own 'cn' or 'jp'
  * wins, otherwise the global language is 'jp' or 'cn'. 'en' / 'kr' / 'native' are not applied on that path.
  * With `audio` (including an empty object): the operator's own choice when this server has that tree, else the
- * own-language dub when `opts.native` is on and the operator has one, else the global language when that tree is
- * present (中文 always), else 'cn'.
+ * own-language dub ('native') when `opts.native` is on and the operator has one, then the global dub.
+ * If the global dub is unavailable, use Chinese or the Japanese dub of a Japanese-only operator.
  * @param {string} charId
  * @param {string} globalLang
  * @param {Record<string, string>|null|undefined} overrides
@@ -45,6 +53,7 @@ export function voiceLangFor(charId, globalLang, overrides, opts) {
   if (VOICE_PICKS.includes(own) && hasTree(audio, charId, own)) return own;
   if (opts.native === true && hasTree(audio, charId, 'native')) return 'native';
   const global = VOICE_LANGS.includes(globalLang) ? globalLang : 'cn';
-  if (global === 'cn' || hasTree(audio, charId, global)) return global;
+  if (hasTree(audio, charId, global)) return global;
+  if (!hasTree(audio, charId, 'cn') && hasTree(audio, charId, 'jp')) return 'jp';
   return 'cn';
 }

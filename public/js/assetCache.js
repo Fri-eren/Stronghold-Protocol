@@ -1,13 +1,4 @@
-// Imported art in Cache Storage, and the predicate the classic worker in public/sw.js duplicates.
-//
-// Keep IMPORTED_ASSET_CACHE, IMPORTED_ASSET_CACHE_PREFIX and IMPORTED_ASSET_PATH byte-for-byte in sync with
-// public/sw.js. That file is a classic script (not a module) so Firefox 108 and Safari 16.4 can register it; it
-// cannot import this module. A unit test fails if the two copies disagree.
-//
-// The worker serves only same-origin GET of a content-hashed /assets/, /fonts/ or /media/ URL. A hit comes from
-// this cache. A miss goes to the network and is not written here. HTML, scripts, /data/, /sim/ and /ws are never
-// matched. A Range request is left to the network so audio seeking still reaches the server. What an import stored is
-// also listed in one index entry of the cache (IMPORTED_INDEX_URL): Chrome cannot list a cache that large.
+// Legacy imported-cache maintenance still used by settings. Resource downloads use resources/.
 
 /** Cache Storage name. Bump the suffix to drop previously imported bytes on the next activation. */
 export const IMPORTED_ASSET_CACHE = 'sp-imported-assets-v1';
@@ -15,79 +6,11 @@ export const IMPORTED_ASSET_CACHE = 'sp-imported-assets-v1';
 /** Prefix of every version of this cache. Activation deletes other names that start with it. */
 export const IMPORTED_ASSET_CACHE_PREFIX = 'sp-imported-assets-';
 
-/** Pathname of a URL this cache may answer. The hash is the same 16 hex digits as shared/assetPaths.js. */
-export const IMPORTED_ASSET_PATH = /^\/(?:assets|fonts|media)\/~[0-9a-f]{16}\//;
-
-/**
- * Whether a request should be answered from the import cache.
- * `pageOrigin` is the page (and the worker) origin. A relative URL is resolved against it.
- * @param {Request | { url?: string, method?: string, headers?: { get?: Function, range?: string } } | string} request
- * @param {string} [pageOrigin]
- */
-export function shouldServeImportedAsset(request, pageOrigin) {
-  const method = typeof request === 'string' ? 'GET' : (request?.method || 'GET');
-  if (String(method).toUpperCase() !== 'GET') return false;
-  if (request && typeof request === 'object' && request.headers) {
-    const headers = request.headers;
-    const range = typeof headers.get === 'function' ? headers.get('range') : (headers.range || headers.Range);
-    if (range) return false;
-  }
-  const raw = typeof request === 'string' ? request : request?.url;
-  if (!raw || !pageOrigin) return false;
-  let url;
-  try { url = new URL(raw, pageOrigin); } catch { return false; }
-  if (url.origin !== pageOrigin) return false;
-  return IMPORTED_ASSET_PATH.test(url.pathname);
-}
-
 /** Why import is unavailable, or `{ ok: true }` on a secure context that has the APIs. */
 export function importSupport(nav = globalThis.navigator, secure = globalThis.isSecureContext) {
   if (!secure) return { ok: false, reason: 'insecure' };
   if (!nav?.serviceWorker || !globalThis.caches || !globalThis.crypto?.subtle) return { ok: false, reason: 'unsupported' };
   return { ok: true };
-}
-
-/**
- * Register public/sw.js. Failures are swallowed: a missing worker must not stop the game.
- * Call only from boot. Unit tests import the downloader and must not register a worker as a side effect.
- * @returns {Promise<boolean>}
- */
-export function registerImportedAssetWorker(nav = globalThis.navigator, secure = globalThis.isSecureContext) {
-  if (!secure || !nav?.serviceWorker?.register) return Promise.resolve(false);
-  return nav.serviceWorker.register('/sw.js', { scope: '/', updateViaCache: 'none' }).then(() => true, () => false);
-}
-
-/** Content-Type stored with an imported response, chosen from the URL the game will request. */
-export function contentTypeFor(url) {
-  const path = String(url || '').split('?')[0].toLowerCase();
-  if (path.endsWith('.png')) return 'image/png';
-  if (path.endsWith('.jpg') || path.endsWith('.jpeg')) return 'image/jpeg';
-  if (path.endsWith('.webp')) return 'image/webp';
-  if (path.endsWith('.gif')) return 'image/gif';
-  if (path.endsWith('.mp3')) return 'audio/mpeg';
-  if (path.endsWith('.ogg') || path.endsWith('.oga')) return 'audio/ogg';
-  if (path.endsWith('.m4a') || path.endsWith('.aac')) return 'audio/aac';
-  if (path.endsWith('.wav')) return 'audio/wav';
-  if (path.endsWith('.opus')) return 'audio/ogg';
-  if (path.endsWith('.woff2')) return 'font/woff2';
-  if (path.endsWith('.woff')) return 'font/woff';
-  if (path.endsWith('.css')) return 'text/css; charset=utf-8';
-  if (path.endsWith('.json')) return 'application/json';
-  if (path.endsWith('.atlas')) return 'text/plain; charset=utf-8';
-  return 'application/octet-stream';
-}
-
-/** Put one body at each URL. Each put gets its own copy: Cache Storage consumes the body. */
-export async function putImportedAsset(cache, urls, bytes, typeFor = contentTypeFor) {
-  const body = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
-  await Promise.all([...urls].map((url) => {
-    const copy = body.slice();
-    const response = new Response(copy, {
-      status: 200,
-      headers: { 'Content-Type': typeFor(url) },
-    });
-    return cache.put(url, response);
-  }));
 }
 
 function pathnameOf(url) {
@@ -100,6 +23,14 @@ function pathnameOf(url) {
  * cache of more than about 15,000 entries ("Operation too large"); a whole pack stores some 43,000 (the audio twice).
  */
 export const IMPORTED_INDEX_URL = '/sp-imported-index.json';
+
+// CacheStorage is shared by tabs, but its read/merge/put sequence is not atomic. Use one origin-wide lock for
+// both index writers. A browser without Web Locks (navigator.locks), and Node 22's Cache API test adapters, keep the
+// previous sequential behaviour: the same updates, without cross-tab serialization.
+function withImportIndexLock(update) {
+  const locks = globalThis.navigator?.locks;
+  return locks?.request ? locks.request(`${IMPORTED_ASSET_CACHE}:index`, update) : update();
+}
 
 /** The index as a Set, or null without a readable one. */
 async function readImportIndex(cache) {
@@ -144,6 +75,10 @@ export async function listImportedPaths(cachesApi = globalThis.caches) {
  * @param {Iterable<string>} paths
  */
 export async function addImportedPaths(cache, paths) {
+  return withImportIndexLock(() => addToImportIndex(cache, paths));
+}
+
+async function addToImportIndex(cache, paths) {
   let all = await readImportIndex(cache);
   if (!all) {
     try { all = await keyPaths(cache); } catch { all = new Set(); }
@@ -172,6 +107,10 @@ export async function countImportedFiles(cachesApi = globalThis.caches) {
  * @returns {Promise<{ removed: number, removedFiles: number, kept: number }>}
  */
 export async function pruneImportedPaths(wanted, cachesApi = globalThis.caches) {
+  return withImportIndexLock(() => pruneImportIndex(wanted, cachesApi));
+}
+
+async function pruneImportIndex(wanted, cachesApi) {
   const cache = await cachesApi.open(IMPORTED_ASSET_CACHE);
   // no index yet: the keys, when Cache.keys() still answers (a whole pack always wrote an index)
   const stored = (await readImportIndex(cache)) ?? await keyPaths(cache);

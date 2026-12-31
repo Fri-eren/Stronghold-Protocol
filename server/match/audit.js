@@ -26,8 +26,8 @@
 //   drafts        every seat holds an allowed band with LP = totalHp; 机变: one card per alive player, card ↔ picker
 //                 maps consistent, 6 (co-op) / 3 (solo) cards
 //   联防          decided after the COMBAT_END pause from the players still in: runs iff co-op with ≥ 1 leaker and
-//                 ≥ 1 perfect player; helpers = unite.js helperOrder (PRTS: units > active bond > layers > standing
-//                 units > seat, research 08 §5); leakers = players with counted leaks
+//                 ≥ 1 perfect player; helpers = unite.js helperOrder (seeded random among perfect players with units
+//                 in a running match; direct fixtures without a seed keep the metric order); leakers = players with counted leaks
 //   settle        no unite ⇒ loss = min(cap, counted leaks); after 联防 a leaker loses ≤ cap (its leaked enemies'
 //                 offspring count too), everybody else ≤ min(cap, own counted leaks); LP ≤ 0 ⇔ eliminated
 //   final assault fields follow the saved per-match pairs, team LP = Σ alive LP, boss pool = bossPoolHp(); hidden core only
@@ -130,7 +130,7 @@ export function attachAudit(m, { invariants = true, limit = 200 } = {}) {
           if (t > ps.shop.level) fail(`${ps.playerId}: rolled tier ${t} at shop level ${ps.shop.level}`);
           // (a slotted 自选 piece comes from the player's own stock, 0.2.0 player/diy.js — once the 调度中心 is at its level)
           const diy = ps.diyStock && ps.diyStock.has(base) ? ps.diyStock.entries.get(base) : null;
-          if (!m.pool.has(base) && !diy) fail(`${ps.playerId}: rolled ${s.id} outside the match pool (banned/hidden)`);
+          if (!ps.pool.has(base) && !diy) fail(`${ps.playerId}: rolled ${s.id} outside the match pool (banned/hidden)`);
           if (diy && ps.shop.level < diy.shopLevel) fail(`${ps.playerId}: rolled 自选 ${s.id} at shop level ${ps.shop.level} < ${diy.shopLevel}`);
           if (s.basePrice !== gd.chessPrice(s.id)) fail(`${ps.playerId}: ${s.id} basePrice ${s.basePrice} != ${gd.chessPrice(s.id)}`);
         });
@@ -194,7 +194,8 @@ export function attachAudit(m, { invariants = true, limit = 200 } = {}) {
     });
     wrap(ps, 'sell', function (orig, uid) {
       const loc = ps.find(uid);
-      const gain = loc && loc.piece.kind === 'chess' ? gd.sellPrice(loc.piece.id) : null;
+      // the price the model resolves for the piece (pieces.js sellPriceOf: a 特质's fixed / grown price, else the table)
+      const gain = loc && loc.piece.kind === 'chess' ? ps.sellPriceOf(loc.piece) : null;
       const f0 = ps.funds;
       const fx = hasSpendEffects(m, ps);
       const res = orig(uid);
@@ -297,6 +298,9 @@ export function attachAudit(m, { invariants = true, limit = 200 } = {}) {
     runInvariants();
     check('band draft', () => {
       if (m.phase !== PHASE.BAND_DRAFT) return;
+      // Fixed pool groups draft in parallel: each group has its own order and countdown (the stage facade exposes
+      // the first one for legacy single-pool readers). The group-aware checks live in test/match/group-*.test.js.
+      if (m.poolGroups.length > 1) return;
       const d = m.draft;
       const ids = m.order.map((p) => p.playerId).sort();
       if (JSON.stringify(d.order.slice().sort()) !== JSON.stringify(ids)) fail(`draft order ${d.order} != seats ${ids}`);
@@ -335,6 +339,7 @@ export function attachAudit(m, { invariants = true, limit = 200 } = {}) {
     const res = orig();
     check('sp turn', () => {
       if (m.phase !== PHASE.SP_DRAFT || !m.sp) return;
+      if (m.poolGroups.length > 1) return;
       const s = m.sp;
       if (s.idx >= s.order.length) return;
       if (m.soloUntimed) { if (m.deadline) fail('untimed 机变 is timed'); } else expectDeadline(s.idx === 0 ? gd.timer('spFirst') : gd.timer('spTurn'), `SP_DRAFT turn ${s.idx}`);
@@ -343,7 +348,7 @@ export function attachAudit(m, { invariants = true, limit = 200 } = {}) {
   });
   wrap(m, 'finishSpDraft', function (orig) {
     const s = m.sp;
-    if (m.phase === PHASE.SP_DRAFT && s) check('sp draft', () => {
+    if (m.phase === PHASE.SP_DRAFT && s && m.poolGroups.length === 1) check('sp draft', () => {
       const alive = m.alivePlayers().map((p) => p.playerId);
       const want = m.isSolo ? 3 : 6;
       if (s.cards.length > want) fail(`${s.cards.length} 机变 cards (max ${want})`);
@@ -424,8 +429,8 @@ export function attachAudit(m, { invariants = true, limit = 200 } = {}) {
       for (const [ps, lp0] of before) {
         const r = m.lastResults.get(ps.playerId) || { leaked: [] };
         const counted = (r.leaked || []).filter((l) => l && l.counted !== false).length;
-        // after 联防 a leaker pays for every surviving enemy of its source — the enemies the field itself spawned while it
-        // ran (splitters, summoners: `uniteRuntime`) are not billable — so only the cap bounds it; everybody else never exceeds own leaks
+        // after 联防 a leaker pays for every surviving enemy of its source — enemies spawned by its leaked enemies
+        // (splitters, summoners) included — so only the cap bounds it; everybody else never exceeds own leaks
         const max = uniteRan && plan.leakers.includes(ps) ? cap : Math.min(cap, counted);
         if (ps.alive) {
           const loss = lp0 - ps.lp;
@@ -469,7 +474,7 @@ export function attachAudit(m, { invariants = true, limit = 200 } = {}) {
       if (hidden && m.teamLp !== teamLp0) fail(`hidden core changed team LP ${teamLp0} → ${m.teamLp}`);
       const want = bossPoolHp(gd, hidden ? m.hiddenBossId : m.bossId, alive.length);
       if (!m.bossPool || m.bossPool.maxHp !== want) fail(`boss pool ${m.bossPool && m.bossPool.maxHp} != ${want}`);
-      if (hidden && !hiddenEligible(gd, { layerSum: m.hiddenLayerSum, teamLp: m.teamLp })) fail('hidden core entered while not eligible');
+      if (hidden && !hiddenEligible(gd, { layerSum: m.hiddenLayerSum, teamLp: m.teamLp, players: m.alivePlayers().length })) fail('hidden core entered while not eligible');
       if (hidden && gd.difficulty === 'FUNNY') fail('hidden core on FUNNY');
     });
     return res;

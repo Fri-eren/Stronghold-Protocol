@@ -1,34 +1,69 @@
-// Lobby screen: pick 独立模拟 / 同盟模拟 and a difficulty (标准/险境/绝境/终极), create a room,
-// or join one with a 同盟密钥 (recent codes remembered) — as a player (加入同盟) or in one of its MAX_SPECTATORS
-// spectator seats (观战: room.spectate, also while its match runs; community report #26, a remake feature — the
-// official room has none). Shows connection status + ping. The top bar opens the read-only S.W.E.E.P.报告
-// (screens/sweep.js: 盟约 / 策略 / 敌方资料 and the enemy codex).
+import { AccountMeChip } from '../ui/accounts.js';
+import { MatchmakingCount } from '../ui/matchmaking.js';
+import { Emblem } from './title.js';
+import { LobbyMediaButton, LobbyScene, OwnBackdrop } from '../ui/lobbyMedia.js';
+import { LobbyChatButton } from '../ui/serverChat.js';
+import { Sprite } from '../ui/gameComponents.js';
+// Lobby screen — a hub (owner's request, 2026-10-13): an original backdrop (ui/lobbyMedia.js: one of the generated
+// scenes, ui/hubScene.js, or the player's own picture) with the game's dot-matrix emblem in the middle, a left column (密钥加入 · tips), a right
+// column (S.W.E.E.P.报告 (screens/sweep.js) · 干员调配) and the entries at the bottom right:
+// 独立模拟 / 同盟模拟 open the start sheet (difficulty 标准/险境/绝境/终极) and 选择同盟方式, 同盟匹配 opens THIS fork's
+// own queue (queue.join; see below). The 密钥加入 dialog joins with a 同盟密钥 (recent codes remembered) — as a
+// player (加入同盟) or in one of its MAX_SPECTATORS spectator seats (观战: room.spectate, also while its match runs;
+// community report #26). The server is picked on the title screen.
+//
+// The hub's PUBLIC ROOM DIRECTORY is deliberately ABSENT (owner's request, 2026-10-15): the 缺人同盟 card, the 三服统一大厅
+// list, the 浏览公开同盟 / 搜寻队友 pills and the 私密房间 switch all needed messages this server does not have
+// (room.list / room.setPrivate / match.queue / room.setRandom, see AGENTS.md), so every one of them was dead — the card
+// read a store key nothing writes and rendered an empty box forever. This fork's own door is the room key (密钥加入) plus
+// the optional 门户登记 (server/http/portalRoom.js), which publishes a room to the 联机站 for ten minutes.
 //
 // Difficulty descriptions come from data/config.json `modes[modeId]` when present, else from the
 // official act2autochess `modeDataDict` texts embedded below (desc + effectDescList), so the
 // screen is complete before data is generated. Rounds: solo 标准 = 9, everything else 14 (+R15
 // hidden core on 险境+), per research 00-INDEX §2. Battlefield pool (`modes[].stages`): 标准 always
 // plays 战场#01, 险境 draws one of 8, 绝境 / 终极 one of 7 (m01 excluded).
+// Official versions (DESIGN §35.23, M1; versions.js): with welcome.versions the top bar shows the version chip (ui/
+// versionPicker.js VersionSwitch — this browser's choice, its data loaded and checked by content.js), the title names a
+// version other than 第二期下半, 选择模拟协议 offers the difficulties of the version shown (its config's modes: 第一期 and
+// 第二期上半 have no 终极; the remembered difficulty, when it is not offered, shows as the server's fallback — the highest
+// offered below it — and stays remembered until the player picks one; the cards wait while the version loads), 创建同盟 /
+// 独立模拟 create the room in that version (room.create `version`), and the 成就统计 card counts the records of its season.
 // Texts go through t() (docs/I18N.md); the module-level tables hold msgids (N_) translated where they are shown, the
 // config.json mode texts come localized from data.js.
 
-import { TestMark } from '../ui/testConsole.js';
 import { ResumeMatchButton } from '../ui/resumeMatch.js';
+import { VersionSwitch } from '../ui/versionPicker.js';
 import { useEffect, useRef, useState } from '../../vendor/hooks.module.js';
-import { DIFFICULTIES, DIFFICULTY_NAMES, DIFFICULTY_COLORS, ROOM_CODE_LEN, MAX_SEATS, MAX_SPECTATORS, modeIdFor, ERR } from '../../../shared/constants.js';
-import { html, confirmDialog, Button, Icon, MicroLabel, Panel, TextField, PingPill, AvatarFrame, Tooltip, Spinner, DifficultyIcon, doctorNo } from '../ui/components.js';
+import { ALL_DIFFICULTIES, DIFFICULTIES, DIFFICULTY_NAMES, difficultyLabel, DIFFICULTY_COLORS, ROOM_CODE_LEN, MAX_SEATS, DEFAULT_SEATS, ROOM_CAPACITIES, MAX_SPECTATORS, modeIdFor, ERR } from '../../../shared/constants.js';
+import { RANDOM_MODE, RANDOM_MODE_ENABLED } from '../../../shared/randomMode.js';
+import { versionById } from '../../../shared/versions.js';
+import { lobbyVersion, offeredDifficulties, fallbackDifficulty, seasonOf, versionTitle } from '../versions.js';
+import { AllianceBackdrop, useLobbyArt } from '../ui/allianceScene.js';
+import { RegulationBackdrop, REGULATION } from '../ui/regulationBackdrop.js';
+import { html, Button, Icon, MicroLabel, PingPill, Spinner, DifficultyIcon } from '../ui/components.js';
+import { OnlinePill } from '../ui/online.js';
 import { toast, toastError } from '../ui/toasts.js';
-import { GuideButton } from '../ui/guide.js';
+import { GuideButton, openGuide } from '../ui/guide.js';
 import { openStats } from './stats.js';
-import { SweepReport } from './sweep.js';
+import { AchievementEntry, AchievementPanel } from '../ui/achievements.js';
+import { FriendsTile, openFriends } from '../ui/friends.js';
+import { AnnouncementButton, AnnouncementCard } from '../ui/announcement.js';
 import { SettingsButton } from '../ui/settings.js';
-import { PwaInstallButton } from '../ui/device.js';
+import { PwaInstallButton, fullscreen } from '../ui/device.js';
 import { LoadoutButton } from './loadout.js';
+import { SweepReport } from './sweep.js';
+import { LobbyModes, lobbyGroupPreference } from './lobbyModes.js';
+import { startSolo } from '../ui/soloStart.js';
+import { ProtocolScene } from '../ui/protocolScene.js';
+import { SearchPanel, RadarScene, CreateArt, JoinArt } from '../ui/matchFlow.js';
+import { useLeave } from '../ui/transitions.js';
 import { net, identity } from '../net.js';
-import { store, useStore, shallowEqual, loadPref, savePref } from '../store.js';
-import { getConfig, getMode, getStage, useData } from '../data.js';
+import { store, useStore, shallowEqual, serverNow, loadPref, savePref } from '../store.js';
+import { data, getConfig, getMode, getStage, useData } from '../data.js';
+import { uiUrl } from '../ui/assetUrls.js';
 import { t, tc, N_ } from '../../../shared/i18n.js';
-import { NoticesButton } from '../ui/notices.js';
+import { C2S as SERVER_C2S } from '../../../shared/protocol.js';
 
 /** Official mode texts (activity_table act2autochess.modeDataDict), fallback when config.json is absent. */
 export const MODE_TEXT = {
@@ -88,30 +123,111 @@ const MODE_CARDS = [
   {
     id: 'coop', name: N_('同盟模拟'), en: 'ALLIANCE SIMULATION', icon: 'users',
     desc: N_('与至多 {n} 名博士组成同盟，共享干员池，联防协作抵御敌潮。'), params: { n: MAX_SEATS - 1 },
-    points: [N_('1–{n} 名博士 · 可由 AI 队友补位'), N_('联防阶段 · 最终攻势合并生命值')], pointParams: { n: MAX_SEATS },
+    points: [N_('1–{n} 名博士 · 邀请真人队友'), N_('联防阶段 · 最终攻势合并生命值')], pointParams: { n: MAX_SEATS },
+  },
+  {
+    id: 'firepower', name: N_('无限火力'), badge: '1.1', en: 'UNLIMITED FIREPOWER', icon: 'dice',
+    desc: N_('强势干员、技能连发，迎战怪潮与悬赏首领，轻松体验阵营成型的快感。'),
+    points: [N_('1–{seats} 名博士 · 邀请真人队友'), N_('{rounds} 回合娱乐乱斗 · 推荐标准难度')],
+    pointParams: { seats: MAX_SEATS, rounds: RANDOM_MODE.totalRounds },
   },
 ];
+
+/** 无限火力分支（随机模式 variant）：快速突袭 9 回合 / 持久鏖战 13 回合。 */
+const VARIANT_CARDS = [
+  {
+    id: 'blitz', name: N_('快速突袭'), en: 'BLITZ', desc: N_('固定 {rounds} 回合短局，紧凑刺激的数值节奏。'), descParams: { rounds: RANDOM_MODE.totalRounds },
+  },
+  {
+    id: 'endurance', name: N_('持久鏖战'), en: 'ENDURANCE', desc: N_('固定 {rounds} 回合长局，曲线平滑拉长，供深度养成构筑。'), descParams: { rounds: RANDOM_MODE.endurance.totalRounds },
+  },
+  { id: 'marathon', name: N_('最长时赛'), en: 'MARATHON', desc: N_('固定 {rounds} 回合超长局，逐回合悬赏，极限养成拉锯。'), descParams: { rounds: RANDOM_MODE.marathon.totalRounds } },
+];
+
+/** 随机模式分支偏好（localStorage）。 */
+export function firepowerVariantPreference() {
+  const v = loadPref('lobby.firepowerVariant', 'blitz');
+  return v === 'endurance' || v === 'marathon' ? v : 'blitz';
+}
+
+/** A presentation choice; the protocol still uses solo/coop plus Room.random. */
+export function lobbySimulationPreference() {
+  const selected = loadPref('lobby.simulation', null);
+  // 无限火力 is hidden while RANDOM_MODE_ENABLED is off: a remembered `lobby.simulation: 'firepower'` falls back.
+  if (MODE_CARDS.some((c) => c.id === selected && (RANDOM_MODE_ENABLED || c.id !== 'firepower'))) return selected;
+  // Preserve the old random toggle, including random solo preferences, as the new dedicated mode.
+  if (RANDOM_MODE_ENABLED && loadPref('lobby.random', false) === true) return 'firepower';
+  return loadPref('lobby.mode', 'coop') === 'solo' ? 'solo' : 'coop';
+}
+
+/** 新开房间的默认难度：玩家自己上一次开的那间房的难度；没有记忆时用终极（ABYSS，维护者 2026-10-30）。 */
+const DEFAULT_ROOM_DIFFICULTY = 'ABYSS';
+function preferredDifficulty(simulation) {
+  const key = simulation === 'firepower' ? 'lobby.firepowerDifficulty' : 'lobby.difficulty';
+  const d = loadPref(key, DEFAULT_ROOM_DIFFICULTY);
+  return DIFFICULTIES.includes(d) ? d : DEFAULT_ROOM_DIFFICULTY;
+}
+
+/** Keep the explanation tied to the shared balance configuration. */
+export function firepowerFeatures(variant = 'blitz') {
+  const { firepower, shop, lowTier, band, rounds, endurance, marathon, evolution, opening } = RANDOM_MODE;
+  const v = variant === 'endurance' ? endurance : variant === 'marathon' ? marathon : { totalRounds: RANDOM_MODE.totalRounds, leaders: rounds.leaders };
+  const leaderRounds = Object.keys(v.leaders).map(Number).filter(Number.isFinite).sort((a, b) => a - b);
+  const bossSpan = leaderRounds.length ? t('第 {0}–{1} 回合', { 0: leaderRounds[0], 1: leaderRounds.at(-1) }) : t('中后段回合');
+  return [
+    { title: t('强势阵营'), text: t('开局逐轮发放无限火力模组：装备后生命与攻击 ×{hpMul}，防御提升 {1}%，每场可复活一次；盟约层数无上限成长。', { hpMul: opening.modBuff.hpMul, 1: Math.round((opening.modBuff.defMul - 1) * 100) }) },
+    { title: t('技能回转'), text: t('全员技力恢复加速 {0}%，保留原生技能轴；再部署缩短 {1}%。', { 0: Math.round((firepower.spRecoveryMul - 1) * 100), 1: Math.round((1 - firepower.redeployMul) * 100) }) },
+    { title: t('开局成型'), text: t('{startLevel} 级商店、{startFunds} 资金开局；干员盲盒 {revealChoices} 选 1，部署上限 9 人，每人 {picksPerPlayer} 个策略。', { startLevel: shop.startLevel, startFunds: shop.startFunds, revealChoices: shop.revealChoices, picksPerPlayer: band.picksPerPlayer }) },
+    { title: t('阶段质变'), text: t('第 {0} 回合休整期三选一：层数共鸣 / 生机坚壁 / 军备充盈。', { 0: evolution.rounds.join('/') }) },
+    { title: t('轻松也有挑战'), text: t('{totalRounds} 回合密集怪潮，{bossSpan}悬赏首领轮换；每回合随机效果，{lowTierMax} 阶及以下干员也有额外强化。', { totalRounds: v.totalRounds, bossSpan, lowTierMax: lowTier.lowTierMax }) },
+  ];
+}
+
+function FirepowerBrief({ variant, onVariant }) {
+  return html`<aside class="firepower-brief brackets" aria-label=${t('无限火力模式特点')}>
+    <div class="firepower-brief__head">
+      <span class="firepower-brief__title">${t('无限火力')}</span><span class="mode-beta">1.1</span>
+      <span class="firepower-brief__hint">${t('从标准难度开始，享受阵营成型与技能清场')}</span>
+    </div>
+    <div class="firepower-variants" role="radiogroup" aria-label=${t('模式分支')}>
+      ${VARIANT_CARDS.map((c) => html`<button key=${c.id} type="button" role="radio" aria-checked=${variant === c.id ? 'true' : 'false'}
+          class=${`firepower-variant${variant === c.id ? ' is-selected' : ''}`} onClick=${() => onVariant(c.id)}>
+        <span class="firepower-variant__name">${t(c.name)}<span class="firepower-variant__en">${c.en}</span></span>
+        <span class="firepower-variant__desc">${t(c.desc, c.descParams)}</span>
+      </button>`)}
+    </div>
+    <div class="firepower-features">${firepowerFeatures(variant).map((f) => html`<div key=${f.title} class="firepower-feature">
+      <strong>${f.title}</strong><p>${f.text}</p>
+    </div>`)}</div>
+  </aside>`;
+}
 
 /**
  * Text for a difficulty card, preferring data/config.json.
  * @param {'solo'|'coop'} roomMode
  * @param {string} difficulty
+ * @param {{ random?: boolean, variant?: string }} [opts] 随机模式: the room's random flag + variant — the variant's
+ *   round count (RANDOM_MODE / variantRounds: blitz 9 / endurance 13) replaces the config's lastRound everywhere
+ *   the count is shown.
  * @returns {{ code: string, desc: string, effects: string[], rounds: number, hidden: boolean, stageNote: string }}
  */
-export function difficultyInfo(roomMode, difficulty) {
-  const fallback = MODE_TEXT[roomMode === 'solo' ? 'single' : 'multi'][difficulty] || { code: '', desc: '', effects: [] };
+export function difficultyInfo(roomMode, difficulty, { random = false, variant = 'blitz' } = {}) {
+  const fallback = MODE_TEXT[roomMode === 'single' || roomMode === 'solo' ? 'single' : 'multi'][difficulty] || { code: '', desc: '', effects: [] };
   // modeIdFor() lower-cases the difficulty: never call it with a value the server did not validate.
-  const m = DIFFICULTIES.includes(difficulty) ? getMode(modeIdFor(roomMode, difficulty)) : null;
+  const m = ALL_DIFFICULTIES.includes(difficulty) ? getMode(modeIdFor(roomMode, difficulty)) : null;
   const effects = Array.isArray(m?.effectDescList)
-    ? m.effectDescList.map((e) => String(e).replace(/^[·•・･\s]+/, '')).filter(Boolean)
-    : fallback.effects.map((e) => t(e));
-  const rounds = Number.isFinite(m?.lastRound) ? m.lastRound : roomMode === 'solo' && difficulty === 'FUNNY' ? 9 : 14;
+    ? m.effectDescList.map((e) => String(e).replace(/^[·•\s]+/, '')).filter(Boolean)
+    : fallback.effects;
+  // 随机模式: the whole run is the variant's rounds (server GameData.applyRandomRounds; variantRounds)
+  const rounds = random
+    ? (variant === 'endurance' ? RANDOM_MODE.endurance.totalRounds : variant === 'marathon' ? RANDOM_MODE.marathon.totalRounds : RANDOM_MODE.totalRounds)
+    : Number.isFinite(m?.lastRound) ? m.lastRound : roomMode === 'solo' && difficulty === 'FUNNY' ? 9 : 14;
   return {
     code: typeof m?.code === 'string' ? m.code : fallback.code,
     desc: typeof m?.desc === 'string' ? m.desc : t(fallback.desc),
     effects,
     rounds,
-    hidden: difficulty !== 'FUNNY',
+    hidden: !random && difficulty !== 'FUNNY',
     stageNote: stageNote(Array.isArray(m?.stages) && m.stages.length ? m.stages : STAGE_POOL[difficulty]),
   };
 }
@@ -169,24 +285,9 @@ export function recentRooms() {
 }
 
 /** @param {string} code */
-export function rememberRoom(code, test = false) {
+export function rememberRoom(code) {
   if (!CODE_RE.test(code)) return;
-  const recent = [code, ...recentRooms().filter((c) => c !== code)].slice(0, 4);
-  const marks = loadPref('recentTestRooms', []);
-  savePref('recentTestRooms', recent.filter(c => c === code ? test : Array.isArray(marks) && marks.includes(c)));
-  savePref('recentRooms', recent);
-}
-
-export async function joinKnown(type, key) {
-  try { return await net.request(type, { code: key }); } catch (err) {
-    if (err?.code !== ERR.TEST_CONFIRM) throw err;
-    const text = type === 'room.spectate'
-      ? t('这是测试房间，不计入任何记录。确认观战？')
-      : t('这是测试房间，不计入任何记录。确认加入？');
-    if (await confirmDialog({ title: t('测试'), text })) {
-      return net.request(type, { code: key, testAck: true });
-    }
-  }
+  savePref('recentRooms', [code, ...recentRooms().filter((c) => c !== code)].slice(0, 4));
 }
 
 const FALLBACK_TIPS = [
@@ -216,74 +317,559 @@ function TipsPanel() {
       <${Icon} name="info" />
       <span>${t('作战提示')}</span>
       <${MicroLabel}>TACTICAL TIPS<//>
-      <span class="tips__idx num">${String(i + 1).padStart(2, '0')}<span class="t-dim">/${String(list.length).padStart(2, '0')}</span></span>
-      <button type="button" class="tips__nav" onClick=${() => setIdx(i - 1 + list.length)} aria-label=${t('上一条')}><${Icon} name="chevronLeft" /></button>
-      <button type="button" class="tips__nav" onClick=${() => setIdx(i + 1)} aria-label=${t('下一条')}><${Icon} name="chevronRight" /></button>
+      <span class="tips__pager">
+        <span class="tips__idx num">${String(i + 1).padStart(2, '0')}<span class="t-dim">/${String(list.length).padStart(2, '0')}</span></span>
+        <button type="button" class="tips__nav" onClick=${() => setIdx(i - 1 + list.length)} aria-label=${t('上一条')}><${Icon} name="chevronLeft" /></button>
+        <button type="button" class="tips__nav" onClick=${() => setIdx(i + 1)} aria-label=${t('下一条')}><${Icon} name="chevronRight" /></button>
+      </span>
     </div>
     <p key=${i} class="tips__text">${list[i]}</p>
   </div>`;
 }
 
-function ModeCard({ card, selected, onSelect }) {
-  return html`<button type="button" class=${`mode-card brackets${selected ? ' is-selected' : ''}`} onClick=${() => onSelect(card.id)}
-      aria-pressed=${selected ? 'true' : 'false'}>
-    <span class="mode-card__bg" aria-hidden="true"></span>
-    <span class="mode-card__icon"><${Icon} name=${card.icon} /></span>
-    <span class="mode-card__text">
-      <${MicroLabel} tone=${selected ? 'mint' : undefined}>${card.en}<//>
-      <span class="mode-card__name">${t(card.name)}</span>
-      <span class="mode-card__desc">${t(card.desc, card.params)}</span>
-      <span class="mode-card__points">${card.points.map((p) => html`<span key=${p}>${t(p, card.pointParams)}</span>`)}</span>
-    </span>
-    <span class="mode-card__check" aria-hidden="true"><${Icon} name="check" />${t('已选定')}</span>
+
+/** 全屏 / 退出全屏 in the top bar, styled like its neighbours (hidden where the browser has no element fullscreen). */
+function HubFullscreenButton() {
+  const [on, setOn] = useState(() => fullscreen.active());
+  const [ok] = useState(() => fullscreen.supported());
+  useEffect(() => {
+    const upd = () => setOn(fullscreen.active());
+    document.addEventListener('fullscreenchange', upd);
+    document.addEventListener('webkitfullscreenchange', upd);
+    return () => { document.removeEventListener('fullscreenchange', upd); document.removeEventListener('webkitfullscreenchange', upd); };
+  }, []);
+  if (!ok) return null;
+  const label = on ? t('退出全屏') : t('全屏');
+  return html`<${Button} variant="secondary" size="sm" square=${true} icon=${on ? 'collapse' : 'expand'} class="hub-fs-btn"
+    title=${label} aria-label=${label} aria-pressed=${on ? 'true' : 'false'} onClick=${() => fullscreen.toggle()} />`;
+}
+
+/** Crossed blades in a hexagon: the S.W.E.E.P. plate's glyph (original drawing). */
+function SweepGlyph() {
+  return html`<svg viewBox="0 0 32 32" aria-hidden="true" focusable="false">
+    <path d="M16 2.5 27.7 9.2v13.6L16 29.5 4.3 22.8V9.2z" fill="none" stroke="currentColor" stroke-width="1.5" />
+    <path d="M9 9l12.5 12.5M23 9 10.5 21.5" stroke="currentColor" stroke-width="2.2" />
+    <path d="M19.2 23.8l4.6-4.6M8.2 19.2l4.6 4.6M21.6 21.6l2.2 2.2M10.4 21.6l-2.2 2.2" stroke="currentColor" stroke-width="1.8" />
+  </svg>`;
+}
+
+/** S.W.E.E.P.报告: opens the report (screens/sweep.js — 盟约报告 / 策略报告 / 敌方资料). */
+function SweepPlate({ onClick }) {
+  return html`<button type="button" class="hub-plate hub-plate--sweep" onClick=${onClick} title=${t('S.W.E.E.P.报告：盟约、策略与敌方资料')}>
+    <span class="hub-plate__glyph"><${SweepGlyph} /></span>
+    <span class="hub-plate__label">S.W.E.E.P.${t('报告')}</span>
+    <span class="hub-plate__tag">REPORT</span>
   </button>`;
 }
 
-function DifficultyCard({ roomMode, difficulty, selected, onSelect }) {
-  const info = difficultyInfo(roomMode, difficulty);
-  return html`<button type="button" class=${`diff-card${selected ? ' is-selected' : ''}`}
-      style=${`--d-color:${DIFFICULTY_COLORS[difficulty]}`} onClick=${() => onSelect(difficulty)} aria-pressed=${selected ? 'true' : 'false'}>
-    <span class="diff-card__bar" aria-hidden="true"></span>
-    <span class="diff-card__head">
-      <${DifficultyIcon} difficulty=${difficulty} class="diff-card__glyph" />
-      <span class="diff-card__name">${t(DIFFICULTY_NAMES[difficulty])}</span>
-      <span class="diff-card__code num">${info.code}</span>
-      <span class="diff-card__meta">
-        <span class="num">${info.rounds}</span> ${tc('rounds', '回合')}${info.hidden ? html`<span class="diff-card__hidden">${t('+ 隐秘核心')}</span>` : null}
-      </span>
-    </span>
-    <span class="diff-card__desc">${info.desc}</span>
-    <span class="diff-card__effects">${info.effects.map((e) => html`<span key=${e}>${e}</span>`)}${info.stageNote ? html`<span key="stage" class="diff-card__stage"><${Icon} name="rook" />${info.stageNote}</span>` : null}</span>
-    <span class="diff-card__check" aria-hidden="true"><${Icon} name="check" /><span>${t('已选定')}</span></span>
+/** One of the four big entries at the bottom right. */
+function HubEntry({ group, name, en, icon, badge, tone = 'mint', count = null, onClick, disabled = false }) {
+  return html`<div class="hub-entry-wrap">
+    ${group ? html`<span class="hub-entry__group"><${Icon} name=${group.icon} />${group.label}</span>` : html`<span class="hub-entry__group hub-entry__group--blank"></span>`}
+    <button type="button" class=${`hub-entry hub-entry--${tone}`} onClick=${onClick} disabled=${disabled}>
+      <span class="hub-entry__icon"><${Icon} name=${icon} /></span>
+      <span class="hub-entry__en">${en}</span>
+      <span class="hub-entry__name">${name}${badge ? html`<span class="mode-beta">${badge}</span>` : null}</span>
+      ${count != null ? html`<span class="hub-entry__count"><${MatchmakingCount} count=${count} /></span>` : null}
+      <span class="hub-entry__corner" aria-hidden="true"></span>
+    </button>
+  </div>`;
+}
+
+/** A small tile of the side column. */
+function HubTile({ icon, label, en, onClick, children }) {
+  return html`<button type="button" class="hub-tile" onClick=${onClick}>
+    <span class="hub-tile__icon"><${Icon} name=${icon} /></span>
+    <span class="hub-tile__text"><span class="hub-tile__label">${label}</span><span class="hub-tile__en">${en}</span></span>
+    ${children}
   </button>`;
 }
+
+/**
+ * GET /api/rooms (server/http/routes.js): the lobby's public list of co-op rooms and the server's four figures
+ * (online / seats / rooms / matches — Lobby.serverStats).
+ * @returns {Promise<{ rooms: object[], stats: { online: number, seats: number, rooms: number, matches: number } | null }>}
+ */
+async function fetchRooms() {
+  const res = await fetch('/api/rooms', { cache: 'no-store', headers: { Accept: 'application/json' } });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  const data = await res.json();
+  const s = data?.stats;
+  const stats = s && ['online', 'seats', 'rooms', 'matches'].every((k) => Number.isFinite(s[k]))
+    ? { online: s.online, seats: s.seats, rooms: s.rooms, matches: s.matches }
+    : null;
+  return { rooms: Array.isArray(data?.rooms) ? data.rooms : [], stats };
+}
+
+/**
+ * The list's state of a room: waiting (free seats), full (every seat taken) or inMatch (simulation running). The server
+ * sends `state`; the fallbacks keep an older answer readable.
+ * @param {any} r a /api/rooms room
+ * @returns {'waiting'|'full'|'inMatch'}
+ */
+function roomListState(r) {
+  if (r?.state === 'waiting' || r?.state === 'full' || r?.state === 'inMatch') return r.state;
+  return r?.inMatch ? 'inMatch' : r?.joinable ? 'waiting' : 'full';
+}
+
+/**
+ * 「房间列表」: the open co-op rooms with their host, difficulty and free seats — join or watch one from here.
+ * Polls /api/rooms every 5 s while it is open (the server answers `Cache-Control: no-store`). The server orders them
+ * waiting → full → inMatch; each row carries the matching state tag.
+ */
+function RoomListModal({ open, onClose, online, onJoin, onSpectate }) {
+  const [rooms, setRooms] = useState([]);
+  const [stats, setStats] = useState(null);
+  const [status, setStatus] = useState('idle');
+  const [nonce, setNonce] = useState(0);
+  useEffect(() => {
+    if (!open) return undefined;
+    if (!online) { setStatus('offline'); return undefined; }
+    setStatus('loading');
+    let alive = true;
+    let timer = null;
+    const load = async () => {
+      try {
+        const data = await fetchRooms();
+        if (!alive) return;
+        setRooms(data.rooms);
+        if (data.stats) setStats(data.stats);
+        setStatus('ready');
+      } catch {
+        if (alive) setStatus('error');
+      }
+    };
+    load();
+    timer = setInterval(load, 5000);
+    return () => { alive = false; clearInterval(timer); };
+  }, [open, online, nonce]);
+
+  const busy = status === 'loading';
+  return html`<${HubDialog} open=${open} micro="ALLIANCE ROOMS" title=${t('房间列表')} onClose=${onClose} wide=${true}
+      foot=${html`<${Button} variant="secondary" icon="refresh" loading=${busy} onClick=${() => setNonce((n) => n + 1)}>${t('刷新')}<//>
+        <${Button} variant="primary" onClick=${onClose}>${t('关闭')}<//>`}>
+    <div class="roomlist" aria-live="polite">
+      <div class="roomlist__stats" role="group" aria-label=${t('服务器状态')}>
+        ${[['online', N_('在线')], ['seats', N_('席位')], ['rooms', N_('房间')], ['matches', N_('对局')]].map(([key, label]) => html`
+          <div key=${key} class="roomlist__stat">
+            <b class="num">${stats ? stats[key] : '—'}</b>
+            <span>${t(label)}</span>
+          </div>`)}
+      </div>
+      ${!online ? html`<p class="roomlist__empty">${t('尚未连接到服务器，请稍候')}</p>`
+        : status === 'error' ? html`<p class="roomlist__empty">${t('房间列表加载失败，请刷新重试')}</p>`
+        : status !== 'ready' ? html`<div class="roomlist__empty"><${Spinner} size="sm" label="LOADING" /></div>`
+        : rooms.length === 0 ? html`<p class="roomlist__empty">${t('当前没有开放的同盟：创建一个，或稍后再来看看')}</p>`
+        : rooms.map((r) => {
+          const state = roomListState(r);
+          const ver = r.version ? versionById(r.version) : null;
+          return html`<div key=${r.code} class=${`roomlist__row${state === 'inMatch' ? ' is-busy' : ''}`}>
+            <span class="roomlist__code num" title=${t('同盟密钥')}>${r.code}</span>
+            <span class="roomlist__main">
+              <span class="roomlist__host">${r.host || t('博士')}</span>
+              <span class="roomlist__meta">
+                <span class="roomlist__diff" style=${`--d-color:${DIFFICULTY_COLORS[r.difficulty] || 'var(--amber)'}`}>
+                  <${DifficultyIcon} difficulty=${r.difficulty} class="roomlist__glyph" />${difficultyLabel(r.difficulty)}
+                </span>
+                ${ver ? html`<span class="roomlist__ver" title=${t('游戏版本')} data-version=${ver.id}>${t(ver.label)}</span>` : null}
+                <span class="num">${r.humans}/${r.seats}</span><span>${t('博士')}</span>
+                ${r.bots > 0 ? html`<span class="roomlist__ai"><${Icon} name="robot" /><span class="num">${r.bots}</span></span>` : null}
+                ${state === 'inMatch' ? html`<span class="roomlist__state roomlist__state--match">${t('模拟中')}</span>`
+                  : state === 'full' ? html`<span class="roomlist__state roomlist__state--full">${t('已满')}</span>`
+                  : html`<span class="roomlist__state roomlist__state--waiting">${t('等待中')}</span>`}
+              </span>
+            </span>
+            <span class="roomlist__actions">
+              <${Button} variant="primary" size="sm" icon="users" disabled=${!r.joinable || !online}
+                title=${r.joinable ? t('加入该同盟') : t('该同盟已满或已开始模拟')}
+                onClick=${() => onJoin(r)}>${t('加入')}<//>
+              <${Button} variant="secondary" size="sm" icon="eye" disabled=${!online}
+                title=${t('以观战者身份进入')} onClick=${() => onSpectate(r)}>${t('观战')}<//>
+            </span>
+          </div>`;
+        })}
+    </div>
+  <//>`;
+}
+
+/** Shared frame of the hub's two dialogs (the start sheet, 密钥加入). */
+function HubDialog({ open, micro, title, onClose, wide = false, foot = null, children }) {
+  useEffect(() => {
+    if (!open) return undefined;
+    const onKey = (e) => { if (e.key === 'Escape') onClose?.(); };
+    addEventListener('keydown', onKey);
+    // the lobby chat (z 180, ui/communityChat.js) sits above modals: it steps aside while a hub dialog is open
+    document.body.classList.add('hub-dialog-open');
+    return () => { removeEventListener('keydown', onKey); document.body.classList.remove('hub-dialog-open'); };
+  }, [open]);
+  if (!open) return null;
+  return html`<div class="modal hub-dialog" role="presentation" onMouseDown=${(e) => { if (e.target === e.currentTarget) onClose?.(); }}>
+    <div class=${`modal__box hub-dialog__box brackets${wide ? ' hub-dialog__box--wide' : ''}`} role="dialog" aria-modal="true">
+      <div class="modal__stripe" aria-hidden="true"></div>
+      <header class="hub-dialog__head">
+        <${MicroLabel} tone="mint">${micro}<//>
+        <div class="hub-dialog__title-row">
+          <h2 class="modal__title">${title}</h2>
+          <button type="button" class="mm-modal__close" onClick=${onClose} aria-label=${t('关闭')}><${Icon} name="close" /></button>
+        </div>
+      </header>
+      <div class=${`hub-dialog__body${foot ? ' has-foot' : ''}`}>${children}</div>
+      ${foot ? html`<div class="hub-dialog__foot hub-dialog__foot--fixed">${foot}</div>` : null}
+    </div>
+  </div>`;
+}
+
+function StampRing() {
+  return html`<svg class="pcard__ring" viewBox="0 0 120 100" aria-hidden="true" focusable="false">
+    <path pathLength="1" d="M18 62C6 34 34 8 70 10c34 2 48 30 38 54-10 24-46 32-72 22C20 80 10 66 16 50" />
+    <path pathLength="1" d="M30 20c22-14 62-12 78 10 12 18 4 44-16 54" />
+  </svg>`;
+}
+
+/** 正在加入同盟…: bottom left while the room is being opened, a light running along the bottom edge (css tr-join). */
+function JoinLine({ text }) {
+  return html`<div class="tr-join" role="status"><span class="tr-join__mark" aria-hidden="true"></span>${text}<span class="tr-join__dots" aria-hidden="true"></span></div>`;
+}
+
+/** File names of the official 选择模拟协议 pictures (assets `modeChoice/<name>_rhodes_island`). */
+const PROTOCOL_ART = { FUNNY: 'funny', NORMAL: 'normal', HARD: 'hard', ABYSS: 'abyss' };
+/** mode.iconId → 官方难度档：第三期的规程等级自带 iconId（1–4 标准 / 5–8 险境 / 9–14 绝境 / 15–20 终极）。 */
+const ICON_TIER = { mode_funny_icon: 'FUNNY', mode_normal_icon: 'NORMAL', mode_hard_icon: 'HARD', mode_abyss_icon: 'ABYSS' };
+/**
+ * 规程等级 → 官方难度档：先读该等级 mode 记录的 iconId，缺失时回退 A 的 ≤3 / ≤8 / 其余 绝境 规则。
+ * 决定左侧场景的画风（ship 图）、人数、尖刺数与等级卡图标。
+ */
+function protocolTier(difficulty, mode = null) {
+  if (!/^\d+$/.test(String(difficulty))) return difficulty;
+  const byIcon = ICON_TIER[mode?.iconId];
+  if (byIcon) return byIcon;
+  const n = Number(difficulty);
+  return n <= 3 ? 'FUNNY' : n <= 8 ? 'NORMAL' : 'HARD';
+}
+/** The selected difficulty's scene (ui/protocolScene.js): the official picture on the drawn grid, squares and cable. */
+function ProtocolArt({ difficulty }) {
+  useData('assets');
+  const tier = protocolTier(difficulty, getMode(modeIdFor('solo', difficulty)));
+  return html`<${ProtocolScene} difficulty=${tier} art=${uiUrl(data.get('assets'), `modeChoice/${PROTOCOL_ART[tier]}_rhodes_island`)} />`;
+}
+
+/** One difficulty of 选择模拟协议: name, text, effects; the extras (code, rounds, 隐秘核心, battlefields, queue) below. */
+export function ProtoCard({ roomMode, difficulty, selected, onSelect, matchmaking, random, variant, level = false }) {
+  const info = difficultyInfo(roomMode, difficulty, { random, variant });
+  const modeName = getMode(modeIdFor(roomMode, difficulty))?.name;
+  return html`<button type="button" class=${`pcard${level ? ' diff-card' : ''}${selected ? ' is-on' : ''}`} style=${`--d-color:${DIFFICULTY_COLORS[difficulty]}`}
+      onClick=${() => onSelect(difficulty)} aria-pressed=${selected ? 'true' : 'false'}>
+    <span class="pcard__glow" aria-hidden="true"></span>
+    <span class="pcard__head">
+      <${DifficultyIcon} difficulty=${level ? protocolTier(difficulty, getMode(modeIdFor(roomMode, difficulty))) : difficulty} class="pcard__glyph" />
+      <span class="pcard__name">${modeName || difficultyLabel(difficulty)}</span>
+      ${roomMode === 'coop' && !random ? html`<${MatchmakingCount} count=${matchmaking?.byDifficulty?.[difficulty]} />` : null}
+    </span>
+    ${level ? html`<span class="pcard__level-note">${selected ? t('当前选择') : `PROTOCOL / ${String(difficulty).padStart(2, '0')}`}</span>` : null}
+    <span class="pcard__desc">${info.desc}</span>
+    <span class="pcard__effects">${info.effects.map((e) => html`<span key=${e}>${e}</span>`)}</span>
+    <span class="pcard__meta">
+      ${info.code ? html`<span class="num">${info.code}</span>` : null}
+      <span><b class="num">${info.rounds}</b> ${tc('rounds', '回合')}${info.hidden ? t(' + 隐秘核心') : ''}</span>
+      ${info.stageNote ? html`<span>${info.stageNote}</span>` : null}
+    </span>
+    <span class="pcard__stamp" aria-hidden="true"><${StampRing} /><span class="pcard__tick"><${Icon} name="check" /></span><span class="pcard__ok">${t('已选定')}</span></span>
+  </button>`;
+}
+
+/**
+ * 选择模拟协议 (2026-10-13, the owner's request: the event's second screen after 独立模拟): full screen, the picture of
+ * the selected difficulty at the left (ui/protocolScene.js, original), the difficulties down the right with the
+ * 已选定 stamp, 开始模拟 at the bottom right. Kept from the old start sheet: 无限火力's variants and notes, the queue
+ * counts, rounds / 隐秘核心 / battlefields and the hints. Esc or ‹ returns to the hub.
+ * Comes up from black over the hub (`chained`: straight after 选择同盟方式, already black) and fades back out
+ * (ui/transitions.js); the picture is redrawn for each difficulty.
+ */
+function ProtocolSelect({ card, roomMode, random, variant, difficulty, difficulties = DIFFICULTIES, onDifficulty, onClose, matchmaking, brief,
+  online, maint, busy, isSearching, onCreate, purpose = 'create', onSearch, onCancel, onAccept, offering = false, mm, chained = false }) {
+  const [leaving, leave] = useLeave(onClose);
+  useEffect(() => {
+    const onKey = (e) => { if (e.key === 'Escape' && !document.querySelector('.modal, .guide')) leave(); };
+    addEventListener('keydown', onKey);
+    document.body.classList.add('hub-dialog-open');
+    return () => { removeEventListener('keydown', onKey); document.body.classList.remove('hub-dialog-open'); };
+  }, []);
+  const fx = `${leaving ? ' is-leaving' : ''}${chained ? ' is-chained' : ''}`;
+  const search = purpose === 'search';
+  // 第三期：独立模拟的难度是规程等级 1–20（A 的规则），列表从 20 往下排
+  const levelMode = roomMode === 'solo' && !search && difficulties.includes('20');
+  const fast = roomMode === 'solo' && difficulties.length === 1 && difficulties[0] === 'FUNNY';
+  const diffList = levelMode ? difficulties.filter((x) => /^\d+$/.test(x)).slice().reverse() : difficulties;
+  if (!difficulties.includes(difficulty)) difficulty = difficulties[0] || difficulty;
+  // 第三期的规程等级：认证获取效率 / 模拟强度（config.modes 的 certificationRate / simulationStrength）
+  const selectedMode = levelMode || fast ? getMode(modeIdFor(roomMode, difficulty)) : null;
+  const info = difficultyInfo(roomMode, difficulty, { random, variant });
+  const label = maint?.active ? t('维护中 · 暂停开局') : search ? t('开始搜寻') : random ? t('创建无限火力') : roomMode === 'solo' ? t('开始模拟') : t('创建同盟');
+  const hint = !online ? t('正在连接服务器…') : maint?.active ? t('服务器即将停机维护，暂时停止开启新的同盟')
+    : search ? t('精确搜寻：只与选择相同难度的博士组成同盟，凑齐 4 人即开始')
+    : isSearching ? t('正在匹配真人队友，AI 补位已暂停') : roomMode === 'solo' ? t('独自调配阵容，按自己的节奏开始模拟') : t('创建后可邀请好友，AI 队友已暂停');
+  // 搜寻队友: while the queue runs, the right column is the 搜寻中 panel (the server's elapsed / matched counts)
+  if (search && isSearching) {
+    const d = mm?.difficulty && DIFFICULTIES.includes(mm.difficulty) ? mm.difficulty : difficulty;
+    return html`<div class=${`proto proto--searching${fx}`} style=${`--d-color:${DIFFICULTY_COLORS[d]}`} data-difficulty=${d} role="dialog" aria-label=${t('搜寻队友')}>
+      <div class="proto__bg" aria-hidden="true"></div>
+      <header class="proto-top">
+        <button type="button" class="proto-back" onClick=${leave} title=${t('返回大厅（继续搜寻）')} aria-label=${t('返回大厅')}>
+          <${Icon} name="chevronLeft" /><span class="proto-back__home"><${Icon} name="rook" /></span>
+        </button>
+      </header>
+      <div class="proto-body">
+        <section class="proto-stage"><${ProtocolArt} key=${d} difficulty=${d} /></section>
+        <section class="proto-side proto-side--search">
+          ${offering ? html`<div class="proto-offer" role="status">
+            <${MicroLabel}>MATCH FOUND<//>
+            <h3>${t('队友已集结')}</h3>
+            <p>${t('全员确认后直接开局；超时未确认则继续等待队友')}</p>
+            <${Button} variant="primary" block=${true} icon="check" disabled=${!online || !!busy} loading=${busy === 'accept'}
+              onClick=${onAccept}>${t('确认入场')}<//>
+          </div>` : null}
+          <${SearchPanel} elapsed=${mm?.elapsed || 0} onStop=${onCancel} stopping=${busy === 'cancel'}
+            note=${t('已找到 {matched}/{target} 名博士', { matched: mm?.players || 1, target: mm?.target || 4 })}
+            tags=${[{ key: 'mode', label: t('精确搜寻'), icon: html`<${Icon} name="search" />` },
+              { key: 'diff', label: difficultyLabel(d), color: DIFFICULTY_COLORS[d], icon: html`<${DifficultyIcon} difficulty=${d} />` }]} />
+        </section>
+      </div>
+    </div>`;
+  }
+  return html`<div class=${`proto${fx}${levelMode || fast ? ' proto--levels' : ''}${fast ? ' proto--fast' : ''}`} style=${`--d-color:${fast ? '#e85a1a' : DIFFICULTY_COLORS[difficulty]}`} data-difficulty=${difficulty} role="dialog" aria-label=${t('选择模拟协议')}>
+    <div class="proto__bg" aria-hidden="true"></div>
+    <header class="proto-top">
+      <button type="button" class="proto-back" onClick=${leave} title=${t('返回大厅 (Esc)')} aria-label=${t('返回大厅')}>
+        <${Icon} name="chevronLeft" /><span class="proto-back__home"><${Icon} name="rook" /></span>
+      </button>
+      <div class="proto-title">
+        <h2>${t('选择模拟协议')}</h2>
+        <span class="proto-title__mode">${search ? t('搜寻队友') : t(card.name)}<i>${search ? 'FIND ALLIES' : card.en}</i></span>
+      </div>
+    </header>
+    <div class="proto-body">
+      <section class="proto-stage">
+        <${ProtocolArt} key=${difficulty} difficulty=${difficulty} />
+        <div class="proto-brief">
+          <span class="proto-brief__code num">${info.code}</span>
+          <b class="proto-brief__name">${difficultyLabel(difficulty)}</b>
+          <p>${t(card.desc, card.params)}</p>
+        </div>
+        ${brief ? html`<div class="proto-fp">${brief}</div>` : null}
+      </section>
+      <section class="proto-side">
+        <div class="proto-list" role="radiogroup" aria-label=${t('模拟难度')}>
+          ${diffList.map((d) => html`<${ProtoCard} key=${d} roomMode=${roomMode} difficulty=${d} level=${levelMode} selected=${difficulty === d} onSelect=${onDifficulty}
+            matchmaking=${matchmaking} random=${random} variant=${variant} />`)}
+        </div>
+        <div class="proto-foot">
+          ${search ? html`<div class="proto-opts">
+            <span class="proto-mode-chip"><${Icon} name="search" />${t('精确搜寻')}</span>
+          </div>` : null}
+          <p class="proto-hint">${hint}</p>
+          <button type="button" class="proto-start" disabled=${!online || maint?.active || busy === 'create'} onClick=${search ? onSearch : onCreate}>
+            <span class="proto-start__mark" aria-hidden="true"><span class="proto-start__rook"><i>[</i><${Icon} name="rook" /><i>]</i></span><small>STRONGHOLD<br />PROTOCOL</small></span>
+            <span class="proto-start__label">${busy === 'create' ? html`<${Spinner} size="sm" />` : null}${label}</span>
+            <span class="proto-start__deco" aria-hidden="true"></span>
+          </button>
+        </div>
+      </section>
+      ${levelMode || fast ? html`<div class="protocol-metrics">
+        <div class="protocol-metrics__level"><${Icon} name="rook" /><b>${selectedMode?.name || difficultyLabel(difficulty)}</b></div>
+        <div><strong>${selectedMode?.certificationRate ?? 100}<small>%</small></strong><span>${t('认证获取效率')}</span></div>
+        <div><strong>${Number(difficulty) > 1 ? '+' : ''}${selectedMode?.simulationStrength ?? 0}</strong><span>${t('模拟强度')}</span></div>
+        ${fast ? html`<p class="protocol-metrics__desc">${selectedMode?.desc}</p>` : null}
+      </div>` : null}
+    </div>
+    ${busy === 'create' ? html`<${JoinLine} text=${roomMode === 'solo' ? t('正在进入模拟') : t('正在建立同盟')} />` : null}
+  </div>`;
+}
+
+/**
+ * 选择同盟方式 (2026-10-13, the owner's request: the event's screen after 同盟模拟, video 5:22–6:29): the radar at the
+ * left (ui/matchFlow.js), 创建同盟 (a room at the remembered difficulty — it is changed in the room) and 加入同盟 (the
+ * key field, 观战, recent keys) at the right, 入门协议 (玩法说明) at the bottom left. Esc or ‹ returns to the hub.
+ */
+function AllianceSelect({ onClose, code, onCode, codeOk, recent, online, maint, busy, onCreate, onJoin, onSpectate, difficulty, capacity = DEFAULT_SEATS, onCapacity = null }) {
+  const [leaving, leave] = useLeave(onClose);
+  useEffect(() => {
+    const onKey = (e) => { if (e.key === 'Escape' && !document.querySelector('.modal, .guide')) leave(); };
+    addEventListener('keydown', onKey);
+    document.body.classList.add('hub-dialog-open');
+    return () => { removeEventListener('keydown', onKey); document.body.classList.remove('hub-dialog-open'); };
+  }, []);
+  const joining = busy === 'create' ? t('正在建立同盟') : busy === 'join' ? t('正在加入同盟') : busy === 'spectate' ? t('正在进入观战') : null;
+  return html`<div class=${`proto ally${leaving ? ' is-leaving' : ''}`} role="dialog" aria-label=${t('选择同盟方式')}>
+    <div class="proto__bg ally__bg" aria-hidden="true"></div>
+    <header class="proto-top">
+      <button type="button" class="proto-back" onClick=${leave} title=${t('返回大厅 (Esc)')} aria-label=${t('返回大厅')}>
+        <${Icon} name="chevronLeft" /><span class="proto-back__home"><${Icon} name="rook" /></span>
+      </button>
+      <div class="proto-title"><h2>${t('选择同盟方式')}</h2><span class="proto-title__mode ally__mode">${t('同盟模拟')}<i>ALLIANCE SIMULATION</i></span></div>
+    </header>
+    <div class="proto-body ally-body">
+      <section class="ally-stage"><${RadarScene} />
+        <button type="button" class="ally-guide" onClick=${() => openGuide(0)}><span class="ally-guide__icon"><${Icon} name="book" /></span>${t('入门协议')}</button>
+      </section>
+      <section class="ally-side">
+        <button type="button" class="ally-card ally-card--create" disabled=${!online || maint?.active || busy === 'create'} onClick=${onCreate}>
+          <span class="ally-card__art"><${CreateArt} /></span>
+          <span class="ally-card__bar"><span class="ally-card__icon"><${Icon} name="plus" /></span>${maint?.active ? t('维护中 · 暂停开局') : t('创建同盟')}
+            ${busy === 'create' ? html`<${Spinner} size="sm" />` : html`<small>${t('难度：{name}（可在同盟内更改）', { name: difficultyLabel(difficulty) })}</small>`}</span>
+        </button>
+        ${onCapacity ? html`<div class="capacity-select" role="radiogroup" aria-label=${t('人数上限')}>
+          <div class="capacity-select__label">${t('席位')}<small>ROOM CAPACITY</small></div>
+          <div class="capacity-select__options">
+            ${ROOM_CAPACITIES.map((n) => html`<button key=${n} type="button" role="radio" aria-checked=${capacity === n ? 'true' : 'false'}
+              class=${'capacity-select__opt' + (capacity === n ? ' is-active' : '')} disabled=${!online || busy === 'create'}
+              title=${t('{n} 人', { n })} onClick=${() => capacity !== n && onCapacity(n)}>${t('{n} 人', { n })}</button>`)}
+          </div>
+        </div>` : null}
+        <div class="ally-card ally-card--join">
+          <span class="ally-card__art"><${JoinArt} /></span>
+          <label class="ally-key"><${Icon} name="search" />
+            <input type="text" value=${code} placeholder=${t('输入同盟密钥')} maxlength="64" autocomplete="off" spellcheck="false"
+              onInput=${(e) => onCode(e.currentTarget.value)} onKeyDown=${(e) => { if (e.key === 'Enter') onJoin(); }} />
+            ${codeOk ? html`<button type="button" class="ally-key__spec" disabled=${!online || busy === 'spectate'} onClick=${onSpectate}
+              title=${t('以观战者身份进入：不占博士席位，只能观看（每个同盟最多 {MAX_SPECTATORS} 名，模拟进行中也可进入）', { MAX_SPECTATORS })}><${Icon} name="eye" />${t('观战')}</button>` : null}
+          </label>
+          ${recent.length ? html`<span class="ally-recent">${recent.map((c) => html`<button key=${c} type="button" class="code-chip num" title=${t('填入密钥（不会直接加入）')} onClick=${() => onCode(c)}>${c}</button>`)}</span>` : null}
+          <button type="button" class="ally-card__bar ally-card__bar--join" disabled=${!codeOk || !online || busy === 'join'} onClick=${() => onJoin()}>
+            <span class="ally-card__icon"><${Icon} name="users" /></span>${t('加入同盟')}${busy === 'join' ? html`<${Spinner} size="sm" />` : null}
+          </button>
+        </div>
+      </section>
+    </div>
+    ${joining ? html`<${JoinLine} text=${joining} />` : null}
+  </div>`;
+}
+
+
+// package: features follow the target server's message list (shared/protocol.js C2S)
+const HAS = (type) => !!SERVER_C2S && Object.hasOwn(SERVER_C2S, type);
+const CAN_FIREPOWER = RANDOM_MODE_ENABLED && HAS('room.setRandom');
+// This fork's 同盟匹配 (server/matchmaking.js: identified players of ONE difficulty, the group gets a room of its own)
+// takes the hub's 搜寻队友 entry: `match.queue` is not a message this server knows, `queue.join` is.
+const CAN_SEARCH = true;
 
 /** Lobby screen component. */
+/**
+ * The event entry's backdrop (upstream 0.3.3): the official glow (`entry/entry_bkg_01`) and Rhodes Island hologram
+ * (`entry/entry_bkg_02`) over a dark field with a faint grid; without the art pack only the field and the grid.
+ * The player's own picture/video and one of the four generated scenes (ui/lobbyMedia.js, ui/hubScene.js) sit above it.
+ */
+function HubBackdrop({ season }) {
+  const allianceReady = useLobbyArt();
+  useData('local');
+  return html`<div class="hub-bg" aria-hidden="true">
+    ${season === REGULATION ? html`<${RegulationBackdrop} />` : allianceReady ? html`<${AllianceBackdrop} />` : html`
+    <${Sprite} k="entry/entry_bkg_01" class="hub-bg__glow" />
+    <${Sprite} k="entry/entry_bkg_02" class="hub-bg__ship" />
+    <span class="hub-bg__grid"></span>`}
+    <${LobbyScene} />
+    <${OwnBackdrop} />
+  </div>`;
+}
+
+/** Range rings and a slow sweep behind the emblem (the sweep stops under 减少动态效果). */
+function HubRadar() {
+  return html`<div class="hub-radar" aria-hidden="true">
+    <svg viewBox="-240 -240 480 480">
+      <circle r="92" /><circle r="152" /><circle class="hub-radar__ticks" r="214" />
+      <path d="M-236 0H-176M176 0H236M0 -236V-176M0 176V236" />
+    </svg>
+    <i class="hub-radar__sweep"></i>
+  </div>`;
+}
+
 export function LobbyScreen() {
+  const matchmakingCounts = useStore(s => s.presence?.matchmaking);
   const me = useStore((s) => s.me, shallowEqual);
   const conn = useStore((s) => s.connection, shallowEqual);
   useData('config');
-  const [roomMode, setRoomMode] = useState(() => (loadPref('lobby.mode', 'coop') === 'solo' ? 'solo' : 'coop'));
-  const [difficulty, setDifficulty] = useState(() => {
-    const d = loadPref('lobby.difficulty', 'FUNNY');
-    return DIFFICULTIES.includes(d) ? d : 'FUNNY';
-  });
+  const [simulation, setSimulation] = useState(lobbySimulationPreference);
+  // 大厅入口的「个人模拟 / 联合模拟」开关：记住上一次点的那一边（本机偏好，LobbyModes 由它受控渲染）。
+  const [simGroup, setSimGroup] = useState(lobbyGroupPreference);
+  const [difficulty, setDifficulty] = useState(() => preferredDifficulty(lobbySimulationPreference()));
+  const [fastMode, setFastMode] = useState(false);
+  // 官方版本（DESIGN §35.23）：大厅所选版本提供哪些难度 —— 第三期是规程等级 1–20（config.modes 里有 mode_single_<n>）
+  const versions = useStore((s) => s.versions);
+  const version = useStore(lobbyVersion);
+  const soloDiffs = offeredDifficulties(getConfig(), 'solo');
+  const coopDiffs = offeredDifficulties(getConfig(), 'coop');
+  const shownSolo = fastMode ? 'FUNNY' : fallbackDifficulty(soloDiffs, difficulty);
+  const shownCoop = fallbackDifficulty(coopDiffs, difficulty);
+  const [fpVariant, setFpVariant] = useState(firepowerVariantPreference);
+  const roomMode = simulation === 'solo' ? 'solo' : 'coop';
+  const randomMode = simulation === 'firepower';
+  const variant = randomMode ? fpVariant : 'blitz';
   const [code, setCode] = useState('');
-  const [asTest, setAsTest] = useState(false);
-  const testMode = useStore((s) => s.testMode === true);
+  // The next co-op room's capacity (4 / 8 / 10 / 16 / 20): this browser's preference, sent as room.create capacity.
+  // The host can change it before the match (room.setCapacity, screens/room.js).
+  const [capacity, setCapacity] = useState(() => {
+    const saved = loadPref('lobby.capacity', DEFAULT_SEATS);
+    return ROOM_CAPACITIES.includes(saved) ? saved : DEFAULT_SEATS;
+  });
+  const pickCapacity = (n) => { setCapacity(n); savePref('lobby.capacity', n); };
   const [busy, setBusy] = useState(null);
   const [recent] = useState(recentRooms);
-  const marks = loadPref('recentTestRooms', []);
-  const [sweepOpen, setSweepOpen] = useState(false);
   const alive = useRef(true);
   const inFlight = useRef(false); // synchronous guard against double clicks (state updates are async)
   useEffect(() => () => { alive.current = false; }, []);
 
-  const online = conn.status === 'online';
+  const resourcesReady = useStore((s) => !s.session.preloadRequired || s.session.preloadReady);
+  const online = conn.status === 'online' && resourcesReady;
   const codeOk = CODE_RE.test(code);
+  const mm = useStore((s) => s.matchmaking, shallowEqual);
+  const maint = useStore((s) => s.maintenance, shallowEqual);
+  const [sweepOpen, setSweepOpen] = useState(false);
+  // The Android shell can ask the local network who hosts a key, so a guest never types an address: the code is enough.
+  const nativeShell = globalThis.AndroidNative?.isNativeApp?.() ? globalThis.AndroidNative : null;
+  const [lanRoom, setLanRoom] = useState(null);
+  useEffect(() => {
+    if (!nativeShell || roomMode !== 'coop' || !codeOk) { setLanRoom(null); return undefined; }
+    let cancelled = false;
+    setLanRoom(null);
+    globalThis.__onRoomFound = (list) => {
+      if (cancelled) return;
+      const host = (list || []).find((h) => !h.self);
+      setLanRoom(host || null);
+    };
+    nativeShell.findRoom(code);
+    return () => { cancelled = true; delete globalThis.__onRoomFound; };
+  }, [code, roomMode]);
+  const isSearching = mm?.status === 'searching';
+  // server/matchmaking.js reports { status: 'searching', difficulty, joinedAt, players, target, serverNow }; the hub's
+  // HUD counts in matched / elapsed, so the mapping lives here — and the elapsed time comes from the SERVER's clock
+  // (serverNow), which is what every other display in this app uses.
+  const mmView = isSearching ? {
+    ...mm, matched: mm.players, target: mm.target || MAX_SEATS,
+    elapsed: mm.joinedAt ? Math.max(0, Math.floor((serverNow() - mm.joinedAt) / 1000)) : 0,
+  } : mm;
+  const [, setMmTick] = useState(0);
+  useEffect(() => {
+    if (!isSearching) return undefined;
+    const timer = setInterval(() => setMmTick((n) => n + 1), 1000);
+    return () => clearInterval(timer);
+  }, [isSearching, mm?.joinedAt]);
 
-  const pickMode = (m) => { setRoomMode(m); savePref('lobby.mode', m); };
-  const pickDifficulty = (d) => { setDifficulty(d); savePref('lobby.difficulty', d); };
+  // 开关自己只记「个人 / 联合」这一边；真正开局的那张模式卡片仍由 pickMode 记住（返回大厅时开关沿用它的记忆）。
+  const pickGroup = (g) => { setSimGroup(g); savePref('lobby.simGroup', g); };
+  const pickMode = (m) => {
+    if (!MODE_CARDS.some((c) => c.id === m)) return;
+    // Normal modes share their difficulty; firepower remembers its own explicitly chosen difficulty.
+    if ((m === 'firepower') !== randomMode) setDifficulty(preferredDifficulty(m));
+    setSimulation(m);
+    savePref('lobby.simulation', m);
+    savePref('lobby.mode', m === 'solo' ? 'solo' : 'coop');
+    savePref('lobby.random', m === 'firepower');
+  };
+  // The picker alone does not remember a difficulty: only a room this player CREATES does (create below). Joining
+  // someone else's room, or flipping the picker and leaving, must not change what the next own room starts with.
+  const pickDifficulty = (d) => { setDifficulty(d); };
+  const rememberDifficulty = () => {
+    try { savePref(randomMode ? 'lobby.firepowerDifficulty' : 'lobby.difficulty', difficulty); } catch { /* storage full */ }
+  };
 
   const run = async (kind, fn) => {
     if (inFlight.current) return;
@@ -295,22 +881,41 @@ export function LobbyScreen() {
       if (alive.current) setBusy(null);
     }
   };
-  const create = () => run('create', () => net.request('room.create', {
-    mode: roomMode, difficulty, ...(testMode && asTest ? { test: true } : {}),
-  }));
-  const join = (c = code) => {
+  const pickVariant = (v) => {
+    setFpVariant(v);
+    savePref('lobby.firepowerVariant', v);
+  };
+
+  const create = () => run('create', async () => {
+    const diff = roomMode === 'solo' ? shownSolo : shownCoop;
+    const options = { mode: roomMode, difficulty: diff, ...(roomMode === 'coop' ? { capacity } : {}), random: randomMode, ...(randomMode ? { variant } : {}), ...(versions ? { version } : {}) };
+    if (roomMode === 'solo') await startSolo(options);
+    else await net.request('room.create', options);
+    // 记录玩家自己开的这间房的难度；加入别人的房间不走这里，所以不会覆盖记忆
+    rememberDifficulty();
+  });
+  const queueMatch = () => run('search', () => net.request('queue.join', { difficulty: shownCoop }));
+  const cancelMatch = () => run('cancel', () => net.request('queue.cancel', { ticketId: mm?.ticketId }));
+  const acceptMatch = () => run('accept', () => net.request('queue.accept', { ticketId: mm?.ticketId, offerId: mm?.offerId }));
+  const join = (c = code, federationNode) => {
     // `onClick=${join}` hands the click EVENT as the first argument, and a default parameter only applies to
     // `undefined` — codeArg keeps an event target out of the key and falls back to the input field
     const k = codeArg(c, code);
-    if (!k) { toast(t('同盟密钥为 {ROOM_CODE_LEN} 位字母或数字', { ROOM_CODE_LEN }), 'warn'); return; }
-    run('join', () => joinKnown('room.join', k));
+    if (!CODE_RE.test(k)) { toast(t('同盟密钥为 {ROOM_CODE_LEN} 位字母或数字', { ROOM_CODE_LEN }), 'warn'); return; }
+    // A room found on another phone is a different origin: hand the WebView over to it instead of asking the
+    // server we are on, which by definition does not have that room.
+    if (nativeShell && lanRoom) {
+      nativeShell.connectToHost(lanRoom.ip, k);
+      return;
+    }
+    run('join', () => net.request('room.join', { code: k, ...(federationNode ? { federationNode } : {}) }));
   };
   // a spectator seat: no player seat taken, nothing to do but watch (also a match already running)
-  const spectate = (c = code) => {
+  const spectate = (c = code, federationNode) => {
     // same guard as join: `onClick=${spectate}` passes the click event, not a code
     const k = codeArg(c, code);
     if (!k) { toast(t('同盟密钥为 {ROOM_CODE_LEN} 位字母或数字', { ROOM_CODE_LEN }), 'warn'); return; }
-    run('spectate', () => joinKnown('room.spectate', k).catch((err) => {
+    run('spectate', () => net.request('room.spectate', { code: k, ...(federationNode ? { federationNode } : {}) }).catch((err) => {
       // Clearer than the bare ERR_TEXT: the usual cause is a code that is not the host's (a remembered one from an
       // earlier room, or another machine's) — the server can only answer "no such room".
       if (err?.code === ERR.ROOM_NOT_FOUND) {
@@ -324,95 +929,109 @@ export function LobbyScreen() {
       throw err;
     }));
   };
-  const backToTitle = () => {
+  const returnToTitle = () => {
     identity.setEntered(false);
     store.set((s) => ({ session: { ...s.session, entered: false } }));
   };
+  // leaving the hub while the queue runs cancels it first: a queue entry outlives this screen otherwise
+  const backToTitle = () => isSearching
+    ? run('cancel', async () => { await net.request('queue.cancel', { ticketId: mm?.ticketId }); returnToTitle(); })
+    : returnToTitle();
+  // hub dialogs: the start sheet of a picked mode (an invite link needs none: ?room=CODE is auto-joined by main.js)
+  const [sheetOpen, setSheetOpen] = useState(false);
+  const [sheetPurpose, setSheetPurpose] = useState('create'); // 'create' | 'search' (搜寻队友)
+  const [allyOpen, setAllyOpen] = useState(false);            // 选择同盟方式
+  const [sheetChained, setSheetChained] = useState(false);    // opened from 选择同盟方式: no darkening of the hub between
+  const [roomsOpen, setRoomsOpen] = useState(false);         // 房间列表 (/api/rooms)
+  const [achOpen, setAchOpen] = useState(false);              // 成就统计 (ui/achievements.js)
+  // 同盟模拟 → 选择同盟方式; 独立模拟 / 无限火力 → 选择模拟协议
+  const openMode = (m, fast = false) => { setFastMode(fast); pickMode(m); if (m === 'coop') setAllyOpen(true); else { setSheetPurpose('create'); setSheetChained(false); setSheetOpen(true); } };
+  const openSearch = () => { pickMode('coop'); setSheetChained(allyOpen); setAllyOpen(false); setSheetPurpose('search'); setSheetOpen(true); };
+  const modeCard = MODE_CARDS.find((c) => c.id === simulation) || MODE_CARDS[0];
 
-  return html`<div class="screen lobby-screen">
-    <header class="topbar">
+  return html`<div class=${`screen lobby-screen lobby-hub${isSearching ? ' lobby-hub--searching' : ''}`}>
+    <${HubBackdrop} season=${seasonOf(version)} />
+    <header class="topbar hub-topbar">
       <div class="topbar__left">
         <${Button} variant="ghost" size="sm" icon="chevronLeft" onClick=${backToTitle} title=${t('返回标题')}>${t('返回')}<//>
         <${PingPill} ms=${conn.ping} online=${online} />
+        <${OnlinePill} />
         <span class="topbar__sep" aria-hidden="true"></span>
         <div class="topbar__tools">
-          <${NoticesButton} />
           <${SettingsButton} class="lobby-settings" variant="secondary" square=${true} />
+          <${AnnouncementButton} variant="secondary" square=${true} />
           <${GuideButton} class="lobby-guide" variant="secondary" square=${true} />
+          <${LobbyMediaButton} />
+          <${HubFullscreenButton} />
           <${PwaInstallButton} class="lobby-pwa" square=${true} />
         </div>
       </div>
-      <div class="topbar__center">
-        <${MicroLabel} tone="mint">SIMULATION PROTOCOL SELECT<//>
-        <h1 class="topbar__title">${t('选择模拟协议')}</h1>
-      </div>
       <div class="topbar__right">
+        <${VersionSwitch} />
         <${ResumeMatchButton} />
-        <${Button} variant="secondary" size="sm" icon="book" class="lobby-sweep" onClick=${() => setSweepOpen(true)}
-          title=${t('S.W.E.E.P.报告：盟约、策略与敌方资料')}>S.W.E.E.P.<//>
-        <${LoadoutButton} from="lobby" size="sm" class="lobby-loadout" label=${t('干员调配')} />
-        <button type="button" class="me-chip me-chip--btn stats-entry" onClick=${openStats} title=${t('统计数据')} aria-label=${t('统计数据')}>
-          <${AvatarFrame} size="sm" name=${me.name} seat=${0} self=${true} />
-          <span class="me-chip__text">
-            <span class="me-chip__name">${me.name || t('博士')}</span>
-            <${MicroLabel}>${me.playerId != null ? `DOCTOR #${doctorNo(me.playerId)}` : 'DOCTOR'}<//>
-          </span>
-          <${Icon} name="chart" class="me-chip__stats" />
-        </button>
+        <${AccountMeChip} player=${me} onStats=${openStats} />
       </div>
     </header>
 
-    <div class="lobby-body screen__scroll">
-      <section class="lobby-left">
-        <div class="section-label"><span class="section-label__idx num">01</span>${t('模拟方式')}<${MicroLabel}>MODE<//></div>
-        <div class="mode-cards">
-          ${MODE_CARDS.map((c) => html`<${ModeCard} key=${c.id} card=${c} selected=${roomMode === c.id} onSelect=${pickMode} />`)}
-        </div>
+    <main class="hub-stage">
+      <div class="hub-center">
+        <div class="hub-center__mark"><${HubRadar} /><${Emblem} /></div>
+        <div class="hub-center__en">STRONGHOLD PROTOCOL <b>ALLIANCE</b></div>
+        <h1 class="hub-center__title">${versionTitle(version)}</h1>
+      </div>
 
-        <div class="section-label"><span class="section-label__idx num">03</span>${t('加入同盟')}<${MicroLabel}>JOIN WITH ALLIANCE KEY<//></div>
-        <${Panel} class="join-panel" tone="amber">
-          <div class="join-row">
-            <${TextField} size="code" icon="key" value=${code} placeholder=${t('输入同盟密钥 / 粘贴邀请链接')}
-              transform=${normalizeCode} onInput=${(v) => setCode(normalizeCode(v))} onEnter=${() => join()} />
-            <${Button} variant="amber" size="lg" icon="users" loading=${busy === 'join'} disabled=${!codeOk || !online} onClick=${() => join()}>${t('加入同盟')}<//>
-            <${Tooltip} text=${t('以观战者身份进入：不占博士席位，只能观看（每个同盟最多 {MAX_SPECTATORS} 名，模拟进行中也可进入）', { MAX_SPECTATORS })}>
-              <${Button} variant="secondary" size="lg" icon="eye" class="join-spectate" loading=${busy === 'spectate'} disabled=${!codeOk || !online} onClick=${spectate}>${t('观战')}<//>
-            <//>
-          </div>
-          <div class="join-foot">
-            ${recent.length ? html`<span class="t-lo">${t('最近的同盟')}</span>
-              ${recent.map((c) => html`<button key=${c} type="button" class="code-chip num" title=${t('填入密钥（不会直接加入）')}
-                onClick=${() => setCode(c)}>${c}${Array.isArray(marks) && marks.includes(c) ? html` <${TestMark} />` : null}</button>`)}`
-              : html`<span class="t-dim">${t('向同伴索取 {ROOM_CODE_LEN} 位同盟密钥，或直接打开邀请链接', { ROOM_CODE_LEN })}</span>`}
-          </div>
-        <//>
+      <aside class="hub-side">
+        <${AchievementEntry} key=${achOpen ? 'open' : 'shut'} onOpen=${() => setAchOpen(true)} />
+        <${HubTile} icon="chart" label=${t('统计数据')} en="STATISTICS" onClick=${() => openStats('overview')} />
+        <${HubTile} icon="list" label=${t('房间列表')} en="ROOM DIRECTORY" onClick=${() => setRoomsOpen(true)} />
+        ${CAN_FIREPOWER ? html`<${HubTile} icon="dice" label=${t('无限火力')} en="FIREPOWER" onClick=${() => openMode('firepower')} />` : null}
+        <${FriendsTile} />
         <${TipsPanel} />
-      </section>
+      </aside>
 
-      <section class="lobby-right">
-        <div class="section-label"><span class="section-label__idx num">02</span>${t('模拟难度')}<${MicroLabel}>DIFFICULTY<//></div>
-        <div class="diff-list">
-          ${DIFFICULTIES.map((d) => html`<${DifficultyCard} key=${d} roomMode=${roomMode} difficulty=${d} selected=${difficulty === d} onSelect=${pickDifficulty} />`)}
+      <aside class="hub-right">
+        <${AnnouncementCard} />
+        <div class="hub-right__plates">
+          <${SweepPlate} onClick=${() => setSweepOpen(true)} />
+          <${LoadoutButton} from="lobby" size="lg" class="hub-plate hub-plate--loadout" label=${t('干员调配')} />
         </div>
-        <div class="create-box">
-          ${testMode ? html`<label class="create-box__test" data-testid="create-test">
-            <input type="checkbox" checked=${asTest} onChange=${(e) => setAsTest(e.target.checked)} />
-            <span>${t('测试房间')}</span>
-            <em class="t-dim">${t('不计入战绩。房间会标明「测试」，只有房主能使用测试指令。')}</em>
-          </label>` : null}
-          <${Tooltip} block=${true} text=${online ? null : t('正在连接服务器…')}>
-            <${Button} variant="primary" size="xl" block=${true} iconRight="chevrons" loading=${busy === 'create'} disabled=${!online} onClick=${create}>
-              ${roomMode === 'solo' ? t('开始独立模拟') : t('创建同盟')}
-            <//>
-          <//>
-          <div class="create-box__hint">
-            ${online
-              ? html`<span>${roomMode === 'solo' ? t('创建后即可开始模拟') : t('创建后可邀请好友或添加 AI 队友')}</span>`
-              : html`<${Spinner} size="sm" label="CONNECTING" />`}
-          </div>
-        </div>
-      </section>
-    </div>
+      </aside>
+
+      ${isSearching || maint?.active ? html`<section class="hub-entries hub-entries--dialog" aria-label=${t('模拟方式')}>
+        ${isSearching ? html`<div class="matching-panel brackets hub-searching" role="status">
+          <div class="matching-panel__head"><div><${MicroLabel}>SEARCHING FOR DOCTORS<//><h2>${t('正在搜寻队友')}</h2></div><span class="matching-panel__time num">${String(Math.floor((mmView?.elapsed || 0) / 60)).padStart(2, '0')}:${String((mmView?.elapsed || 0) % 60).padStart(2, '0')}</span></div>
+          <div class="matching-panel__count"><${Spinner} label="SEARCHING" /><div><strong class="num">${mmView?.matched || 1}/${mmView?.target || MAX_SEATS} ${t('名博士')}</strong><p>${DIFFICULTY_NAMES[mmView?.difficulty] ? difficultyLabel(mmView.difficulty) : ''} · ${t('当前站点')}</p></div></div>
+          <progress class="matching-panel__progress" max=${mmView?.target || MAX_SEATS} value=${mmView?.matched || 1} aria-label=${t('匹配队列人数')}></progress>
+          <p class="matching-panel__note">${t('等待同站同难度的博士，凑齐 4 人后直接进入模拟。可随时取消，不添加 AI 队友。')}</p>
+          <${Button} variant="ghost" size="lg" icon="chevronLeft" loading=${busy === 'cancel'} onClick=${cancelMatch}>${t('取消搜寻')}<//>
+          <p class="matching-panel__foot">${t('匹配成功后无需房间准备，可在本局信息确认阶段查看同盟密钥。')}</p>
+        </div>` : null}
+        ${maint?.active ? html`<div class="hub-maint">${t('服务器即将维护，暂停开启新的模拟')}</div>` : null}
+      </section>` : null}
+      ${!isSearching ? html`<${LobbyModes} group=${simGroup} onGroup=${pickGroup} onSolo=${() => openMode('solo')} onFast=${getConfig()?.modes?.mode_single_funny && soloDiffs.includes('20') ? () => openMode('solo', true) : null} onCreate=${() => openMode('coop')} onFind=${openSearch} onInvite=${() => openFriends('inbox')} />` : null}
+    </main>
+
+    ${sheetOpen ? html`<${ProtocolSelect} card=${modeCard} roomMode=${roomMode} random=${randomMode} variant=${variant} difficulty=${roomMode === 'solo' ? shownSolo : shownCoop}
+      difficulties=${roomMode === 'solo' ? fastMode ? ['FUNNY'] : soloDiffs : coopDiffs}
+      onDifficulty=${pickDifficulty} onClose=${() => setSheetOpen(false)} matchmaking=${matchmakingCounts}
+      brief=${randomMode ? html`<${FirepowerBrief} variant=${fpVariant} onVariant=${pickVariant} />` : null}
+        online=${online} maint=${maint} busy=${busy} isSearching=${isSearching}
+        onCreate=${create}
+        purpose=${sheetPurpose} onSearch=${queueMatch} onCancel=${cancelMatch} onAccept=${acceptMatch}
+      offering=${!!mmView?.offerId && !mmView?.accepted} mm=${mmView} chained=${sheetChained} />` : null}
+
+    ${allyOpen ? html`<${AllianceSelect} onClose=${() => setAllyOpen(false)} code=${code} onCode=${(v) => setCode(normalizeCode(v))} codeOk=${codeOk}
+      recent=${recent} online=${online} maint=${maint} busy=${busy} difficulty=${shownCoop}
+      onCreate=${create} onJoin=${() => join()} onSpectate=${() => spectate()} capacity=${capacity} onCapacity=${pickCapacity} />` : null}
+
+
+    <${RoomListModal} open=${roomsOpen} onClose=${() => setRoomsOpen(false)} online=${online}
+      onJoin=${(r) => { setRoomsOpen(false); join(r.code); }}
+      onSpectate=${(r) => { setRoomsOpen(false); spectate(r.code); }} />
+
+    ${achOpen ? html`<${AchievementPanel} me=${me} onClose=${() => setAchOpen(false)} />` : null}
     ${sweepOpen ? html`<${SweepReport} onClose=${() => setSweepOpen(false)} />` : null}
+
+    <${LobbyChatButton} />
   </div>`;
 }

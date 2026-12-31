@@ -1,27 +1,33 @@
 // server/match/waves.js — per-match enemy setup and per-round spawn generation: the OFFICIAL generator decoded from
-// the client (`RandomEnemyGenerater`, research 08 §2; DESIGN §14 "Corrections from research 08/09"). No custom balance:
-// counts, kinds, timing and stat scaling are the official ones.
+// the client (`RandomEnemyGenerater`, research 08 §2; DESIGN §14 "Corrections from research 08/09"). Counts, kinds,
+// timing and stat scaling are the official ones; the one deliberate deviation is the third-season group budget below
+// (a drawn group that would make a round stronger than its level is re-drawn, and placeholders are never enemies).
 //
 // Per match (setupMatchWaves):
 //   * stage: weighted (stages[id].weight) among mode.stages that are active with weight > 0 — official mode data:
 //     标准 (FUNNY) / 入门 = 战场#01 only, 险境 = 8 stages, 绝境 / 终极 = 7 (no 战场#01), weight 50 each, so the match seed
 //     picks uniformly (test/match/stagepick.test.js)
 //   * factions: `specialEnemyNum` (3) distinct types among the involveRandom ones (FLY/TIMES/ELEMENT/DOT/INVISIBLE/
-//     REFLECTION), uniform (shuffle, take 3)
-//   * type schedule: each chosen type owns `count` (3) of the `maxLevelCnt` (15) round slots, SPECIAL fills the other 6;
+//     REFLECTION, plus CRITIC and REBORN in 规程), uniform (shuffle, take 3, or specialEnemyNumSingle for solo)
+//   * type schedule: each chosen type owns `count` (or `countSingle` for solo) of the `maxLevelCnt` round slots, SPECIAL fills the rest;
 //     the slots are shuffled — typeSlots[r-1] = the ONE type of round r (the briefing shows the 3 types, the order
 //     stays hidden)
 //   * picks: for every round 1..15, generated now (so the preview and every battle agree): half = r ≤ 7; a weighted
 //     (entry.weight) special entry of the round's type and half whose SPECIAL key is not in the mode's
-//     inactiveEnemyKeys (attached keys are never filtered); normal / elite = a random attached key
+//     inactiveEnemyKeys; normal / elite = a random attached key also allowed by that list in the third season
 //   * boss: weighted mode.bossWeights; hidden boss: weighted mode.hiddenBossWeights (independent)
 // Per round (buildNormalWave / buildBossWave; one composition shared by every player):
 //   * every template SPAWN action whose key is a placeholder (N/E/S walk, NF/EF/SF fly) becomes the pick's
 //     normal / elite / special key — or is SKIPPED (not spawned, not previewed) when the new key's movement class differs
-//     from the placeholder's (ground rounds drop NF/EF/SF, FLY rounds drop N/E/S);
+//     from the placeholder's (ground rounds drop NF/EF/SF, FLY rounds drop N/E/S); a template key is only spawned if
+//     explicitly drawn as an enemy, never as a fallback for a skipped action;
 //     n' = clamp(roundHalfEven(f32(f32(n·P(tpl))/f(tpl)) / f32(P(new)/f(new))), 1, 5) per ACTION (P = enemies.json
 //     attrPower, f = beFactor), unit i spawning at time + i·max(n·interval/n', 0.05·n·interval) (same window);
 //     literal keys (R1 源石虫, leader escorts) and T/TF tokens are kept; 炎佑 (enemy_9012_acloon) is never an enemy
+//   * third season: a round's drawn group is re-drawn within its own type and half when it would make the wave stronger
+//     than the template's own placeholder actions (fitRoundPick; maintainer rule 2026-12-02): every replacement unit must fit
+//     its own action's budget (official unit power P/f). Cap each action's count at what it can afford, or skip it
+//     entirely when it cannot afford even one replacement. This also applies to leader and hidden-core escorts.
 //   * leader / hidden rounds use the pick of their own slot (14, 15; solo 标准 9), so only E or EF escorts spawn
 //   * stat scaling: mods = config.modes[m].enemyScale[r] (the PRTS table = the ENEMY effects 攻坚装备 / 补给线 / 急行军,
 //     which hit every enemy but 炎佑 — no other multiplier), also for bounty enemies and leader parts; the leader takes
@@ -73,6 +79,12 @@ export function roundHalfEven(x) {
 const gen = (gd) => (gd.factions.generation && typeof gd.factions.generation === 'object' ? gd.factions.generation : {});
 const intOr = (v, d) => (Number.isInteger(v) && v > 0 ? v : d);
 
+function typeCount(gd, type) {
+  const row = gd.factions.types?.[type];
+  const count = intOr(row?.count, 3);
+  return gd.isSolo ? intOr(row?.countSingle, count) : count;
+}
+
 /** Official movement class of an enemy key (randomEnemyAttributeDict.isFlyEnemy, else its motion). */
 export function isFlyKey(gd, key) {
   const e = gd.enemy(key);
@@ -100,6 +112,9 @@ const beFactor = (gd, key) => {
   return typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : 1;
 };
 
+const enemyPower = (gd, key) => Math.fround(attrPower(gd, key) / beFactor(gd, key));
+const actionPower = (gd, key, count) => Math.fround(Math.fround(count * attrPower(gd, key)) / beFactor(gd, key));
+
 /**
  * Units a placeholder action of `n` template enemies becomes (client `_CalculateEnemyCountByBattleEffectiveness`):
  * clamp(roundHalfEven(f32(f32(f32(n·P(t))/f(t)) / f32(P(new)/f(new)))), min, max).
@@ -111,8 +126,8 @@ export function replacedCount(gd, tplKey, n, newKey) {
   const min = Math.max(1, Math.min(MAX_ACTION_UNITS, Number.isInteger(g.minReplacedEnemyCount) ? g.minReplacedEnemyCount : 1));
   const max = Math.max(1, Math.min(MAX_ACTION_UNITS, Number.isInteger(g.maxReplacedEnemyCount) ? g.maxReplacedEnemyCount : 5));
   const f = Math.fround;
-  const origin = f(f(n * attrPower(gd, tplKey)) / beFactor(gd, tplKey));
-  const unit = f(attrPower(gd, newKey) / beFactor(gd, newKey));
+  const origin = actionPower(gd, tplKey, n);
+  const unit = enemyPower(gd, newKey);
   if (!(unit > 0)) return min;
   const ratio = f(origin / unit);
   return Math.max(min, Math.min(max, roundHalfEven(ratio)));
@@ -136,24 +151,143 @@ function entryList(gd) {
   return e.filter((x) => x && typeof x.key === 'string').sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
 }
 
+function roundEntries(gd, type, firstHalf) {
+  return entryList(gd).filter((e) => e.type === type && !!e.firstHalf === firstHalf && (e.weight ?? 1) > 0
+    && e.key !== ACLOON && !!gd.enemy(e.key) && !gd.inactiveEnemies.has(e.key));
+}
+
+/** One special entry's pick: its own key plus a random eligible attached normal / elite key. */
+function entryPick(gd, rng, e, round) {
+  const third = gd.config.season === 'act3autochess';
+  const pickKey = (list) => {
+    const keys = (Array.isArray(list) ? list : []).map((x) => (typeof x === 'string' ? x : x && x.key))
+      .filter((k) => typeof k === 'string' && gd.enemy(k) && k !== ACLOON && (!third || !gd.inactiveEnemies.has(k)));
+    return keys.length ? keys[Math.floor(rng() * keys.length)] : null;
+  };
+  return {
+    round,
+    type: e.type,
+    key: e.key,
+    normal: pickKey(e.N),
+    elite: pickKey(e.E),
+    fly: typeof e.fly === 'boolean' ? e.fly : isFlyKey(gd, e.key),
+    firstHalf: round <= firstHalfMax(gd),
+  };
+}
+
 /**
  * The round pick of a type (client `_GenerateRandomEnemyData`): weighted entry of that type and half whose SPECIAL key
- * is allowed in the mode, plus a random attached normal / elite key (never filtered by the mode).
+ * is allowed in the mode, plus a random eligible attached normal / elite key.
  * @returns {null | { round: number, type: string, key: string, normal: string|null, elite: string|null, fly: boolean, firstHalf: boolean }}
  */
 export function pickRoundEntry(gd, rng, type, round) {
   const half = round <= firstHalfMax(gd);
-  const ok = (e) => e.type === type && !!e.firstHalf === half && e.key !== ACLOON && !!gd.enemy(e.key) && !gd.inactiveEnemies.has(e.key);
-  let cands = entryList(gd).filter(ok);
+  const cands = roundEntries(gd, type, half);
   if (!cands.length && type !== 'SPECIAL') return pickRoundEntry(gd, rng, 'SPECIAL', round);
   if (!cands.length) return null;
   const idx = weightedPick(rng, cands.map((e, i) => [i, e.weight ?? 1]));
-  const e = cands[Number(idx) || 0];
-  const pickKey = (list) => {
-    const keys = (Array.isArray(list) ? list : []).map((x) => (typeof x === 'string' ? x : x && x.key)).filter((k) => typeof k === 'string' && gd.enemy(k) && k !== ACLOON);
-    return keys.length ? keys[Math.floor(rng() * keys.length)] : null;
-  };
-  return { round, type: e.type, key: e.key, normal: pickKey(e.N), elite: pickKey(e.E), fly: typeof e.fly === 'boolean' ? e.fly : isFlyKey(gd, e.key), firstHalf: half };
+  return entryPick(gd, rng, cands[Number(idx) || 0], round);
+}
+
+/**
+ * The placeholder actions of a template for one movement class — exactly the actions `templateSpawns` replaces.
+ * `power` is the official action power n·P(tpl)/f(tpl) in float32, the budget the replacement must not exceed.
+ * @returns {Array<{ key: string, n: number, p: object, power: number }>}
+ */
+function placeholderActions(gd, tpl, ph, fly) {
+  const out = [];
+  const list = tpl && Array.isArray(tpl.spawns) ? tpl.spawns : [];
+  for (const s of list) {
+    if (!s || (s.action && String(s.action).toUpperCase() !== 'SPAWN')) continue;
+    const key = s.key ?? s.enemyKey;
+    if (typeof key !== 'string' || key === ACLOON) continue;
+    if (s.tag === 'boss' || s.tag === 'part') continue;
+    const p = ph[key];
+    if (!p || !!p.fly !== !!fly) continue;
+    const n = Math.max(1, Math.min(50, Number.isInteger(s.count) ? s.count : 1));
+    out.push({ key, n, p, power: actionPower(gd, key, n) });
+  }
+  return out;
+}
+
+/** The wave power the template's own placeholder actions of one movement class carry (the round's group budget). */
+export function wavePowerBudget(gd, tpl, fly) {
+  return placeholderActions(gd, tpl, placeholderMap(gd), fly).reduce((sum, a) => sum + a.power, 0);
+}
+
+/**
+ * A pick's replacement over the template's placeholder actions: `total` is the official wave power it adds, and
+ * `worst` the largest single-unit ratio (unit power / that action's own budget) — a 73 750 special in a 27 150 action
+ * is a ratio of 2.7 even when the whole wave's total stays under the template's total.
+ */
+function groupScore(gd, pick, actions) {
+  let total = 0;
+  let worst = 0;
+  let maxUnit = 0;
+  for (const a of actions) {
+    const key = a.p.cls === 'special' ? pick.key : a.p.cls === 'elite' ? pick.elite : pick.normal;
+    if (typeof key !== 'string' || !gd.enemy(key) || isFlyKey(gd, key) !== !!a.p.fly) continue;
+    const unit = enemyPower(gd, key);
+    maxUnit = Math.max(maxUnit, unit);
+    if (a.power > 0) worst = Math.max(worst, unit / a.power);
+    total += replacedCount(gd, a.key, a.n, key) * unit;
+  }
+  return { total, worst, maxUnit };
+}
+
+/** The official wave power a pick replaces the template's placeholder actions with (see groupScore). */
+export function pickWavePower(gd, tpl, pick) {
+  if (!pick || !tpl) return 0;
+  return groupScore(gd, pick, placeholderActions(gd, tpl, placeholderMap(gd), pick.fly)).total;
+}
+
+/** The worst single-unit ratio of a pick (unit power / its action's own budget; 0 with no action). */
+export function pickWaveRatio(gd, tpl, pick) {
+  if (!pick || !tpl) return 0;
+  return groupScore(gd, pick, placeholderActions(gd, tpl, placeholderMap(gd), pick.fly)).worst;
+}
+
+/** The largest single-unit battle effectiveness a pick fields (the 隐藏分 a player sees on one enemy; 0 with no action). */
+export function pickWaveMaxUnit(gd, tpl, pick) {
+  if (!pick || !tpl) return 0;
+  return groupScore(gd, pick, placeholderActions(gd, tpl, placeholderMap(gd), pick.fly)).maxUnit;
+}
+
+/**
+ * Keep a third-season round's random group within the level's own wave budget (maintainer rule 2026-12-02): every
+ * replacement unit must fit its action's own budget (a 73 750 隐藏分 special cannot stand in an 8 540 action). When the
+ * drawn entry does not fit, re-draw the same type and half among the entries that do (weighted by entry weight); when
+ * none fits, take the entries with the smallest single-unit 隐藏分, then the lowest total power and the least-over ratio.
+ * Never returns a template placeholder — the actions spawn the entry's keys or nothing.
+ */
+function fitRoundPick(gd, rng, pick, tpl) {
+  if (!pick || !tpl) return pick;
+  const ph = placeholderMap(gd);
+  const actions = placeholderActions(gd, tpl, ph, pick.fly);
+  if (!actions.length) return pick;
+  if (groupScore(gd, pick, actions).worst <= 1 + 1e-6) return pick;
+  const cands = roundEntries(gd, pick.type, !!pick.firstHalf);
+  const scored = [];
+  for (const e of cands) {
+    const p = entryPick(gd, rng, e, pick.round);
+    const s = groupScore(gd, p, placeholderActions(gd, tpl, ph, p.fly));
+    scored.push({ pick: p, weight: e.weight ?? 1, worst: s.worst, total: s.total, maxUnit: s.maxUnit });
+  }
+  if (!scored.length) return pick;
+  // Each action must afford one replacement unit. When no entry can (a template action's own placeholder is weaker
+  // than every entry of that type), take the smallest single-unit 隐藏分 first — this is what keeps a 73 750 special
+  // out of a wave when a 16 750 one exists — then the lowest total power and the least-over ratio.
+  let pool = scored.filter((x) => x.worst <= 1 + 1e-6);
+  if (!pool.length) {
+    const minUnit = Math.min(...scored.map((x) => x.maxUnit));
+    const atUnit = scored.filter((x) => x.maxUnit <= minUnit + 1e-6);
+    const minTotal = Math.min(...atUnit.map((x) => x.total));
+    pool = atUnit.filter((x) => x.total <= minTotal + 1e-6);
+    const minWorst = Math.min(...pool.map((x) => x.worst));
+    pool = pool.filter((x) => x.worst <= minWorst + 1e-6);
+  }
+  const idx = Number(weightedPick(rng, pool.map((x, i) => [i, x.weight])));
+  return pool[idx] ? pool[idx].pick : pick;
 }
 
 /** Round type schedule: each chosen type × its slot count, filled with SPECIAL to maxLevelCnt, shuffled. */
@@ -161,10 +295,9 @@ export function makeTypeSchedule(gd, rng, factions) {
   const g = gen(gd);
   const max = Math.min(256, Math.max(0, intOr(g.maxLevelCnt, 15))); // loop-cap: schedule length [ASSUMED] DESIGN §32.5
   const fill = typeof g.fillType === 'string' ? g.fillType : (typeof g.alwaysIncludedType === 'string' ? g.alwaysIncludedType : 'SPECIAL');
-  const types = gd.factions.types && typeof gd.factions.types === 'object' ? gd.factions.types : {};
   const slots = [];
   for (const t of factions) {
-    const n = intOr(types[t]?.count, 3);
+    const n = typeCount(gd, t);
     for (let i = 0; i < n && slots.length < max; i++) slots.push(t);
   }
   while (slots.length < max) slots.push(fill); // loop-cap: schedule length
@@ -195,7 +328,9 @@ export function setupMatchWaves(gd, rng) {
   }
   // factions
   const types = gd.factions.types && typeof gd.factions.types === 'object' ? gd.factions.types : {};
-  const n = Number.isInteger(gen(gd).specialEnemyNum) ? gen(gd).specialEnemyNum : 3;
+  const g = gen(gd);
+  const count = Number.isInteger(g.specialEnemyNum) ? g.specialEnemyNum : 3;
+  const n = gd.isSolo ? intOr(g.specialEnemyNumSingle, count) : count;
   const random = Object.values(types).filter((t) => t && t.involveRandom).map((t) => t.type).sort();
   const shuffled = random.slice();
   rng.shuffle(shuffled);
@@ -210,8 +345,16 @@ export function setupMatchWaves(gd, rng) {
   // the caller draws next from `rng` are unchanged)
   const srng = scheduleRng(rng);
   const typeSlots = makeTypeSchedule(gd, srng, chosen);
+  // Third season: the drawn group must fit the round's own wave (fitRoundPick); the setup rng stream is separate, so
+  // the draws above and the caller's later draws do not move.
+  const third = gd.config.season === 'act3autochess';
   const picks = [null];
-  for (let r = 1; r <= typeSlots.length; r++) picks.push(pickRoundEntry(gd, srng, typeSlots[r - 1], r));
+  for (let r = 1; r <= typeSlots.length; r++) {
+    const drawn = pickRoundEntry(gd, srng, typeSlots[r - 1], r);
+    const rc = third ? gd.roundCfg(r) : null;
+    const tpl = rc && typeof rc.template === 'string' ? gd.wave(rc.template) : null;
+    picks.push(third ? fitRoundPick(gd, srng, drawn, tpl) : drawn);
+  }
   Object.defineProperty(factions, 'schedule', { value: Object.freeze({ typeSlots: typeSlots.slice(), picks }), enumerable: false });
   return { stageId, factions, bossId, hiddenBossId, typeSlots, picks };
 }
@@ -227,9 +370,8 @@ export function roundPick(gd, rng, factionsOrSetup, round) {
   if (picks) return picks[round] ?? null;
   const factions = Array.isArray(src) ? src : (src && Array.isArray(src.factions) ? src.factions : []);
   const g = gen(gd);
-  const types = gd.factions.types && typeof gd.factions.types === 'object' ? gd.factions.types : {};
   const max = intOr(g.maxLevelCnt, 15);
-  const pairs = factions.map((t) => [t, intOr(types[t]?.count, 3)]);
+  const pairs = factions.map((t) => [t, typeCount(gd, t)]);
   const used = pairs.reduce((s, [, w]) => s + w, 0);
   pairs.push([typeof g.fillType === 'string' ? g.fillType : 'SPECIAL', Math.max(1, max - used)]);
   return pickRoundEntry(gd, rng, weightedPick(rng, pairs), round);
@@ -240,10 +382,13 @@ export function scaleFor(gd, r) {
   return gd.enemyScale(r);
 }
 
-/** The spawn mods of a round's scale for a non-leader enemy: HP / ATK / speed, plus `supplyHpMul` when the round has one. */
-export function roundMods(scale) {
-  const m = { hpMul: scale.hpMul, atkMul: scale.atkMul, speedMul: scale.speedMul };
-  if (scale.supplyHpMul != null) m.supplyHpMul = scale.supplyHpMul;
+/** Leader HP comes from the server pool. Other round effects apply to leaders and escorts. */
+export function roundMods(scale, isBoss = false) {
+  const m = isBoss ? { atkMul: scale.atkMul, speedMul: scale.speedMul }
+    : { hpMul: scale.hpMul, atkMul: scale.atkMul, speedMul: scale.speedMul };
+  if (!isBoss && scale.supplyHpMul != null) m.supplyHpMul = scale.supplyHpMul;
+  if (scale.aspdAdd != null) m.aspdAdd = scale.aspdAdd;
+  if (scale.roundEnemyExcludeEffect) m.roundEnemyExcludeEffect = scale.roundEnemyExcludeEffect;
   return m;
 }
 
@@ -295,8 +440,13 @@ function previewInfo(gd, key, route, boss = false, leader = undefined) {
 function templateSpawns(gd, tpl, round, pick) {
   const scale = scaleFor(gd, round);
   const ph = placeholderMap(gd);
+  const third = gd.config.season === 'act3autochess';
   const routes = Array.isArray(tpl.routes) ? tpl.routes : [];
   const leader = isLeaderTemplate(tpl);
+  // [ASSUMED] Fixed escorts in fast simulation use the largest action budget of their movement class.
+  const escortLimits = third && leader && gd.modeId === 'mode_single_funny'
+    ? [false, true].map((fly) => Math.max(...placeholderActions(gd, tpl, ph, fly).map((a) => a.power)))
+    : null;
   const spawns = [];
   const actions = [];
   const list = Array.isArray(tpl.spawns) ? tpl.spawns : [];
@@ -317,20 +467,25 @@ function templateSpawns(gd, tpl, round, pick) {
     let count = n;
     let step = interval;
     const p = !isBoss && !isPart ? ph[key0] : null;
-    if (p && pick) {
-      const newKey = p.cls === 'special' ? pick.key : p.cls === 'elite' ? pick.elite : pick.normal;
-      if (typeof newKey === 'string' && gd.enemy(newKey)) {
-        if (isFlyKey(gd, newKey) !== !!p.fly) {
-          // the other movement class: not spawned, not sent, not previewed (isValid = false)
-          actions.push({ index: i, key: null, tplKey: key0, slot: p.slot ?? s.slot ?? null, time, count: 0, tplCount: n, window, routeIndex, valid: false, server: false });
-          continue;
-        }
-        count = replacedCount(gd, key0, n, newKey);
-        step = Math.max(window / count, MIN_ACTION_INTERVAL_RATIO * window);
-        key = newKey;
+    if (p) {
+      const newKey = pick ? (p.cls === 'special' ? pick.key : p.cls === 'elite' ? pick.elite : pick.normal) : null;
+      const unitPower = third && newKey ? enemyPower(gd, newKey) : 0;
+      const maxCount = unitPower > 0 ? Math.floor((actionPower(gd, key0, n) + 1e-6) / unitPower) : MAX_ACTION_UNITS;
+      // A template marker never fills in for an unaffordable, disabled or incompatible replacement.
+      if (typeof newKey !== 'string' || !gd.enemy(newKey) || isFlyKey(gd, newKey) !== !!p.fly
+        || maxCount < 1 || (third && gd.inactiveEnemies.has(newKey))) {
+        actions.push({ index: i, key: null, tplKey: key0, slot: p.slot ?? s.slot ?? null, time, count: 0, tplCount: n, window, routeIndex, valid: false, server: false });
+        continue;
       }
+      count = Math.min(maxCount, replacedCount(gd, key0, n, newKey));
+      step = Math.max(window / count, MIN_ACTION_INTERVAL_RATIO * window);
+      key = newKey;
     }
     if (!gd.enemy(key)) continue;
+    if (escortLimits && !p && !isBoss && !isPart) {
+      const limit = escortLimits[isFlyKey(gd, key) ? 1 : 0];
+      if (limit > 0 && enemyPower(gd, key) > limit + 1e-6) continue;
+    }
     const slot = s.slot || classOf(gd, key);
     const spec = {
       time,
@@ -338,11 +493,7 @@ function templateSpawns(gd, tpl, round, pick) {
       routeIndex,
       count,
       interval: count > 1 ? step : 0,
-      // the round multipliers are ENEMY effects on every enemy but 炎佑 (aceffect_enemy_1–5 `enemy_attribute_mul`,
-      // enemy_exclude = enemy_9012_acloon): leader parts take them all; the leader takes ATK / speed but not HP — its HP
-      // is the server pool, "领袖单位于服务器的生命值加成不受上述加成影响" (PRTS 下半). `supplyHpMul` (roundMods) rides along for
-      // the 器物 hit-count units, which 补给线 / 补给线II leave out (archetypes.js `times`; also a 频次 enemy's death spawn)
-      mods: isBoss ? { atkMul: scale.atkMul, speedMul: scale.speedMul, slot } : { ...roundMods(scale), slot },
+      mods: { ...roundMods(scale, isBoss), slot },
       actionIndex: i,
       preview: previewInfo(gd, key, routes[routeIndex], isBoss, leader),
     };
@@ -407,7 +558,11 @@ export function buildBossWave(gd, rng, factions, round, { bossId, solo }) {
   if (templateId && !solo && /_s$/.test(templateId) && gd.wave(templateId.replace(/_s$/, ''))) templateId = templateId.replace(/_s$/, '');
   const tpl = templateId ? gd.wave(templateId) : null;
   if (!tpl) return { templateId, spawns: [], routes: [], extraRoutes: [], timeLimit: Infinity, overrides: {}, pick: null, entries: { ground: null, fly: null }, actions: [] };
-  const pick = roundPick(gd, rng, factions, round);
+  const drawn = roundPick(gd, rng, factions, round);
+  // Replanning the same field uses the same draw without advancing the match's wave stream.
+  const pick = gd.config.season === 'act3autochess'
+    ? fitRoundPick(gd, createRng(deriveSeed(rng.state?.() ?? 0, `boss-escorts:${round}:${templateId}`)), drawn, tpl)
+    : drawn;
   const { spawns, actions } = templateSpawns(gd, tpl, round, pick);
   return {
     templateId,

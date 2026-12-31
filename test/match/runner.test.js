@@ -2,7 +2,8 @@
 // animation frames: pacing (60 ticks per real second at 2×, ≤ 8 per frame), the b.snap / b.ev feed and the field meta,
 // b.progress / b.result when authoritative (valid protocol frames, the same result as the server's simulation),
 // fast-forward to `elapsed`, b.end (forced / takeover), the hidden-tab pump, the boss pool sync, phase clearing, the live
-// leak count of normal fields (state().leaks, user playtest #3 item 2).
+// leak count of normal fields (state().leaks, user playtest #3 item 2), the local combat statistics (combatMetrics: one
+// owner's operators only, per battle or per round, kept across an evicted or dropped battle).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -251,6 +252,21 @@ test('evicted observed battles keep match totals; replaying one replaces its sna
   const replay = r.runner._entries.get('metrics-replica-0').battle;
   const updated = expected - recorded.get('metrics-replica-0') + replay.allyUnits.reduce((n, u) => n + u.stats.dmg, 0);
   assert.ok(Math.abs(r.runner.combatMetrics().damage - updated) < 1e-6, 'same battle contributes only its newer snapshot');
+  r.runner.dispose();
+});
+
+test('a round\'s combat statistics survive its prep but not the next round\'s start', async () => {
+  const start = realStart(7312);
+  const r = rig();
+  await r.runner.onStart(start);
+  r.advance(5000, 50);
+  const before = r.runner.combatMetrics();
+  assert.ok(before.rows.length > 0);
+  r.store.patch('match', { public: { phase: 'PREP' } });
+  assert.equal(r.runner._entries.size, 0, 'the prep dropped the battle');
+  assert.deepEqual(r.runner.combatMetrics(), before, 'the round keeps what it fought (the dropped battle is a snapshot)');
+  r.store.patch('match', { public: { phase: 'LOBBY' } });
+  assert.deepEqual(r.runner.combatMetrics(), { rows: [], damage: 0, healing: 0 }, 'a new match starts at zero');
   r.runner.dispose();
 });
 
@@ -639,11 +655,12 @@ test('a Worker host never attaches the combat meter, even when the setting is on
   r.runner.dispose();
 });
 
-test('settings expose 作战统计 off by default and the match hides the button unless it is on', () => {
+test('settings expose 作战统计 on by default and the match hides the button unless it is off', () => {
   const settings = readFileSync(new URL('../../public/js/ui/settings.js', import.meta.url), 'utf8');
   const game = readFileSync(new URL('../../public/js/screens/game.js', import.meta.url), 'utf8');
   const logic = readFileSync(new URL('../../public/js/ui/gameLogic/settings.js', import.meta.url), 'utf8');
-  assert.match(logic, /combatMetrics: false/);
+  assert.match(logic, /combatMetrics: true, prepDeployFold/, 'the default is on (2026-10-16)');
+  assert.match(logic, /combatMetrics: typeof r\.combatMetrics === 'boolean' \? r\.combatMetrics : DEFAULT_SETTINGS\.combatMetrics/);
   assert.match(settings, /label=\$\{t\('作战统计'\)\} micro="COMBAT STATS" value=\$\{s\.combatMetrics\}/);
   assert.match(game, /setCombatMetrics\(s\?\.combatMetrics === true\)/);
   assert.match(game, /const showMetrics = metricsSetting && !modRoom && !spectator/);

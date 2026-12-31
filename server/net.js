@@ -18,12 +18,14 @@
 //     have no key and are never limited per address.
 //   * Heartbeat (ws ping/pong every `heartbeatMs`, dead sockets terminated), hello timeout.
 //   * Send helpers that never throw, with a backpressure guard: non-critical `b.snap` frames are skipped
-//     while the socket has more than 1 MB queued; a socket with more than 16 MB queued is terminated
-//     (the client reconnects and receives a full state resync).
+//     above 1 MiB queued; congested sockets pause gameplay writes and merge eligible pending states.
+//     Reliable barriers retain FIFO order, with byte/frame limits triggering reconnect and full resync.
 //
 // Close codes used by the server (clients should NOT auto-reconnect on 4001):
 //   4001 session replaced (the same token connected from another socket/tab)
 //   4002 hello timeout
+//   4003 foreign connection refused
+//   4004 account revoked by an operator (the reason says banned / password / deleted; no reconnect)
 //   1008 abusive flooding (rate-limit drops > abuseDropsPerSec)
 //   1001 server shutdown
 //
@@ -40,10 +42,24 @@
 //   onDisconnect(session)                  the session's socket closed (session kept for the reconnect window)
 //   onExpire(session)                      the session was purged (disconnected longer than the window)
 
+import { STRIP_RE, LONE_SURROGATE_RE, isConfusableName } from './moderation/characters.js';
 import { randomBytes } from 'node:crypto';
+import { performance } from 'node:perf_hooks';
+import { NetDiagnostics, socketDiagnostics } from './netDiagnostics.js';
+import { OutboundPump } from './outboundPump.js';
+import { noteWireFrame } from './wireStats.js';
+export { wireStats, wireStatsSnapshot } from './wireStats.js';
+import { ENCODED, STATE_COALESCE } from './wireHints.js';
+import { ForeignSessions, foreignSessionKey } from './foreignSessions.js';
+export { ENCODED, STATE_COALESCE } from './wireHints.js';
 import { isIP } from 'node:net';
 import { C2S, validateC2S } from '../shared/protocol.js';
-import { ERR, ERR_TEXT, NAME_MAX_LEN, PROTOCOL_VERSION } from '../shared/constants.js';
+import { hasSensitiveNickname } from './moderation/nickname.js';
+import { chatRetentionUntil, CHAT_MUTE_MAX_MS, CHAT_WINDOW_MS } from './moderation/chatState.js';
+import { negotiateStateDelta, prepareStateFrame, reserveStateFrame, resetStateDelta, setStateDeltaRoom, stateDeltaVersion } from './stateTransport.js';
+import { isStateKind } from '../shared/stateDelta.js';
+import { ERR, ERR_TEXT, MATCHMAKING_VERSION, NAME_MAX_LEN, PROTOCOL_VERSION } from '../shared/constants.js';
+import { PLAYER_CAPACITY_VERSION } from '../shared/playerCapacity.js';
 
 /** Tunables (all overridable through the Network / SessionRegistry constructors). */
 export const NET_DEFAULTS = Object.freeze({
@@ -55,9 +71,12 @@ export const NET_DEFAULTS = Object.freeze({
   reconnectWindowMs: 10 * 60_000, // disconnected sessions stay resumable this long
   snapDropBytes: 1 << 20,       // skip b.snap while bufferedAmount exceeds this
   hardBufferBytes: 16 << 20,    // terminate a socket whose send queue exceeds this
+  maxQueuedFrames: 1024,       // also bound tiny reliable frames while a peer cannot drain
+  backpressurePollMs: 25,      // blocked peers do not spin the setImmediate send pump
   maxConnections: 2000,         // concurrent sockets (enforced by index.js at upgrade time)
   maxConnectionsPerAddr: 64,    // concurrent sockets per client network key (0 = unlimited); see clientAddress
   maxSessions: 20_000,          // registry cap; oldest idle sessions are evicted first
+  maxOnline: 0,                 // authenticated players admitted at once (0 = unlimited); a resume is never refused
   heavyPerSec: 2,               // refill of the bucket for resend-heavy intents (HEAVY_TYPES)
   heavyBurst: 6,
   trustProxy: 'auto',           // forwarding headers: 'auto' = from loopback/private peers only, true = always, false = never
@@ -67,15 +86,24 @@ export const NET_DEFAULTS = Object.freeze({
  * Intents that also draw from the per-connection heavy bucket: g.watch (its reply is a large state resend, m.field),
  * room.loadout (a ≤ 160-entry map and ≤ 256 operator settings validated against the game data; the client debounces its
  * edits), room.ownership
- * (a ≤ 160-id list, the same way), room.diy (≤ 8 自选 picks checked against the data, the same way), room.spectate
- * (taking a spectator seat in a running match resends its state like a watcher's g.watch — server/lobby.js spectate) and
+ * (a ≤ 160-id list, the same way), room.diy (≤ 8 自选 picks checked against the data, the same way) and room.spectate
+ * (taking a spectator seat in a running match resends its state like a watcher's g.watch — server/lobby.js spectate)
+ * and queue.join (an alliance queue ticket: every seated human of the room turns ready-to-queue at once) and
  * room.setPlugins (a new visual set: every member downloads its art manifest — server/plugins/visualSet.js).
- * room.skins (docs/SKINS.md) is a small `{ [charId]: skinId }` map, sent on every edit of the appearance.
+ * room.skins: a small `{ [charId]: skinId }` map, sent on every edit of the appearance; a changed map re-broadcasts
+ * room.state to a waiting room (its seat cards wear it: room.state seats[].skins). room.card (名片干员): every accepted
+ * change re-broadcasts room.state to the room. room.rerollSetup (重刷本局): with one human a start completes at once and
+ * clears that seat's 30 s cooldown, and each reroll rebuilds the opening and resends m.public to every connection
+ * (server/match/match/setupVote.js, DESIGN §35.47). Any seated player may start it (#860). room.proposeVersion
+ * (DESIGN §35.23) stays host-proposed: an accepted proposal by a lone human switches the room's version — every page
+ * then downloads that version's data. state.resync requests a full recovery through the same limits.
  */
-export const HEAVY_TYPES = new Set(['g.watch', 'room.loadout', 'room.ownership', 'room.diy', 'room.spectate', 'room.setPlugins', 'room.skins']);
+export const HEAVY_TYPES = new Set(['g.watch', 'room.loadout', 'room.ownership', 'room.diy', 'room.skins', 'queue.join',
+  'room.matchmaking', 'room.spectate', 'room.setPlugins', 'room.card', 'room.rerollSetup', 'room.proposeVersion', 'state.resync']);
 
 /** Close codes (see header). */
-export const CLOSE = Object.freeze({ REPLACED: 4001, HELLO_TIMEOUT: 4002, POLICY: 1008, SHUTDOWN: 1001 });
+export const CLOSE = Object.freeze({ REPLACED: 4001, HELLO_TIMEOUT: 4002, FOREIGN_BLOCKED: 4003, ACCOUNT_REVOKED: 4004,
+  POLICY: 1008, SHUTDOWN: 1001 });
 
 const WS_OPEN = 1;
 const MAX_RID = 2 ** 31;
@@ -84,6 +112,26 @@ const noopLog = { info() {}, warn() {}, error() {}, debug() {} };
 // ---------------------------------------------------------------------------------------------------
 // Session & registry
 // ---------------------------------------------------------------------------------------------------
+
+/**
+ * A session's public account binding, checked: `{ id, name, tag, avatar }` or null. The id is a random handle (the
+ * avatar proxy's key), never a credential; the tag is the four-digit 编号 and the avatar is a same-origin path.
+ * @param {any} value
+ */
+function accountBinding(value) {
+  if (!value || typeof value !== 'object') return null;
+  const { id, name, tag, avatar } = value;
+  if (typeof id !== 'string' || !id || id.length > 64) return null;
+  if (typeof tag !== 'string' || !/^\d{4}$/.test(tag)) return null;
+  return {
+    id,
+    tag,
+    name: typeof name === 'string' ? name : '',
+    avatar: typeof avatar === 'string' && avatar.startsWith('/api/avatar/') ? avatar : null,
+    ...(typeof value.namecardId === 'string' ? { namecardId: value.namecardId } : {}),
+    ...(typeof value.nameStyleId === 'string' ? { nameStyleId: value.nameStyleId } : {}),
+  };
+}
 
 /** One logical player identity; survives socket reconnects for the reconnect window. */
 export class Session {
@@ -97,6 +145,12 @@ export class Session {
     this.token = token;
     /** @type {string} sanitized nickname */
     this.name = name;
+    /** @type {{ id: string, name: string, tag: string, avatar: string | null, namecardId?: string, nameStyleId?: string } | null} the QQ account this session is
+     *  signed in as. Fixed by the cookie on the socket that said hello (index.js identifyAccount); its `tag` and
+     *  `avatar` are PUBLIC and travel with the player's room seat. */
+    this.account = null;
+    /** @type {string | null} Selected UI profile, shared through the player's room seat. */
+    this.uiTheme = null;
     /** @type {import('ws').WebSocket | null} currently bound socket */
     this.ws = null;
     /** @type {boolean} */
@@ -123,18 +177,32 @@ export class Session {
     this.notOwned = null;
     /** @type {Readonly<Record<string, { charId: string, skillIndex: number, uniEquipId: string|null }>> | null} checked 自选 picks (lobby-owned, 0.2.0 自选编队) */
     this.diy = null;
-    /** @type {Readonly<Record<string, string>> | null} chosen operator skins (lobby-owned, docs/SKINS.md): keyed by
-     * charId; PUBLIC, unlike the loadout (a teammate sees your skin through Match.publicView().players[].skins) */
+    /** @type {Record<string, string> | null} chosen operator appearances (lobby-owned, docs/SKINS.md): `{ [charId]: skinId }`, PUBLIC, unlike the loadout */
     this.skins = null;
+    /** @type {string | null} 名片干员 (lobby-owned, PR #643 split 6): the charId whose portrait fills this player's seat card in
+     * the waiting room; PUBLIC (room.state seats[].card), cosmetic */
+    this.card = null;
     /** @type {string} client address of the latest connection (logging) */
     this.addr = '?';
     /** @type {string | null} per-network limit key of the latest connection (null = not limited), see clientAddress */
     this.limitKey = null;
+    /** @type {string | null} `matchmakingVersion` the client said it spoke (0.3.1; a mismatch keeps it out of the queue) */
+    this.matchmakingVersion = null;
+    /** @type {string | null} `playerCapacityVersion` the client said it spoke (0.3.1; see shared/playerCapacity.js) */
+    this.playerCapacityVersion = null;
+    /** Set once the lobby answered `queue.accept` with `started`: this session's own party was started from the queue. */
+    this.matchmakingResult = null;
+    /** Private stable quota key, never sent to clients; unlike addr it survives state restoration. */
+    this.foreignSessionKey = null;
     /**
      * @type {number | null} lobby-owned extension of the reconnect window for this session (ms; null = the registry's
      * window). A solo run keeps its session resumable for the official `singleReconnectTime` (24 h) — see lobby.js.
      */
     this.resumeWindowMs = null;
+    this.chatLastHitAt = 0;
+    this.chatStrikes = 0;
+    this.chatMutedUntil = 0;
+    this.chatLastSentAt = -Infinity;
   }
 }
 
@@ -155,6 +223,13 @@ export class SessionRegistry {
   }
 
   get size() { return this.byPlayerId.size; }
+
+  /** Players with a live socket — the server's online count (`GET /api/online`, the title/lobby/room pill). */
+  onlineCount() {
+    let n = 0;
+    for (const s of this.byPlayerId.values()) if (s.connected) n++;
+    return n;
+  }
 
   /**
    * Create a new session with a fresh playerId and token. Evicts the oldest idle (disconnected, roomless)
@@ -186,6 +261,42 @@ export class SessionRegistry {
   /** @param {string} playerId @returns {Session | null} */
   byId(playerId) { return this.byPlayerId.get(playerId) || null; }
 
+// Adapted from xinhai-ai/Stronghold-Protocol (20524bb), GPL-3.0-or-later.
+  adopt(doc) {
+    if (!doc || typeof doc.playerId !== 'string' || typeof doc.token !== 'string') return null;
+    if (!doc.playerId || !doc.token) return null;
+    if (this.byPlayerId.has(doc.playerId) || this.byTokenMap.has(doc.token)) return null;
+    if (this.byPlayerId.size >= this.maxSessions) return null;
+    const now = this.now();
+    const s = new Session({ playerId: doc.playerId, token: doc.token, name: doc.name, now });
+    s.connected = false;
+    s.ws = null;
+    const since = Number(doc.disconnectedAt);
+    s.disconnectedAt = Number.isFinite(since) ? since : now;
+    s.resumeWindowMs = Number.isFinite(doc.resumeWindowMs) && doc.resumeWindowMs > 0 ? Number(doc.resumeWindowMs) : null;
+    s.roomCode = typeof doc.roomCode === 'string' && doc.roomCode ? doc.roomCode : null;
+    s.account = accountBinding(doc.account);
+    s.loadout = doc.loadout && typeof doc.loadout === 'object' ? doc.loadout : null;
+    s.ops = doc.ops && typeof doc.ops === 'object' ? doc.ops : null;
+    s.notOwned = Array.isArray(doc.notOwned) ? doc.notOwned : null;
+    s.diy = doc.diy && typeof doc.diy === 'object' ? doc.diy : null;
+    // Documents from the ban-window policy tracked hit timestamps; the newest one and their count carry
+    // over (each was one violation) and expire by the same rule going forward.
+    const legacy = Array.isArray(doc.chatHitTimes)
+      ? doc.chatHitTimes.filter((at) => Number.isFinite(at) && at >= 0 && at > now - CHAT_WINDOW_MS && at <= now) : [];
+    s.chatLastHitAt = Number.isFinite(doc.chatLastHitAt) && doc.chatLastHitAt > 0 ? doc.chatLastHitAt
+      : legacy.length ? legacy[legacy.length - 1] : 0;
+    s.chatStrikes = Number.isInteger(doc.chatStrikes) && doc.chatStrikes > 0 ? doc.chatStrikes : legacy.length;
+    s.chatMutedUntil = Number.isFinite(doc.chatMutedUntil) ? Math.max(0, Math.min(doc.chatMutedUntil, now + CHAT_MUTE_MAX_MS)) : 0;
+    s.addr = typeof doc.addr === 'string' ? doc.addr : '?';
+    s.foreignSessionKey = foreignSessionKey(doc.foreignSessionKey);
+    s.notice = typeof doc.notice === 'string' ? doc.notice : null;
+    s.pendingResult = Array.isArray(doc.pendingResult) ? doc.pendingResult.filter((f) => typeof f === 'string') : null;
+    this.byPlayerId.set(s.playerId, s);
+    this.byTokenMap.set(s.token, s);
+    return s;
+  }
+
   /** @param {Session} s */
   remove(s) {
     if (this.byPlayerId.get(s.playerId) === s) this.byPlayerId.delete(s.playerId);
@@ -203,8 +314,13 @@ export class SessionRegistry {
   }
 
   /** @param {Session} s @param {number} now */
-  isExpired(s, now) {
+  roomExpired(s, now) {
     return !s.connected && s.disconnectedAt != null && now - s.disconnectedAt > this.windowOf(s);
+  }
+
+  /** @param {Session} s @param {number} now */
+  isExpired(s, now) {
+    return !s.connected && s.disconnectedAt != null && now >= chatRetentionUntil(s, now) && now - s.disconnectedAt > this.windowOf(s);
   }
 
   /**
@@ -222,7 +338,7 @@ export class SessionRegistry {
   /** Evict the oldest disconnected session that is not in a room. @returns {boolean} */
   evictOne() {
     for (const s of this.byPlayerId.values()) {
-      if (!s.connected && !s.roomCode) { this.remove(s); return true; }
+      if (!s.connected && !s.roomCode && chatRetentionUntil(s, this.now()) <= this.now()) { this.remove(s); return true; }
     }
     return false;
   }
@@ -259,13 +375,17 @@ export class TokenBucket {
 // Send helpers (never throw)
 // ---------------------------------------------------------------------------------------------------
 
+/** Monotonic outbound frame counters live in server/wireStats.js (re-exported above for /healthz). */
+
 /**
- * JSON-encode a message; returns null (and never throws) on unserializable input.
+ * JSON-encode a message; returns null (and never throws) on unserializable input. A message
+ * carrying a string under `ENCODED` encodes to that string (see the symbol).
  * @param {object} msg
  * @returns {string | null}
  */
 export function encode(msg) {
   try {
+    if (msg && typeof msg === 'object' && typeof msg[ENCODED] === 'string') return msg[ENCODED];
     const s = JSON.stringify(msg);
     return typeof s === 'string' ? s : null;
   } catch {
@@ -275,21 +395,51 @@ export function encode(msg) {
 
 const onSendDone = (err) => { void err; }; // errors surface through the socket's 'error'/'close' events
 
+// Managed sockets share a server-wide send budget, including Lobby's room broadcasts and unicasts.
+// Unmanaged sockets (tools/tests) retain the immediate send helpers.
+const socketNetworks = new WeakMap();
+const capturedMessages = new WeakMap();
+
+// A mutable source object can be reused before every recipient's slice executes. Give each encoding
+// a stable identity so stateTransport's shared snapshot cache never oscillates between old/new views.
+function captureFrame(msg, data, kind) {
+  if (!msg || typeof msg !== 'object') return { data, bytes: Buffer.byteLength(data), kind, msg: null, droppable: false, scope: null };
+  let captured = capturedMessages.get(msg);
+  const scope = (kind === 'm.public' || kind === 'm.private') ? msg[STATE_COALESCE] || null : null;
+  if (!captured || captured.data !== data || captured.kind !== kind || captured.scope !== scope) {
+    captured = { data, bytes: Buffer.byteLength(data), kind, msg: { t: kind }, droppable: isDroppable(msg), scope,
+      owner: kind === 'm.private' ? msg.playerId : null };
+    reserveStateFrame(captured.msg, data);
+    capturedMessages.set(msg, captured);
+  }
+  return captured;
+}
+
 /**
  * Send an already-encoded frame. Skips when the socket is not OPEN, when `droppable` and the socket is
  * congested (> 1 MB queued), and terminates sockets whose queue exceeds 16 MB.
  * @param {import('ws').WebSocket | null | undefined} ws
  * @param {string} data
- * @param {{ droppable?: boolean }} [opts]
+ * @param {{ droppable?: boolean, kind?: string | null }} [opts] kind labels the frame in wireStats
  * @returns {boolean} true when the frame was queued
  */
-export function sendRaw(ws, data, { droppable = false } = {}) {
+export function sendRaw(ws, data, { droppable = false, kind = null } = {}) {
   if (!ws || ws.readyState !== WS_OPEN || typeof data !== 'string') return false;
+  const network = socketNetworks.get(ws);
+  if (network) return network.queueFrame(ws, { data, bytes: Buffer.byteLength(data), droppable, kind, msg: null, scope: null });
+  return writeRaw(ws, data, { droppable, kind });
+}
+
+/** Actually write a frame; the send pump must not re-enqueue its own writes. */
+function writeRaw(ws, data, { droppable = false, kind = null, bytes } = {}) {
   try {
     const queued = ws.bufferedAmount;
-    if (queued > NET_DEFAULTS.hardBufferBytes) { ws.terminate(); return false; }
-    if (droppable && queued > NET_DEFAULTS.snapDropBytes) return false;
-    ws.send(data, onSendDone);
+    const diagnostics = socketDiagnostics.get(ws);
+    if (queued > NET_DEFAULTS.hardBufferBytes) { if (diagnostics) diagnostics.slowDisconnects++; ws.terminate(); return false; }
+    if (droppable && queued > NET_DEFAULTS.snapDropBytes) { if (diagnostics) diagnostics.droppedSnapshots++; return false; }
+    ws.send(data, diagnostics?.sendCallback() || onSendDone);
+    diagnostics?.sent(data, bytes);
+    noteWireFrame(kind, data.length);
     return true;
   } catch {
     return false;
@@ -303,12 +453,60 @@ export const isDroppable = (msg) => !!msg && msg.t === 'b.snap';
  * Encode and send one message to a socket. Never throws.
  * @param {import('ws').WebSocket | null | undefined} ws
  * @param {object} msg
+ * @param {string | null} [encoded] trusted encoding of this exact message
  * @returns {boolean}
  */
-export function send(ws, msg) {
-  const data = encode(msg);
-  if (data == null) return false;
-  return sendRaw(ws, data, { droppable: isDroppable(msg) });
+export function send(ws, msg, encoded = null) {
+  const data = encoded ?? encode(msg);
+  if (data == null || !ws || ws.readyState !== WS_OPEN) return false;
+  const kind = msg && typeof msg === 'object' && typeof msg.t === 'string' ? msg.t : null;
+  const network = socketNetworks.get(ws);
+  if (network) return network.queueFrame(ws, captureFrame(msg, data, kind));
+  return writeMessage(ws, { data, droppable: isDroppable(msg), kind, msg });
+}
+
+/**
+ * Is `data` an encoding of this message's own JSON object — the only thing a state baseline may be built from?
+ * A cheap structural test instead of a JSON.parse per frame: such an encoding starts with its object and carries its
+ * own `t`. Anything else (a lane Worker can hand back anything) is not this message's bytes.
+ * @param {{ t?: string } | null} msg @param {string} data
+ */
+function encodesMessage(msg, data) {
+  if (typeof data !== 'string' || !msg || typeof msg.t !== 'string') return false;
+  return data.charCodeAt(0) === 0x7b && data.includes(`"t":${JSON.stringify(msg.t)}`);
+}
+
+/** Prepare deltas only when writing, after every earlier frame on this socket. */
+function writeMessage(ws, { msg, data, droppable, kind, bytes }) {
+  try {
+    // A negotiated connection learns its baseline from the bytes it is handed: bytes that are not this message's own
+    // JSON object would leave the connection holding a frame the client cannot parse. The object is sent plainly
+    // instead — no baseline, no sequence — so the next usable frame still starts at seq 1 with a full one.
+    if (isStateKind(msg?.t) && stateDeltaVersion(ws) !== undefined && !encodesMessage(msg, data)) {
+      return writeRaw(ws, encode(msg), { droppable, kind });
+    }
+    const frame = prepareStateFrame(ws, msg, data, bytes);
+    // Preserve logical message types in wireStats; count the actual full/delta frame length.
+    const queued = writeRaw(ws, frame.data, { droppable, kind, bytes: frame.bytes });
+    if (queued) {
+      frame.commit();
+      if (kind === 'm.result' || kind === 'room.closed') resetStateDelta(ws);
+    }
+    return queued;
+  } catch { return false; }
+}
+
+/** Baseline resets must follow already queued states, so a recovery still starts with a full frame. */
+export function resetSocketState(ws) {
+  const network = socketNetworks.get(ws);
+  if (network) return network.queueFrame(ws, { data: '', bytes: 0, droppable: false, kind: null, msg: null, scope: null, reset: true });
+  resetStateDelta(ws);
+  return true;
+}
+
+function writeFrame(ws, frame) {
+  if (frame.reset) { resetStateDelta(ws); return true; }
+  return frame.msg ? writeMessage(ws, frame) : writeRaw(ws, frame.data, frame);
 }
 
 /**
@@ -317,9 +515,11 @@ export function send(ws, msg) {
  * @param {object} msg
  * @returns {boolean}
  */
-export function sendSession(session, msg) {
+export function sendSession(session, msg, encoded = null) {
   if (!session || !session.connected) return false;
-  return send(session.ws, msg);
+  // state kinds carry a room scope: a baseline is never diffed across rooms (a switch of room starts with a full frame)
+  setStateDeltaRoom(session.ws, session.roomCode ?? null);
+  return send(session.ws, msg, encoded);
 }
 
 /** @param {unknown} rid */
@@ -350,21 +550,16 @@ export function errorMsg(code, rid, detail) {
 // Names
 // ---------------------------------------------------------------------------------------------------
 
-// Control chars, zero-width & bidi controls, BOM.
-const STRIP_RANGES = [[0x00, 0x1f], [0x7f, 0x9f], [0xad, 0xad], [0x200b, 0x200f], [0x2028, 0x202e], [0x2060, 0x206f], [0xfeff, 0xfeff]];
-const hexEscape = (n) => '\\u' + n.toString(16).padStart(4, '0');
-const STRIP_RE = new RegExp('[' + STRIP_RANGES.map(([a, b]) => (a === b ? hexEscape(a) : `${hexEscape(a)}-${hexEscape(b)}`)).join('') + ']', 'g');
-const LONE_SURROGATE_RE = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g;
-
 /**
- * Normalize a nickname: strip control/invisible characters and lone surrogates, collapse whitespace,
- * trim, cap at NAME_MAX_LEN code points. Returns null when nothing printable remains.
+ * Normalize a nickname: fold compatibility forms (NFKC, so ＹＧ and Ⅴ become YG and V instead of look-alikes of
+ * another player), strip control/invisible characters and lone surrogates, collapse whitespace, trim, cap at
+ * NAME_MAX_LEN code points. Returns null when nothing printable remains.
  * @param {unknown} raw
  * @returns {string | null}
  */
 export function sanitizeName(raw) {
   if (typeof raw !== 'string') return null;
-  let s = raw.normalize('NFC').replace(LONE_SURROGATE_RE, '').replace(/\s+/g, ' ').replace(STRIP_RE, '').replace(/ {2,}/g, ' ').trim();
+  let s = raw.normalize('NFKC').replace(LONE_SURROGATE_RE, '').replace(/\s+/g, ' ').replace(STRIP_RE, '').replace(/ {2,}/g, ' ').trim();
   s = [...s].slice(0, NAME_MAX_LEN).join('').trim();
   return s.length > 0 ? s : null;
 }
@@ -494,10 +689,20 @@ class Connection {
     this.alive = true;
     /** @type {Session | null} */
     this.session = null;
+    /** @type {{ id: string, name: string, tag: string, avatar: string | null, namecardId?: string, nameStyleId?: string } | null} account of the cookie this
+     *  socket was upgraded with (Network.identifyAccount; fixed for the life of the socket) */
+    this.account = null;
     this.bucket = new TokenBucket(opts.ratePerSec, opts.rateBurst, now);
     this.heavy = new TokenBucket(opts.heavyPerSec, opts.heavyBurst, now);
     this.dropWindowAt = now;
     this.drops = 0;
+    /** Consecutive heartbeat intervals without a pong (one is tolerated; see heartbeat()). */
+    this.missed = 0;
+    /** The peer's close frame, for the disconnect log (null until the socket closes). */
+    this.closeCode = null;
+    this.closeReason = '';
+    /** Why this side closed the socket ('heartbeat' | 'hello' | ...), null when the peer closed first. */
+    this.terminated = null;
     /** true once the server initiated the close; frames still in flight are ignored */
     this.closing = false;
   }
@@ -521,19 +726,39 @@ export class Network {
    *   log?: { info: Function, warn: Function, error: Function, debug?: Function },
    *   now?: () => number,
    *   options?: Partial<typeof NET_DEFAULTS>,
+   *   countryLookup?: ((ip: string) => string | null) | null,
+   *   foreignSessionsEnabled?: () => boolean,
+   *   foreignSessionsMaxPerIp?: () => number,
+   *   allowForeignConnections?: () => boolean,
+   *   ipSessionScope?: string,
+   *   netBlock?: import('./netBlock.js').NetBlock | null,
+   *   identifyAccount?: ((req: import('node:http').IncomingMessage | undefined) => object | null) | null,
    * }} opts
    */
-  constructor({ registry, handler, log = noopLog, now = Date.now, options = {} }) {
+  constructor({ registry, handler, log = noopLog, now = Date.now, options = {}, diagnostics = new NetDiagnostics(), countryLookup = null,
+    foreignSessionsEnabled = () => true, allowForeignConnections = () => true, foreignSessionsMaxPerIp = undefined, ipSessionScope = 'all',
+    netBlock = null, identifyAccount = null }) {
     this.registry = registry;
     this.handler = handler;
     this.log = log;
     this.now = now;
     this.opts = { ...NET_DEFAULTS, ...options };
+    /** Reads the account cookie of an upgrade (index.js): the binding a session gets when it says hello. */
+    this.identifyAccount = identifyAccount;
     /** @type {Map<import('ws').WebSocket, Connection>} */
     this.conns = new Map();
     /** @type {Map<string, number>} open sockets per client network key */
     this.connsPerKey = new Map();
     this.closed = false;
+    this.diagnostics = diagnostics;
+    this.draining = false;
+    this.netBlock = netBlock;
+    this.blockLog = { at: -Infinity, suppressed: 0 };
+    this.foreignSessions = new ForeignSessions({ registry, countryLookup, now, isEnabled: foreignSessionsEnabled,
+      allowConnections: allowForeignConnections, maxPerIp: foreignSessionsMaxPerIp, scope: ipSessionScope });
+    // Frame scheduling and connection fanout live in their own module; Network keeps only the seams.
+    this.outbound = new OutboundPump({ conns: this.conns, opts: this.opts, diagnostics, defaults: NET_DEFAULTS,
+      isClosed: () => this.closed, writeFrame, writeMessage, encode, send });
     this.heartbeatTimer = setInterval(() => this.heartbeat(), this.opts.heartbeatMs);
     this.heartbeatTimer.unref?.();
     const sweepMs = Math.max(20, Math.min(15_000, Math.floor(this.opts.reconnectWindowMs / 4)));
@@ -544,13 +769,36 @@ export class Network {
   /** Number of open sockets. */
   get connectionCount() { return this.conns.size; }
 
+  /** Bytes queued unsent across all open sockets ({ total, max }) — health diagnostics for a backed-up peer. */
+  bufferedBytes() { return this.outbound.bufferedBytes(); }
+
+  /**
+   * Accept one immutable encoding, preserving FIFO across broadcasts, raw room states and unicasts.
+   * The budget, the per-socket queues and the pumped turns live in server/outboundPump.js.
+   * @param {import('ws').WebSocket} ws
+   * @param {{ data: string, bytes: number, droppable: boolean, kind: string | null, msg: object | null, scope?: object | null, reset?: boolean }} frame
+   */
+  queueFrame(ws, frame) { return this.outbound.queueFrame(ws, frame); }
+
+  /** Global broadcast (server/outboundPump.js): recipients captured now, encoded once, deferring writes. */
+  broadcastAll(msg) { return this.outbound.broadcastAll(msg); }
+
+  /** Number of authenticated sessions bound to a live socket (what the online cap counts). */
+  get onlineCount() {
+    let n = 0;
+    for (const conn of this.conns.values()) {
+      if (conn.session?.connected && conn.session.ws === conn.ws) n++;
+    }
+    return n;
+  }
+
   /**
    * Upgrade-time admission check (server/http/websocket.js): null to accept, otherwise the reason to refuse.
    * @param {import('node:http').IncomingMessage} req
    * @returns {null | 'shutdown' | 'full' | 'per-address'}
    */
   admission(req) {
-    if (this.closed) return 'shutdown';
+    if (this.closed || this.draining) return 'shutdown';
     if (this.conns.size >= this.opts.maxConnections) return 'full';
     const { key } = clientAddress(req, this.opts.trustProxy);
     const cap = this.opts.maxConnectionsPerAddr;
@@ -564,26 +812,81 @@ export class Network {
    * @param {import('node:http').IncomingMessage} [req]
    */
   handleConnection(ws, req) {
-    if (this.closed) { try { ws.close(CLOSE.SHUTDOWN, 'server shutdown'); } catch { /* ignore */ } return; }
-    const conn = new Connection(ws, clientAddress(req, this.opts.trustProxy), this.now(), this.opts);
+    if (this.closed || this.draining) { try { ws.close(CLOSE.SHUTDOWN, 'server shutdown'); } catch { /* ignore */ } return; }
+    const address = clientAddress(req, this.opts.trustProxy);
+    const conn = new Connection(ws, address, this.now(), this.opts);
+    // The account cookie rides on the upgrade request (HttpOnly: only this server sees it). A login that happened
+    // after the socket opened is picked up by the client's reconnect (public/js/ui/accounts.js).
+    try { conn.account = accountBinding(this.identifyAccount?.(req)); }
+    catch (error) { this.log.error('[net] identifyAccount failed', error); }
     this.conns.set(ws, conn);
+    socketNetworks.set(ws, this);
+    socketDiagnostics.set(ws, this.diagnostics);
     if (conn.key) this.connsPerKey.set(conn.key, (this.connsPerKey.get(conn.key) || 0) + 1);
     ws.on('message', (data, isBinary) => {
+      const start = performance.now();
+      conn.frameType = 'invalid';
       try { this.onFrame(conn, data, isBinary); } catch (e) { this.log.error('[net] frame handler crashed', e); }
+      finally { this.diagnostics.received(conn.frameType, data.length || 0, performance.now() - start); }
     });
-    ws.on('pong', () => { conn.alive = true; if (conn.session && conn.session.ws === ws) conn.session.lastSeen = this.now(); });
+    ws.on('pong', () => { conn.alive = true; conn.missed = 0; if (conn.session && conn.session.ws === ws) conn.session.lastSeen = this.now(); });
     ws.on('error', (e) => { this.log.debug?.('[net] socket error', e?.code || e?.message); });
-    ws.on('close', () => { try { this.onClose(conn); } catch (e) { this.log.error('[net] close handler crashed', e); } });
+    ws.on('close', (code, reason) => {
+      conn.closeCode = Number.isSafeInteger(code) ? code : null;
+      conn.closeReason = String(reason || '').slice(0, 120);
+      try { this.onClose(conn); } catch (e) { this.log.error('[net] close handler crashed', e); }
+    });
   }
 
   /** @param {Connection} conn @param {object} msg */
   reply(conn, msg) { return send(conn.ws, msg); }
+
+  /**
+   * 明确名单（ASN / 国家 / 逐条 IP）命中与否。Shared by the HTTP entry and the WebSocket upgrade, like
+   * foreignConnectionDenied; the deny lists are enumerated, so this is a table lookup, not an inference.
+   * @param {{ ip?: string | null, key?: string | null } | null | undefined} address
+   * @returns {{ blocked: boolean, reason: 'ip' | 'country' | 'asn' | null, ip: string | null, asn: number | null, country: string | null } | null}
+   */
+  networkBlocked(address) {
+    if (!this.netBlock) return null;
+    const verdict = this.netBlock.check(address?.ip ?? null);
+    if (!verdict.blocked) return verdict;
+    if (this.now() - this.blockLog.at >= 10000) {
+      this.log.info('[audit] ' + JSON.stringify({ at: new Date(this.now()).toISOString(), action: 'connection.netBlock.denied',
+        ip: verdict.ip, network: address?.key ?? null, reason: verdict.reason, asn: verdict.asn, country: verdict.country,
+        suppressed: this.blockLog.suppressed }));
+      this.blockLog = { at: this.now(), suppressed: 0 };
+    } else this.blockLog.suppressed++;
+    return verdict;
+  }
+
+  /** Shared by HTTP entry and pre-upgrade admission; never allocates a gameplay connection. */
+  foreignConnectionDenied(address) {
+    const ip = normalizeIp(address.ip);
+    const admission = this.foreignSessions.connectionAdmission(ip && !isLocalIp(ip) ? ip : '');
+    if (admission.ok) return false;
+    if (admission.suppressed !== null) this.log.info('[audit] ' + JSON.stringify({ at: new Date(this.now()).toISOString(),
+      action: 'connection.foreignPolicy.denied', ip: address.ip, network: address.key, country: admission.country, suppressed: admission.suppressed }));
+    return true;
+  }
+
+  /** Only for a socket admitted before a live policy change, but still awaiting its first hello. */
+  refuseForeignConnection(ws, address, rid = undefined) {
+    if (!this.foreignConnectionDenied(address)) return false;
+    ws.on('error', () => {});
+    send(ws, errorMsg(ERR.FOREIGN_CONNECTIONS_DISABLED, rid));
+    try { ws.close(CLOSE.FOREIGN_BLOCKED, ERR_TEXT.FOREIGN_CONNECTIONS_DISABLED); } catch { ws.terminate(); }
+    const timer = setTimeout(() => { try { ws.terminate(); } catch { /* already closed */ } }, 1000);
+    timer.unref(); ws.once('close', () => clearTimeout(timer));
+    return true;
+  }
 
   /** @param {Connection} conn */
   onFrame(conn, data, isBinary) {
     // A socket we are closing (replaced by another tab, hello timeout, flooding, shutdown) may still have
     // frames in flight; acting on them could e.g. mint an orphan session from a late `hello`.
     if (conn.closing || this.closed) return;
+    if (this.draining) { this.reply(conn, errorMsg(ERR.INTERNAL, peekRid(data, isBinary), 'server shutting down')); return; }
     const now = this.now();
     conn.alive = true;
     if (conn.session && conn.session.ws === conn.ws) conn.session.lastSeen = now;
@@ -611,6 +914,7 @@ export class Network {
     }
     const reason = validateC2S(msg);
     if (reason) { this.reply(conn, errorMsg(ERR.BAD_MSG, rid, reason)); return; }
+    conn.frameType = msg.t;
 
     if (msg.t === 'ping') {
       const pong = { t: 'pong', c: msg.c, s: now };
@@ -621,6 +925,13 @@ export class Network {
     if (msg.t === 'hello') { this.onHelloMsg(conn, msg, now); return; }
     if (!conn.session) { this.reply(conn, errorMsg(ERR.BAD_MSG, rid, 'hello required')); return; }
     if (HEAVY_TYPES.has(msg.t) && !conn.heavy.take(now)) { this.reply(conn, errorMsg(ERR.RATE, rid, `${msg.t} too often`)); return; }
+
+    // The lobby resets the baseline in the outbound FIFO when it runs the throttled resync.
+    if (msg.t === 'state.resync') {
+      const resent = this.handler.onMessage(conn.session, { t: 'state.resync' });
+      this.answer(conn, msg, rid, resent ?? { ok: true });
+      return;
+    }
 
     let res;
     try {
@@ -667,8 +978,22 @@ export class Network {
       this.reply(conn, errorMsg(ERR.BAD_MSG, rid, `version mismatch: server ${PROTOCOL_VERSION}`));
       return;
     }
+    if (msg.matchmakingVersion != null && msg.matchmakingVersion !== MATCHMAKING_VERSION) {
+      this.reply(conn, errorMsg(ERR.BAD_MSG, rid, `matchmaking version mismatch: server ${MATCHMAKING_VERSION}`));
+      return;
+    }
+    if (msg.playerCapacityVersion != null && msg.playerCapacityVersion !== PLAYER_CAPACITY_VERSION) {
+      this.reply(conn, errorMsg(ERR.BAD_MSG, rid, 'player capacity version mismatch'));
+      return;
+    }
     const name = sanitizeName(msg.name);
     if (!name) { this.reply(conn, errorMsg(ERR.BAD_MSG, rid, 'bad field name')); return; }
+    // Check before creating, renaming or taking over a session, including token-based reconnects.
+    if (hasSensitiveNickname(name)) { this.reply(conn, errorMsg(ERR.NICKNAME_SENSITIVE, rid)); return; }
+    // Same code and text as the sensitive-nickname refusal (it exists in all four language packs): from the
+    // player's side this is "this name is not allowed, pick another one", whatever the reason was.
+    if (isConfusableName(name)) { this.reply(conn, errorMsg(ERR.NICKNAME_SENSITIVE, rid)); return; }
+    if (!conn.session && this.refuseForeignConnection(conn.ws, conn, rid)) { conn.closing = true; return; }
 
     let session = conn.session;
     let resumed = false;
@@ -682,11 +1007,50 @@ export class Network {
           return;
         }
         resumed = true;
-        if (session.ws && session.ws !== conn.ws) this.detachReplaced(session.ws);
-      } else {
+      }
+      const ip = normalizeIp(conn.ip);
+      // Local / private peers (loopback, LAN, CGNAT) are never capped by the per-IP identity quota: the owner needs
+      // several accounts side by side for local testing, and a LAN testing night is not an abuse signal. An empty
+      // address is how ForeignSessions spells "no key" (the same convention connectionAdmission uses above), so
+      // these sessions bind no quota key at all instead of sharing one.
+      const admission = this.foreignSessions.prepare(ip && !isLocalIp(ip) ? ip : '', session);
+      if (!admission.ok) {
+        if (admission.suppressed !== null) this.log.info('[audit] ' + JSON.stringify({ at: new Date(now).toISOString(),
+          action: 'session.foreignLimit.denied', ip: conn.ip, network: conn.key, country: admission.country,
+          name, maxPerIp: this.foreignSessions.stats().maxPerIp, suppressed: admission.suppressed }));
+        this.reply(conn, errorMsg(ERR.FOREIGN_SESSION_LIMIT, rid));
+        return;
+      }
+      try {
+        this.foreignSessions.reclaim(admission, (old) => {
+          this.log.info('[audit] ' + JSON.stringify({ at: new Date(now).toISOString(), action: 'session.foreignLimit.reclaimed',
+            ip: conn.ip, network: conn.key, country: admission.country, playerId: old.playerId, name: old.name, roomCode: old.roomCode }));
+          this.handler.onExpire?.(old);
+          if (old.ws) this.detachReplaced(old.ws);
+          old.ws = null;
+        });
+      } catch (error) {
+        this.log.error('[net] foreign session cleanup failed', error);
+        this.reply(conn, errorMsg(ERR.INTERNAL, rid));
+        return;
+      }
+      // The online cap (SP_MAX_ONLINE) decides *new players only*: a token that still resolves resumed above and never
+      // reaches this check, so a full server does not lock out the people already playing. "A resume is never refused"
+      // holds at this layer alone — the socket cap (maxConnections, checked at the upgrade in
+      // server/http/websocket.js, answering 503 before a socket exists) still applies, and the `noReplace` / claimAt
+      // decision above still answers SESSION_IN_USE for a token whose session is live on another socket. This check is
+      // what the player sees as 服务器已满 (ERR.SERVER_FULL).
+      if (!session && this.opts.maxOnline > 0 && this.onlineCount >= this.opts.maxOnline) {
+        this.reply(conn, errorMsg(ERR.SERVER_FULL, rid, 'server full (online cap)'));
+        try { conn.ws.close(CLOSE.POLICY, 'server full'); } catch { /* ignore */ }
+        return;
+      }
+      if (!session) {
         session = this.registry.create(name);
         if (!session) { this.reply(conn, errorMsg(ERR.INTERNAL, rid, 'server full')); return; }
       }
+      this.foreignSessions.bind(session, admission);
+      if (session.ws && session.ws !== conn.ws) this.detachReplaced(session.ws);
       conn.session = session;
       session.ws = conn.ws;
       session.connected = true;
@@ -694,13 +1058,27 @@ export class Network {
       session.disconnectedAt = null;
     }
     session.name = name;
+    // The QQ account this socket was upgraded with (index.js identifyAccount): its #编号 and avatar travel with the
+    // player's room seat. A socket opened before a login carries no cookie, so the client reconnects after one.
+    session.account = conn.account || null;
+    if (msg.uiTheme) session.uiTheme = msg.uiTheme;
     session.lastSeen = now;
     session.addr = conn.ip;
     session.limitKey = conn.key;
+    session.matchmakingVersion = msg.matchmakingVersion ?? null;
+    session.playerCapacityVersion = msg.playerCapacityVersion ?? null;
+    if (!repeat) this.log.info('[audit] ' + JSON.stringify({ at: new Date(now).toISOString(),
+      action: resumed ? 'session.resumed' : 'session.connected', ip: conn.ip,
+      network: conn.key, playerId: session.playerId, name: session.name, roomCode: session.roomCode || null }));
+    // Opt-in state deltas (shared/stateDelta.js): a hello may name the version it decodes — ours sends `stateDelta`,
+    // upstream 0.3.3 sends `delta`; either one negotiates the same channel. A repeated hello keeps the baseline it
+    // already has (negotiateStateDelta coalesces), a client that never names one keeps getting plain frames.
+    negotiateStateDelta(conn.ws, msg.stateDelta ?? msg.delta);
 
     let extra = null;
     try { extra = this.handler.welcomeInfo?.() ?? null; } catch (e) { this.log.error('[net] welcomeInfo crashed', e); }
     const welcome = { ...(extra && typeof extra === 'object' ? extra : null), t: 'welcome', playerId: session.playerId, token: session.token, name: session.name, serverNow: now, version: PROTOCOL_VERSION, resumed };
+    if (session.aiTakeoverFrom) { welcome.takeoverFrom = session.aiTakeoverFrom; session.aiTakeoverFrom = null; }
     if (validRid(rid)) welcome.rid = rid;
     this.reply(conn, welcome);
     try {
@@ -723,6 +1101,14 @@ export class Network {
 
   /** @param {Connection} conn */
   onClose(conn) {
+    const session = conn.session;
+    // Why a player's socket ended: 1006 = no close frame (peer/network or our own terminate), 1000/4000 = the
+    // client asked, 4001/4002/1008 = this server closed it. Without this line a mass disconnect is undiagnosable
+    // from the audit log alone (session.disconnected carries neither code nor reason).
+    if (session) this.log.info?.(`[ws] closed code=${conn.closeCode ?? '-'} reason=${conn.closeReason || '-'} by=${conn.terminated || 'peer'} ip=${conn.ip || '-'} name=${session.name || '-'}`);
+    socketNetworks.delete(conn.ws);
+    this.outbound.forget(conn.ws);
+    socketDiagnostics.delete(conn.ws);
     if (this.conns.delete(conn.ws) && conn.key) {
       const n = (this.connsPerKey.get(conn.key) || 1) - 1;
       if (n > 0) this.connsPerKey.set(conn.key, n);
@@ -734,41 +1120,99 @@ export class Network {
     s.ws = null;
     s.connected = false;
     s.disconnectedAt = this.now();
-    if (this.closed) return;
+    if (this.closed || this.draining) return;
     try { this.handler.onDisconnect?.(s); } catch (e) { this.log.error('[net] onDisconnect crashed', e); }
   }
 
   /** Ping every socket; terminate the ones that did not answer since the previous heartbeat. */
   heartbeat() {
-    const now = this.now();
-    for (const conn of this.conns.values()) {
+    // One `now` per connection, not one per round: the pumped fanout slices across event-loop turns,
+    // a timestamp taken at enqueue time would go stale for later slices (hello timeout would misfire).
+    this.outbound.runHeartbeat((conn) => {
+      const now = this.now();
       try {
         if (conn.closing) {
           // Closing handshake never completed within a heartbeat interval → drop the TCP connection.
           if (!conn.alive) conn.ws.terminate();
           conn.alive = false;
-          continue;
+          return;
         }
         if (!conn.session && now - conn.openedAt > this.opts.helloTimeoutMs) {
+          conn.terminated = 'hello';
           conn.close(CLOSE.HELLO_TIMEOUT, 'hello timeout');
-          continue;
+          return;
         }
-        if (!conn.alive) { conn.ws.terminate(); continue; }
+        if (!conn.alive) {
+          // Tolerate one silent interval: a single lost pong (proxy hiccup, GC pause, mobile handover) must not
+          // disconnect a player mid-match. Two in a row (~60 s at the default) is a dead socket.
+          conn.missed += 1;
+          if (conn.missed >= 2) {
+            conn.terminated = 'heartbeat';
+            this.log.info?.(`[ws] heartbeat timeout ip=${conn.ip || '-'}${conn.session?.name ? ` name=${conn.session.name}` : ''}`);
+            conn.ws.terminate();
+            return;
+          }
+          conn.ws.ping();
+          return;
+        }
+        conn.missed = 0;
         conn.alive = false;
         conn.ws.ping();
       } catch (e) {
         this.log.debug?.('[net] heartbeat error', e?.message);
       }
-    }
+    }, 'heartbeat');
   }
 
   /** Purge expired sessions and tell the handler. */
   sweep() {
+    // Moderation may retain an identity, but it must not extend that identity's room lease.
+    for (const session of this.registry.all()) if (session.roomCode && this.registry.roomExpired(session, this.now())) {
+      try { this.handler.onRoomExpire?.(session); } catch (error) { this.log.error('[net] onRoomExpire crashed', error); }
+    }
     let expired;
     try { expired = this.registry.sweep(this.now()); } catch (e) { this.log.error('[net] sweep crashed', e); return; }
     for (const s of expired) {
       try { this.handler.onExpire?.(s); } catch (e) { this.log.error('[net] onExpire crashed', e); }
     }
+    this.foreignSessions.prune();
+  }
+
+  /** Stop input and expiry before the final snapshot; outbound shutdown notices still work. */
+  beginDrain() {
+    this.draining = true;
+    clearInterval(this.heartbeatTimer);
+    clearInterval(this.sweepTimer);
+  }
+
+  /**
+   * End every session a predicate matches, now — the admin ban / password reset / deletion path.
+   * The registry entry goes first (the reconnect token must not resume the identity), then the seat is released
+   * through the normal expiry hook, then the socket closes with a code the client treats as final. A disconnected
+   * session has no socket: dropping it is the whole job.
+   * @param {(session: Session) => boolean} match
+   * @param {number} [code] @param {string} [reason]
+   * @returns {number} how many sessions ended
+   */
+  endSessions(match, code = CLOSE.ACCOUNT_REVOKED, reason = 'account revoked') {
+    const targets = [];
+    for (const session of this.registry.all()) {
+      let hit = false;
+      try { hit = !!match(session); } catch (e) { this.log.error('[net] endSessions predicate crashed', e); }
+      if (hit) targets.push(session);
+    }
+    for (const session of targets) {
+      const ws = session.ws;
+      this.registry.remove(session);
+      session.ws = null;
+      session.connected = false;
+      try { this.handler.onExpire?.(session); } catch (e) { this.log.error('[net] onExpire crashed', e); }
+      if (!ws) continue;
+      const conn = this.conns.get(ws);
+      if (conn) conn.close(code, reason);
+      else { try { ws.close(code, reason); } catch { try { ws.terminate(); } catch { /* already gone */ } } }
+    }
+    return targets.length;
   }
 
   /**
@@ -777,7 +1221,9 @@ export class Network {
    */
   close(code = CLOSE.SHUTDOWN, reason = 'server shutdown') {
     if (this.closed) return;
+    this.outbound.close();
     this.closed = true;
+    this.diagnostics.close();
     clearInterval(this.heartbeatTimer);
     clearInterval(this.sweepTimer);
     for (const conn of this.conns.values()) {

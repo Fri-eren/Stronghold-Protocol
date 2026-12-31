@@ -1,0 +1,148 @@
+/* ============================================================================
+   乌萨斯齐心团 · 接入层：局内横幅（回合开始 / 阶段 / 回合结算）
+
+   matchPopups.js / themedResult.js 的 ursus 分支把主题包自己的 prefab 场景挂进 .ubanner__scene：
+   节点树、缩放、贴图由 js/ui/themes/ursus/acUrsusScene.js + ac-ursus-scene.css 负责，动画由
+   ac-ursus-anim.css 的 .u-iron_round_start_in / _out / _end_perfect / _end_miss / _end_done 驱动。
+   本文件只管三件事：整屏居中的宿主层、prefab 里那些 TMP 文本槽的字号与配色、以及贴图的等比约束。
+
+   设计像素：prefab 是 1920×1080 的参考分辨率，css/theme.css 里 1rem = 100px，所以 1922×1081 的
+   桌面窗口里根字号 = 100.09px、--ub-k = 1.0009（≈1）：横幅与 prefab 的节点矩形 1:1 对位。
+   不套主题包 preview/anim.html 的 IRON_MAIN（它是在 1546×1112 的官方截图里反解出的 s=1.3514，
+   用于那个参考画布；本工程 1922 宽的画布按 prefab 原坐标摆，整层由 --ub-k 跟着界面缩放走）。
+   ========================================================================== */
+
+/* ---- 宿主：整屏居中、不吃点击（与 .mpop 同层，同一条 pointer-events: none 约定） ---------- */
+.ubanner {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-banner);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+/* 结算压在阶段横幅下面（原来 .rdialog 就是 calc(--z-banner - 1)），两者永远不同时出现，但层序保持一致 */
+.ubanner--result { z-index: calc(var(--z-banner) - 1); }
+.ubanner--turn { z-index: 100; }
+.ubanner__scene { position: relative; }
+
+/* 场景内核按「有贴图的节点外框」居中舞台（mountUrsusScene 的 box），而 prefab 的根是一整张
+   1920×1080 画布：round_result/help_battle 的外框中心在 (937.8, 550.3)，比画布中心 (960,540) 左 22.2、
+   下 10.3，直接居中会把整个横幅右推 22px、上提 10px（面板就不再是画布正中）。这里按画布回正，
+   于是 屏幕坐标 = prefab 节点矩形 × --ub-k（1922×1081 的窗口里 --ub-k = 1.00093，画布恰好铺满）。
+   round_start 的外框多算了被隐藏的 round_countdown，中心在 (918.5, 550.3) → 回正 41.5。 */
+.ubanner__scene[data-prefab="round_start"] {
+  transform: translate(calc(-41.5px * var(--ub-k, 1)), calc(10.25px * var(--ub-k, 1)));
+}
+.ubanner__scene[data-prefab="help_battle"],
+.ubanner__scene[data-prefab="round_result"] {
+  transform: translate(calc(-22.2px * var(--ub-k, 1)), calc(10.25px * var(--ub-k, 1)));
+}
+
+/* 贴图一律等比：prefab 的节点矩形是按贴图原始像素导出的，个别矩形四舍五入后差 1~2px
+   （img_sources 153×120 对贴图 153×119、round_plus 15×14 对 20×19），fill 会把这 1% 拉成拉伸。
+   用 contain 把多出来的零点几像素留白居中，任何节点都不会被非等比放大。 */
+.ubanner .ubanner__scene .u-node img { object-fit: contain; }
+
+.ubanner__income-particle {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 6px;
+  height: 6px;
+  opacity: 0;
+  mask-size: contain;
+  mask-repeat: no-repeat;
+  mix-blend-mode: screen;
+}
+.ubanner--goal .u-text[data-path$="/text_mask/text_title"] { color: #cbe2db; font-size: 28px; }
+.ubanner--goal .u-text[data-path$="/text_mask/text_goal"] { color: #fff; font-size: 30px; font-weight: 400; }
+.ubanner--turn .u-text[data-path="img_pop/text_desc"] { color: #b84e24; font-size: 27px; }
+
+@media (prefers-reduced-motion: reduce) {
+  .ubanner--round [data-path$="/panel_round/text_round_before"] { visibility: hidden; }
+}
+
+/* ---- prefab 文本槽 --------------------------------------------------------------------------
+   字号直接照节点树导出的 fontSize：面板标签 18 / 回合号 40 / 资金 26 / 缎带 20（节点没带，按 159×30
+   的槽取 20）/ 结算标题 40 / 完美与漏怪标签 19 / 漏怪计数 20；align 也按导出的值（标题 3 = middle-left，
+   其余 4 = middle-center）。颜色取主题包 preview 里对官方帧的实测值（prefab 里是白，实机是运行期上的色）。 */
+.ubanner .u-text {
+  font-family: "Bender", "Microsoft YaHei UI", sans-serif;
+  font-weight: 700;
+  line-height: 1;
+}
+
+/* 回合开始 · panel_round：小标签「回合」+ 滚入的两位回合号（prefab 的 fontSize 18 / 40，align 4 = 居中）。
+   官方 i2 实测这两处都比 prefab 的白要暗一档：「回合」≈ (178,178,178)、「01」≈ (225,225,225)，
+   且是细档（Novecentowide Normal / 思源 Medium），不是 Heavy——原来 800 的字重会把墨量顶到 1.7 倍。 */
+.ubanner .u-text[data-path$="/panel_round/text_title"] {
+  font-size: 18px; font-weight: 500; color: #b2b2b2; letter-spacing: .12em;
+}
+.ubanner .u-text[data-path$="/panel_round/text_round_before"] {
+  font-size: 40px; font-weight: 400; color: #e1e1e1;
+}
+.ubanner .u-text[data-path$="/panel_round/text_round"] {
+  font-size: 40px; font-weight: 400; color: #e1e1e1;
+}
+/* 回合开始 · panel_sources：小标签「获得」+ 资金数（+ 号和钱币是贴图；官方是金黄色） */
+.ubanner .u-text[data-path$="/panel_sources/text_title"] {
+  font-size: 18px; font-weight: 500; color: #ffc416; letter-spacing: .12em;
+}
+.ubanner .u-text[data-path$="/panel_sources/group_sources/text_num"] {
+  font-size: 26px; font-weight: 500; color: #ffc20a;
+}
+/* 顶部缎带：回合开始的「剩余 N 回合」。
+   文本槽锚在 mask（140×30）左侧、宽 159：按 prefab 摆就是「以 mask 为中心偏左 9.8px」，
+   原来的 translateX(-70px) 是错把一个 UIKit 反解偏差又补了一遍，会让字整段滑出红条。 */
+.ubanner .u-text[data-path$="/round_countdown/mask/text_round"] {
+  font-size: 20px; font-weight: 700; color: #fff1d2; letter-spacing: .02em;
+  text-shadow: 0 1px 0 rgba(40, 10, 0, .9);
+}
+
+/* 回合结算 / 联防 · 画框标题条（text_bg 385×72 上的 text_title）。
+   prefab 的 align 是 3（middle-left）、pivot.x = 0：文字从槽的左沿 989 起排，正好落在红条中线，
+   原来按 flex 居中会再往右偏 39px（红条左边空一大截、右边贴边）。 */
+.ubanner .u-text[data-path$="/img_title/text_title"] {
+  justify-content: flex-start;
+  text-align: left;
+  font-size: 40px; font-weight: 800; color: #fff6e8; letter-spacing: .1em;
+  text-shadow: 0 2px 0 rgba(90, 24, 0, .85), 0 0 6px rgba(0, 0, 0, .55);
+}
+/* 完美标签（全员无伤！）在青绿色小牌上、漏怪标签（生命值减少 −N）在橙红牌上。
+   官方实测副标题是暖白 (255,215,184)；「⊙ N」的数字是橙红 (255,104,56)、骷髅图标同色。 */
+.ubanner .u-text[data-path$="/tag_perfect/text_perfect"] {
+  font-size: 19px; font-weight: 500; color: #ffd7b8; letter-spacing: .04em;
+}
+.ubanner .u-text[data-path$="/tag_miss/text"] {
+  font-size: 19px; font-weight: 500; color: #ffd7b8; letter-spacing: .02em;
+}
+.ubanner .u-text[data-path$="/tag_miss/layout/text_count"] {
+  font-size: 20px; font-weight: 700; color: #ff6838;
+  text-shadow: 0 1px 0 rgba(60, 14, 0, .8);
+}
+/* tag_round_end_miss_icon 的贴图是纯白，prefab 用节点色 (0.929,0.318,0.133) 给它上橙红；
+   场景内核不读节点色，这里把同一张官方贴图当 mask、节点色当填充（13×19 与贴图 1:1，不缩放）。 */
+.ubanner .ubanner__scene .u-node[data-sprite="tag_round_end_miss_icon"] {
+  background-color: #ed5122;
+  -webkit-mask-image: url("/assets/ui-share-20261112/theme-library/ac_n_iron/textures/tag_round_end_miss_icon.png");
+  mask-image: url("/assets/ui-share-20261112/theme-library/ac_n_iron/textures/tag_round_end_miss_icon.png");
+  -webkit-mask-size: 100% 100%;
+  mask-size: 100% 100%;
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+}
+.ubanner .ubanner__scene .u-node[data-sprite="tag_round_end_miss_icon"] img { visibility: hidden; }
+
+/* help_battle 的标题条文字（联防 / 机变 / 隐秘核心），压在红色 text_bg 上；
+   与 round_result 的标题同名同尺寸（同一张 text_bg、同一个 250×50 文本槽）。 */
+.ubanner__scene .u-banner-title {
+  font-size: 40px;
+  font-weight: 800;
+  color: #fff5ea;
+  letter-spacing: .1em;
+  text-shadow: 0 2px 0 #3a0d08, 0 0 6px rgba(0, 0, 0, .5);
+  white-space: nowrap;
+}
+

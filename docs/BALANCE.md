@@ -12,6 +12,7 @@ kinds / counts and routes must follow the official game; research 08 §6–§7, 
   `clamp(roundHalfEven(n·P(t)/P(new)), 1, 5)` units over the same window, the other movement class not spawned — no
   `k` copies, no kept fly placeholders; verified against all 429 official entry × round compositions and the official
   count distribution (同盟 险境 R3 ≤ 10 enemies, R13 ≈ 37 — the old generator averaged 28 / 81);
+* third season (规程, 2026-12-02): a round's drawn group is re-drawn within its own type and half when it would make the wave stronger than the level's own placeholder actions; the template placeholders (萨卡兹枯朽前锋 / 灵幛 / 孽罪奇美拉 / 暴鸰) are never fielded as enemies. This is the one deliberate deviation from the official `RandomEnemyGenerater` — `docs/design/third-port.md`;
 * stats = the PRTS per-round `enemyScale` table only (`data/config.json`, 终极 ×1.15 speed from R3);
 * leader pool = `bloodPoint[difficulty]` × the players alive when the fight starts — one pool for every boss field; solo
   × 1 (the owner's decision of 2026-10-06, adopting PR #209: it replaces the fixed pool of DESIGN §20.10, co-op
@@ -430,4 +431,3 @@ on a leader is cancelled (`MAX_BATTLE_DAMAGE`: 0 damage, nothing to the pool —
   hidden 胄 终极 pool is 21.6M / 28.8M at 3 / 4 players, so a drone is 432000 / 576000 — above the line; the link is a
   share, no hit, and passes it (`Battle.loseHp noHitLimit` [ASSUMED]: research 11 §2.1 checks every damage modifier, but
   which max HP the official link reads is not documented). Re-check this whenever the pool size changes (research 11 §6).
-

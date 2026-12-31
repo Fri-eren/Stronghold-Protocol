@@ -42,15 +42,12 @@ describe('extract.py board jobs', { skip: !PY && 'no python3' }, () => {
     assert.ok(new RegExp(by['map/common'].keep).test('TX_wind_device') && !new RegExp(by['map/common'].keep).test('TX_R6_bomb'));
     assert.ok(new RegExp(by['map/water'].keep).test('[ucp]TX_water_normal'));
     // the board meshes of DESIGN §15 (the four of the mesh job table) and the official 射击台 model (round 40): of the
-    // 卫戍协议 device bundle only 射击台 and 阻隔工事 meshes / textures / materials / GameObjects are kept
+    // 卫戍协议 device bundle only trap_1106_achplat's mesh / texture / material / GameObject are kept
     assert.equal(jobs.filter((j) => j.sub.startsWith('mesh/')).length, 5);
     assert.equal(by['mesh/trap_110'].bundle, 'arts/maps/common/trap/trap_110.ab');
-    assert.deepEqual(PACK_MESHES.crate, ['mesh/trap_110', 'trap_1105_accrate']);
-    assert.deepEqual(PACK_IMAGES.crate, ['mesh/trap_110', 'TX_trap_1105_accrate']);
-    assert.deepEqual(PACK_MESHES.box, ['mesh/s_common_box_01', 'pCube2']);
     const keep = new RegExp(by['mesh/trap_110'].keep);
-    for (const n of ['trap_1106_achplat', 'TX_trap_1106_achplat', 'MT_trap_1106_achplat', 'trap_1105_accrate', 'TX_trap_1105_accrate', 'MT_trap_1105_accrate']) assert.ok(keep.test(n), n);
-    for (const n of ['trap_1104_aclasert', 'TX_trap_1101_acplane_D', 'trap_1106_achplat_old', 'trap_1105_accrate_old']) assert.ok(!keep.test(n), n);
+    for (const n of ['trap_1106_achplat', 'TX_trap_1106_achplat', 'MT_trap_1106_achplat']) assert.ok(keep.test(n), n);
+    for (const n of ['trap_1105_accrate', 'TX_trap_1105_accrate', 'TX_trap_1101_acplane_D', 'trap_1106_achplat_old']) assert.ok(!keep.test(n), n);
     assert.deepEqual(derived.map((d) => [d.sub, d.from, d.derive, d.name]), [
       ['map/autochess', 'TX_autochessi_N', 'normal_rg', 'TX_autochessi_N_rgb'],
       ['map/autochess', 'TX_autochessi_M', 'rough_from_gloss', 'TX_autochessi_M_rough'],
@@ -97,7 +94,7 @@ print(json.dumps({'bc5': px(e.derive_normal_rg(bc5)), 'nm': px(e.derive_normal_r
     assert.deepEqual(webp.map((w) => `${w.sub}/${w.name}`).sort(), Object.values(PACK_IMAGES).map(([g, n]) => `${g}/${n}`).sort());
     const mode = Object.fromEntries(webp.map((w) => [w.name, w.mode]));
     for (const n of ['TX_autochessi_N_rgb', '[ucp]TX_water_normal', 'TX_autochessi_M_rough', 'T_noise_clouds_01']) assert.equal(mode[n], 'lossless', n);
-    for (const n of ['TX_autochessi_D', 'TX_autochessi_BG', 'TX_autochessi_common_D', 'TX_trap_1106_achplat', 'TX_trap_1105_accrate']) assert.equal(mode[n], 'lossy', n);
+    for (const n of ['TX_autochessi_D', 'TX_autochessi_BG', 'TX_autochessi_common_D']) assert.equal(mode[n], 'lossy', n);
   });
 
   test('run_webp / --webp: a copy beside the PNG that the manifest lists; normals exact, alpha and hidden RGB kept', { skip: !HAS_WEBP && 'no Pillow with WebP' }, () => {
@@ -183,7 +180,12 @@ describe('vendored three.js', () => {
 describe('extracted board files (when a local client was extracted)', { skip: !manifest?.groups?.['map/fx'] && 'map/fx not extracted' }, () => {
   const onDisk = (p) => path.join(ROOT, 'public', decodeURIComponent(p));
   const pngOf = (p) => p.replace(/\.webp$/, '.png');  // a WebP copy (extract.py WEBP) keeps its PNG beside it
-  const hasFiles = existsSync(path.join(ROOT, 'public/assets/local/map/fx'));
+  // This fork tracks the client's source art (PNG/OBJ/JSON) and the manifest but not the derived WebP copies
+  // extract.py writes beside them, so the upstream gate (map/fx exists) is true even in a fresh clone. Gate the
+  // on-disk checks on a WebP the manifest lists instead: a checkout without extracted client art then skips these
+  // tests instead of failing on every slot, while a machine with the art still checks all of them.
+  const listedPath = (g, n) => manifest.groups[g]?.[n]?.path ?? null;
+  const hasFiles = !!listedPath('map/autochess', 'TX_autochessi_D') && existsSync(onDisk(listedPath('map/autochess', 'TX_autochessi_D')));
 
   test('every pack slot the renderer loads is in the manifest (and on disk)', () => {
     for (const [slot, [g, n]] of [...Object.entries(PACK_IMAGES), ...Object.entries(PACK_MESHES)]) {
@@ -214,14 +216,20 @@ describe('extracted board files (when a local client was extracted)', { skip: !m
     for (let i = 0; i < m.rgba.length; i += 4 * 131) assert.equal(r.rgba[i + 1], 255 - m.rgba[i + 3]);
   });
 
-  test('the WebP copies the manifest lists are on disk with their PNGs beside them', { skip: !hasFiles && 'files not extracted' }, () => {
+  test('manifest WebP files are on disk and derived board textures retain their PNGs', { skip: !hasFiles && 'files not extracted' }, () => {
     for (const [g, entries] of Object.entries(manifest.groups)) {
       for (const [n, e] of Object.entries(entries)) {
         if (!/\.webp$/.test(e?.path || '')) continue;
         assert.ok(existsSync(onDisk(e.path)), `${g}/${n}`);
-        assert.ok(existsSync(onDisk(pngOf(e.path))), `${g}/${n}: PNG`);
-        assert.ok(e.webp === 'lossy' || e.webp === 'lossless', `${g}/${n}: mode ${e.webp}`);
       }
+    }
+    // Scene lightmaps and imported UI sprites may be exported directly to WebP. Only the board's conversion jobs
+    // guarantee a matching source PNG and record the encoder mode in this manifest.
+    for (const [g, n] of Object.values(PACK_IMAGES)) {
+      const e = manifest.groups[g]?.[n];
+      if (!/\.webp$/.test(e?.path || '')) continue;
+      assert.ok(existsSync(onDisk(pngOf(e.path))), `${g}/${n}: PNG`);
+      assert.ok(e.webp === 'lossy' || e.webp === 'lossless', `${g}/${n}: mode ${e.webp}`);
     }
   });
 });

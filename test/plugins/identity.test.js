@@ -254,7 +254,9 @@ describe('the wire: welcome, room.state, the match, /healthz, /cs/, BattleSpec, 
     }
     for (const [name, f] of Object.entries(data)) {
       const res = await fetch(srv.url + f.url);
-      assert.equal(res.headers.get('cache-control'), 'public, max-age=31536000, immutable', name);
+      // A manifest data URL is `/data/<name>.json?v=<8 hex>`: the 0.3.3 hardening in server/http/files.js makes only a
+      // verified release URL (/_v/<tag>/) immutable — a bare ?v= pins no bytes — so the data files are revalidated.
+      assert.equal(res.headers.get('cache-control'), 'no-cache', name);
       const buf = Buffer.from(await res.arrayBuffer());
       assert.deepEqual([node(buf), buf.length], [f.sha256, f.bytes], name);
     }

@@ -1,0 +1,18 @@
+{
+  "passed": true,
+  "bondGroups": 10,
+  "checks": [
+    "no quick-configuration controls",
+    "bond filtering and changing markers",
+    "loadout detail and range",
+    "normal/elite stats",
+    "editable skill persistence",
+    "branch tab",
+    "tier filtering",
+    "official collapsed display selector",
+    "rail collapse",
+    "mobile controls"
+  ],
+  "errors": [],
+  "failed": []
+}

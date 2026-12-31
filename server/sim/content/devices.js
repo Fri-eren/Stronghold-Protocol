@@ -20,6 +20,8 @@
 //   活性源石 i  a unit on it (allies and ground enemies) gets a timed effect: damage true dmg/s, ATK + atk, ASPD +
 //              attack_speed for `duration` s from its last contact — an enemy keeps it after walking off; one effect
 //              per unit, its time starts again while the unit is on the tile; the tiles never switch off
+//   优化模块    tile_speedup: operators gain attack_speed; ground enemies gain move_speed multiplier; cleared on exit
+//   隐匿模块    tile_duel_grassland: both ground sides gain stealth; cleared on exit (existing reveal/block rules)
 //   “双眼皮”   turrets (`trap_1104_aclasert`, band 机械援助 / `deviceOverrides` alias on): ranged arts shooter on its data
 //              range; ASPD + attack_speed_per_stack × L (≤ max_attack_speed), hits apply fragile 1 + damage_scale_per_stack
 //              × L (≤ max_damage_scale) for the text's duration; L = the owner's highest bond layers (live)
@@ -38,14 +40,17 @@ import { performAttack, attackCountdown } from '../ai.js';
 import { sortEnemyTargets } from '../targeting.js';
 import { DIR_VEC, normDir, oppositeDir } from '../dir.js';
 import { hypot } from '../detmath.js';
+import { terrainBlackboard } from '../../../shared/terrain.js';
+import { cannonTarget, isStageCannon } from '../../../shared/stageCannon.js';
+import { matchBands, bandRecord, buffsOf } from './support/index.js';
 
 const num = (v, d = 0) => (typeof v === 'number' && Number.isFinite(v) ? v : (typeof v === 'string' && v.trim() !== '' && Number.isFinite(+v) ? +v : d));
 /** ASPD blackboard values: a fraction (|v| < 1, e.g. −0.6 / −0.05) is ×100 ASPD, otherwise flat (+20). */
 const aspdOf = (v) => (Math.abs(v) < 1 ? v * 100 : v);
 
-export const TERRAIN = Object.freeze({ mire: 1, smog: 2, deepsea: 3, infection: 4 });
-const TERRAIN_NAME = ['', 'mire', 'smog', 'deepsea', 'infection'];
-const BUFF = { 1: 'terrain:mire', 2: 'terrain:smog', 3: 'terrain:deepsea', 4: 'terrain:infection' };
+export const TERRAIN = Object.freeze({ mire: 1, smog: 2, deepsea: 3, infection: 4, speedup: 5, grassland: 6 });
+const TERRAIN_NAME = ['', 'mire', 'smog', 'deepsea', 'infection', 'speedup', 'grassland'];
+const BUFF = { 1: 'terrain:mire', 2: 'terrain:smog', 3: 'terrain:deepsea', 4: 'terrain:infection', 5: 'terrain:speedup', 6: 'terrain:grassland' };
 const AIRFLOW = 'terrain:airflow';
 const CRATE_KEY = 'trap_1105_accrate';
 const TURRET_KEY = 'trap_1104_aclasert';
@@ -311,7 +316,7 @@ function buildTerrain(battle, st) {
   };
   // active originium: `duration` is how long the effect lasts on a unit (PRTS tile template "部署于其上的我军和经过的
   // 敌军在{duration}s内…"), not a lifetime of the tiles
-  const inf = sp.infection?.bb || {};
+  const inf = terrainBlackboard(battle.stage, 'infection');
   const infDur = num(inf.duration, RESEARCH.infection.duration);
   st.infection = {
     damage: num(inf.damage, RESEARCH.infection.damage),
@@ -319,6 +324,9 @@ function buildTerrain(battle, st) {
     aspd: aspdOf(num(inf.attack_speed, RESEARCH.infection.attack_speed)),
     duration: infDur > 0 ? infDur : RESEARCH.infection.duration,
   };
+  // Official act3 m12 tile blackboard (client level): attack_speed 25, move_speed 1.5.
+  const speed = terrainBlackboard(battle.stage, 'speedup');
+  st.speedup = { aspd: aspdOf(num(speed.attack_speed, 25)), moveMul: num(speed.move_speed, 1.5) };
   // blowers
   for (const d of battle.stage?.devices || []) {
     if (d.role !== 'blower' || !isActive(battle, st, d)) continue;
@@ -352,7 +360,11 @@ const deepWaterDamage = (battle, amount) => (ctx) => {
 
 function enterTerrain(battle, st, u, code) {
   const m = u.mem;
-  if (m.terrain === code) return;
+  if (m.terrain === code) {
+    // A cleanse can remove the buff while the enemy is still standing on the module.
+    if (code === TERRAIN.speedup && !u.findBuff(BUFF[code])) applySpeedup(battle, st, u);
+    return;
+  }
   // leaving a tile ends its effect — except 活性源石's, which runs out on its own (touchInfection)
   if (m.terrain && m.terrain !== TERRAIN.infection) battle.removeBuff(u, BUFF[m.terrain]);
   m.terrain = code;
@@ -360,12 +372,18 @@ function enterTerrain(battle, st, u, code) {
   m.mireStacks = 0;
   m.mireTriggers = 0;
   if (!code) return;
-  if (code === TERRAIN.smog) battle.addBuff(u, { key: BUFF[code], flags: { stealth: true } });
+  if (code === TERRAIN.smog || code === TERRAIN.grassland) battle.addBuff(u, { key: BUFF[code], flags: { stealth: true } });
+  // Official stage_table tileInfo: operators gain ASPD; passing enemies gain movement speed.
+  else if (code === TERRAIN.speedup) applySpeedup(battle, st, u);
   else if (code === TERRAIN.deepsea) {
     const D = st.deepsea;
     battle.addBuff(u, { key: BUFF[code], mods: { aspd: D.aspd, moveMul: D.moveMul }, interval: 1, onTick: deepWaterDamage(battle, D.damage) });
   }
   // mire layers are applied by tickMire, 活性源石 by touchInfection (every tick on the tile)
+}
+
+function applySpeedup(battle, st, u) {
+  battle.addBuff(u, { key: BUFF[TERRAIN.speedup], mods: u.side === 'ally' ? { aspd: st.speedup.aspd } : { moveMul: st.speedup.moveMul } });
 }
 
 /**
@@ -413,11 +431,12 @@ function tickMire(battle, st, u) {
 }
 
 /**
- * Terrain code under a unit (0 = none). Air units (Unit.isFlying: flyers, hovering 近地悬浮 and levitated enemies) and
- * hidden units ignore ground terrain; smog only helps allies.
+ * Terrain code under a unit (0 = none). Air units (Unit.isFlying: flyers, hovering 近地悬浮 and levitated enemies),
+ * hidden units and 非角色 units (the `nonChar` flag: 望's 棋子 — a trap on the tile, not a character standing on it)
+ * ignore ground terrain; smog only helps allies.
  */
 function terrainFor(battle, st, u) {
-  if (u.hidden || u.isFlying) return 0;
+  if (u.hidden || u.isFlying || u.s.flags.nonChar) return 0;
   let k;
   if (u.side === 'ally') k = u.tileR * COLS + u.tileC;
   else {
@@ -484,6 +503,10 @@ function ensureTick(battle, st) {
   if (st.ticking) return;
   if (!st.hasTerrain && !st.flow.size && !st.turrets.size) return;
   st.ticking = true;
+  if (st.terrain.includes(TERRAIN.speedup)) battle.on('beforeEnemyMove', ({ unit }) => {
+    const code = terrainFor(battle, st, unit);
+    if (code === TERRAIN.speedup || unit.mem.terrain === TERRAIN.speedup) enterTerrain(battle, st, unit, code);
+  });
   battle.on('tick', ({ dt }) => {
     if (st.hasTerrain || st.flow.size) {
       for (const u of battle.allyUnits) refreshUnit(battle, st, u);
@@ -503,11 +526,69 @@ function ensureTick(battle, st) {
   }, { priority: 90 });
 }
 
-/** Terrain name under (r, c) for other content ('mire' | 'smog' | 'deepsea' | 'infection' | null). */
+/** Terrain name under (r, c) for other content (TERRAIN keys, or null). */
 export function terrainAt(battle, r, c) {
   const st = stateOf(battle);
   const code = st && r >= 0 && r < ROWS && c >= 0 && c < COLS ? st.terrain[r * COLS + c] : 0;
   return TERRAIN_NAME[code] || null;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// 盐坨子炮 (m10): the fixed cannon
+
+/**
+ * PRTS 盐坨子炮 (装置机制 + 吃盐坨子吧！): the cannon charges 1 SP/s with spCost 6 and initSp 0, so the first shell leaves
+ * 6 s after the battle starts and one follows every 6 s — the same 6.0 attack interval the character table carries.
+ */
+const CANNON_INTERVAL = 6;
+
+/**
+ * Game seconds the drawn shell flies (muzzle → landing tile). Cosmetic only [ASSUMED]: the 6 s rhythm and the damage
+ * stay on the shot's tick (the official shell lands on impact, but re-timing the hazard would move the golden battles).
+ */
+const CANNON_FLIGHT = 0.9;
+
+/**
+ * One shell at the cannon's fixed landing tile: 100 % ATK physical damage to every allied unit in the splash radius —
+ * operators, summons and our devices, flying units included, and camouflaged (stealth) ones as well (PRTS "无视迷彩"),
+ * so nothing a unit carries filters it here.
+ */
+function fireCannon(battle, d) {
+  if (battle.finished) return;
+  const { r, c, radius } = cannonTarget(d);
+  const atk = num(d.raw?.stats?.atk ?? d.stats?.atk, 0);
+  const [sr, sc] = Array.isArray(d.pos) ? d.pos : [d.row, d.col];
+  // fx0/fy0 = the cannon's own tile: the client draws the shot leaving it (the landing point is x/y)
+  battle.fx('cannonShell', { x: c, y: r, r: radius, id: d.key, dir: d.dir, fx0: sc, fy0: sr, t: CANNON_FLIGHT });
+  if (!(atk > 0)) return;
+  for (const u of battle.allyUnits) {
+    if (!u.alive || !u.deployed) continue;
+    const dx = u.x - c, dy = u.y - r;
+    if (dx * dx + dy * dy > radius * radius + 1e-9) continue;
+    battle.dealDamage(null, u, { amount: atk, type: 'phys', tags: ['cannon'] });
+  }
+}
+
+/**
+ * Register the map's 盐坨子炮 (m10): every active cannon shells its fixed landing tile every CANNON_INTERVAL s from the
+ * battle start. The cannon itself stands on the separator row OUTSIDE the battle rect (m10 普通 (13,6), 首领 (6,6)) while
+ * its landing tile is on the field (普通 (9,6), 首领 (2,6), …) — only the LANDING is required to be inside the rect, so
+ * the generic inRect device filter must not gate this.
+ *
+ * It is a content-made hazard, not an enemy unit: the official device is 不死 and 不容易受到我方单位的攻击, and a
+ * permanent enemy that is no wave spawn would keep the field from clearing and count as a leak at the time limit
+ * (battle/lifecycle.js _anyEnemyAlive / _timeout). See data/versions/act3autochess-v3_1/README.md [ASSUMED].
+ */
+function installCannons(battle, st, devices) {
+  const cannons = devices.filter((d) => isStageCannon(d) && isActive(battle, st, d));
+  if (!cannons.length) return;
+  battle.on('battleStart', () => {
+    for (const d of cannons) {
+      const target = cannonTarget(d);
+      if (!battle.grid.inRect(target.r, target.c)) continue; // no shell when the landing tile is off the field
+      battle.every(CANNON_INTERVAL, () => fireCannon(battle, d));
+    }
+  }, { priority: 60 });
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -526,10 +607,18 @@ export function install(battle) {
     crateOff: new Set(),
     ticking: false,
   };
+  // Historical 森蚺 grants a turret on every field, including a standalone BattleSpec with no prep dispatcher.
+  for (const ps of battle.players || []) for (const id of matchBands(battle, ps.playerId)) {
+    for (const b of buffsOf(bandRecord(id))) {
+      if (b.key !== 'auto_chess_change_map') continue;
+      for (const [alias, on] of Object.entries(b.p)) if (alias.startsWith('trap_') && alias.includes('#')) st.global.set(alias, truthy(on));
+    }
+  }
   STATE.set(battle, st);
   const devices = battle.stage?.devices || [];
   buildTerrain(battle, st); // grid, stage `special` and overrides are known at construction
   ensureTick(battle, st);
+  installCannons(battle, st, devices);
 
   // overrides that differ from the data (per half owner): crates removed, platforms added/removed
   for (const d of devices) {

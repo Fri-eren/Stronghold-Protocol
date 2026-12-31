@@ -19,16 +19,28 @@
 
 // The simulation modules are loaded the way the page loads them (`/sim/` is served from server/sim/, so it is no
 // public/ path a static import could resolve — public/js/battle/runner.js imports them dynamically too).
-const { createBattleFromSpec } = await import('/sim/spec.js');
-const { DataSource, setSimData } = await import('/sim/simdata.js');
-const { RehearsalRun } = await import('/sim/rehearsal.js');
+// 带上发布 tag：worker 自己没有页面注入的版本号，从被加载的地址里捞（battle/rehearsal.js 建 worker 时用的是
+// `/_v/<runtimeTag>/js/battle/rehearsalWorker.js`）。tag 是内容摘要，所以这些地址可以直接被浏览器存一年；
+// 捞不到就退回未版本化地址，行为和以前完全一样。
+const assetTag = (() => {
+  try {
+    const href = globalThis.location.href;
+    const fromPath = /\/_v\/([a-f0-9]{16})\//.exec(href);
+    const found = fromPath ? fromPath[1] : new URL(href).searchParams.get('v');
+    return /^[a-f0-9]{16}$/.test(found || '') ? found : null;
+  } catch { return null; }
+})();
+const tagged = (p) => (assetTag ? `${p}?v=${assetTag}` : p);
+const { createBattleFromSpec } = await import(tagged('/sim/spec.js'));
+const { DataSource, setSimData } = await import(tagged('/sim/simdata.js'));
+const { RehearsalRun } = await import(tagged('/sim/rehearsal.js'));
 
 /** The page's simulation data as a DataSource (null before the data frame arrives). */
 let ds = null;
 
 /**
  * Run one task and return the winning candidate index.
- * @param {{ taskId: string, playerId: string, cap: number, specs: object[] }} task
+ * @param {{ taskId: string, playerId: string, cap: number, limits?: { stage: number, tickBudget: number }, specs: object[] }} task
  */
 function rehearse(task) {
   if (!ds) throw new Error('simulation data not loaded');
@@ -36,9 +48,10 @@ function rehearse(task) {
   // is the server's rehearsal, never this one.
   if ((task.specs || []).some((s) => s && typeof s.cs === 'string' && s.cs !== '')) throw new Error('content set is not rehearsed here');
   // a candidate is built when the run reaches it (server/sim/rehearsal.js): a spec that does not build is skipped
-  const run = new RehearsalRun(task.specs.map((spec) => () => createBattleFromSpec(spec, ds, { quiet: true, recordEvents: false })), task.playerId, task.cap);
+  const run = new RehearsalRun(task.specs.map((spec) => () => createBattleFromSpec(spec, ds, { quiet: true, recordEvents: false })), task.playerId, task.cap, task.limits || {});
   run.run();
-  return run.score.index;
+  return { choice: run.score.index, stats: { totalTicks: run.totalTicks, completed: run.completed,
+    considered: run.index, stopReason: run.stopReason } };
 }
 
 self.onmessage = (ev) => {
@@ -51,7 +64,7 @@ self.onmessage = (ev) => {
   }
   if (msg.t !== 'rehearsal') return;
   try {
-    self.postMessage({ t: 'done', taskId: msg.taskId, choice: rehearse(msg) });
+    self.postMessage({ t: 'done', taskId: msg.taskId, ...rehearse(msg) });
   } catch (e) {
     self.postMessage({ t: 'error', taskId: msg.taskId, message: String((e && e.message) || e) });
   }

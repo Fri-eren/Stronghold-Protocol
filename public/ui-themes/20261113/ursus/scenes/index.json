@@ -1,0 +1,91 @@
+{
+ "format": "ak-ui-scenes",
+ "version": 1,
+ "id": "ac_n_iron",
+ "scenes": [
+  {
+   "prefab": "panel_shop_main",
+   "file": "scenes/panel_shop_main.json",
+   "nodes": 124,
+   "sprites": 34,
+   "bytes": 39563
+  },
+  {
+   "prefab": "group_hud",
+   "file": "scenes/group_hud.json",
+   "nodes": 102,
+   "sprites": 38,
+   "bytes": 31472
+  },
+  {
+   "prefab": "autochess_shop_card_item",
+   "file": "scenes/autochess_shop_card_item.json",
+   "nodes": 62,
+   "sprites": 16,
+   "bytes": 19803
+  },
+  {
+   "prefab": "panel_countdown",
+   "file": "scenes/panel_countdown.json",
+   "nodes": 35,
+   "sprites": 20,
+   "bytes": 11670
+  },
+  {
+   "prefab": "panel_countdown_effect_choose",
+   "file": "scenes/panel_countdown_effect_choose.json",
+   "nodes": 34,
+   "sprites": 19,
+   "bytes": 11869
+  },
+  {
+   "prefab": "round_start",
+   "file": "scenes/round_start.json",
+   "nodes": 27,
+   "sprites": 8,
+   "bytes": 7828
+  },
+  {
+   "prefab": "round_result",
+   "file": "scenes/round_result.json",
+   "nodes": 26,
+   "sprites": 12,
+   "bytes": 7484
+  },
+  {
+   "prefab": "panel_prep_ready",
+   "file": "scenes/panel_prep_ready.json",
+   "nodes": 21,
+   "sprites": 7,
+   "bytes": 6324
+  },
+  {
+   "prefab": "help_battle",
+   "file": "scenes/help_battle.json",
+   "nodes": 14,
+   "sprites": 9,
+   "bytes": 4080
+  },
+  {
+   "prefab": "effect_choose_self_select",
+   "file": "scenes/effect_choose_self_select.json",
+   "nodes": 10,
+   "sprites": 7,
+   "bytes": 2992
+  },
+  {
+   "prefab": "game_start",
+   "file": "scenes/game_start.json",
+   "nodes": 8,
+   "sprites": 2,
+   "bytes": 2241
+  },
+  {
+   "prefab": "bond_icon_view_item",
+   "file": "scenes/bond_icon_view_item.json",
+   "nodes": 6,
+   "sprites": 2,
+   "bytes": 1766
+  }
+ ]
+}

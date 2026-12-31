@@ -1,5 +1,5 @@
 // Multi-device support (desktop Chrome / Edge / Firefox / Safari, iPad and Android tablets in landscape, phones in
-// landscape ≥ 640×360 CSS px). Everything is feature-detected — never UA-sniffed:
+// landscape ≥ 640×360 CSS px). Capabilities are feature-detected; isIOS only selects explanatory copy:
 //
 //   detectFeatures()        { touch, coarse, hover, fullscreen, standalone, reducedMotion, importMaps, … } of this browser
 //   installDeviceSupport()  once at boot (main.js): <html> classes (sp-touch / sp-coarse / sp-hover / sp-fs /
@@ -13,6 +13,8 @@
 //                           variant (iPadOS / older Safari); iPhone Safari has no element fullscreen → unsupported and the
 //                           button hides. Android: after entering, the orientation is locked to landscape when allowed.
 //   FullscreenButton        HUD / title button (hidden where unsupported), follows fullscreenchange.
+//   FullscreenPrompt        one dismissible offer per page visit, including automatic session resumes.
+//   useScreenWakeLock(active) screen wake lock while active and visible, restored on foreground and released on cleanup.
 //   long-press              a still touch of LONG_PRESS_MS on a DOM control → a synthetic `contextmenu` (= detail) when
 //                           the browser sends none (iOS Safari); when a handler took it (preventDefault: detail card,
 //                           tooltip) the click of the release is swallowed — otherwise the slow tap stays a tap.
@@ -20,8 +22,9 @@
 // CSS counterpart: public/css/devices.css (safe-area insets, touch-action, overscroll, tap-target expansion).
 
 import { useEffect, useState } from '../../vendor/hooks.module.js';
+import { loadPref, savePref } from '../store.js';
 import { pwaInstall } from '../pwa.js';
-import { html, Icon, Button } from './components.js';
+import { html, Icon, Button, Modal } from './components.js';
 import { t } from '../../../shared/i18n.js';
 
 /** A touch held this long without moving opens the detail (contextmenu) on DOM controls. */
@@ -29,6 +32,14 @@ export const LONG_PRESS_MS = 520;
 const LONG_PRESS_SLOP = 10;
 
 const mq = (win, q) => { try { return !!win.matchMedia?.(q)?.matches; } catch { return false; } };
+
+/** iOS/iPadOS hint copy only; never a browser-capability gate. */
+export function isIOS(win = globalThis) {
+  const nav = win.navigator || {};
+  const ua = nav.userAgent || '';
+  return /iPad|iPhone|iPod/.test(ua)
+    || ((nav.platform === 'MacIntel' || /Macintosh/.test(ua)) && nav.maxTouchPoints > 1);
+}
 
 /**
  * Whether the SCREEN (not the viewport) is in landscape: a split-view iPad or a narrow desktop window has a portrait
@@ -96,8 +107,38 @@ export function featureClasses(f) {
   };
 }
 
+/** A touch-only device (phone / tablet): a coarse pointer and no fine one — a touch laptop stays a desktop. */
+export function touchOnly(win = globalThis) {
+  const f = detectFeatures(win);
+  return !!f.coarse && !f.fine;
+}
+
 /** prefers-reduced-motion: reduce */
 export function reducedMotion(win = globalThis) { return mq(win, '(prefers-reduced-motion: reduce)'); }
+
+/** The short-screen block of the stylesheets (css/screens/lobby.css: landscape phones), for text CSS cannot swap. */
+export const SHORT_SCREEN_QUERY = '(max-height: 520px)';
+
+/**
+ * Whether a media query matches, kept current through its change events (a rotation, a resized window); false where
+ * matchMedia is missing. The lobby passes SHORT_SCREEN_QUERY's answer to 选择同盟方式 (its key field's placeholder).
+ * @param {string} query
+ * @param {any} [win]
+ */
+export function useMediaQuery(query, win = globalThis) {
+  const [on, setOn] = useState(() => mq(win, query));
+  useEffect(() => {
+    let m = null;
+    try { m = win.matchMedia?.(query); } catch { m = null; }
+    if (!m) return undefined;
+    const sync = () => setOn(!!m.matches);
+    sync();
+    if (typeof m.addEventListener === 'function') { m.addEventListener('change', sync); return () => m.removeEventListener('change', sync); }
+    if (typeof m.addListener === 'function') { m.addListener(sync); return () => m.removeListener(sync); } // Safari < 14
+    return undefined;
+  }, [query]);
+  return on;
+}
 
 /**
  * Keep a class on <html> while a component is mounted and `on` holds (replaces CSS :has(), which Firefox ESR 115 and
@@ -114,22 +155,86 @@ export function useDocClass(name, on = true) {
   }, [name, !!on]);
 }
 
+/** Hold a screen wake lock while visible; the disposer releases it. */
+export function installScreenWakeLock(win = globalThis) {
+  const doc = win.document;
+  const wakeLock = win.navigator?.wakeLock;
+  if (!doc || !wakeLock) return () => {};
+  let sentinel = null;
+  let generation = 0;
+  const release = async (lock) => { try { await lock?.release(); } catch { /* best effort */ } };
+  const cancelRetry = () => {
+    doc.removeEventListener('pointerdown', onGesture, true);
+    doc.removeEventListener('touchstart', onGesture, true);
+  };
+  const onGesture = () => {
+    cancelRetry(); // a touch can also send a pointer event
+    if (doc.visibilityState === 'visible') void acquire(generation, false);
+  };
+  const acquire = async (request, retry = true) => {
+    try {
+      const lock = await wakeLock.request('screen');
+      // A visibility change or cleanup can finish before the request.
+      if (request !== generation || doc.visibilityState !== 'visible') void release(lock);
+      else sentinel = lock;
+    } catch {
+      if (retry && request === generation && doc.visibilityState === 'visible') {
+        doc.addEventListener('pointerdown', onGesture, true);
+        doc.addEventListener('touchstart', onGesture, { capture: true, passive: true });
+      }
+    }
+  };
+  const update = () => {
+    const request = ++generation;
+    cancelRetry();
+    void release(sentinel);
+    sentinel = null;
+    if (doc.visibilityState === 'visible') void acquire(request);
+  };
+  doc.addEventListener('visibilitychange', update);
+  void update();
+  return () => {
+    ++generation;
+    cancelRetry();
+    doc.removeEventListener('visibilitychange', update);
+    void release(sentinel);
+    sentinel = null;
+  };
+}
+
+export function useScreenWakeLock(active) {
+  useEffect(() => active ? installScreenWakeLock() : undefined, [!!active]);
+}
+
 // ---- fullscreen ----------------------------------------------------------------------------------------------------
+
+/** The request in flight (see `enter`): the handlers of one tap share it instead of racing each other. */
+let entering = null;
+
+async function enterNow(win) {
+  const el = win.document?.documentElement;
+  if (!el) return false;
+  try {
+    if (typeof el.requestFullscreen === 'function') await el.requestFullscreen({ navigationUI: 'hide' });
+    else if (typeof el.webkitRequestFullscreen === 'function') el.webkitRequestFullscreen();
+    else return false;
+  } catch { return false; }
+  // Android Chrome: a landscape game may lock the orientation while fullscreen (refused elsewhere — ignored)
+  try { await win.screen?.orientation?.lock?.('landscape'); } catch { /* not allowed here */ }
+  return true;
+}
 
 export const fullscreen = {
   supported(win = globalThis) { return detectFeatures(win).fullscreen; },
   active(win = globalThis) { const d = win.document; return !!(d && (d.fullscreenElement || d.webkitFullscreenElement)); },
-  async enter(win = globalThis) {
-    const el = win.document?.documentElement;
-    if (!el) return false;
-    try {
-      if (typeof el.requestFullscreen === 'function') await el.requestFullscreen({ navigationUI: 'hide' });
-      else if (typeof el.webkitRequestFullscreen === 'function') el.webkitRequestFullscreen();
-      else return false;
-    } catch { return false; }
-    // Android Chrome: a landscape game may lock the orientation while fullscreen (refused elsewhere — ignored)
-    try { await win.screen?.orientation?.lock?.('landscape'); } catch { /* not allowed here */ }
-    return true;
+  /**
+   * Enter fullscreen. One request per tap: several handlers can answer the same gesture (a phone's first-touch
+   * listener and the rotate hint's own button, a double-tapped HUD button), and the browser honours only the first —
+   * the rest would reject into the console. Callers joining a request already in flight share its answer.
+   */
+  enter(win = globalThis) {
+    if (!entering) entering = enterNow(win).finally(() => { entering = null; });
+    return entering;
   },
   async exit(win = globalThis) {
     const d = win.document;
@@ -143,24 +248,112 @@ export const fullscreen = {
   toggle(win = globalThis) { return this.active(win) ? this.exit(win) : this.enter(win); },
 };
 
-/** Fullscreen toggle (hidden where the browser has no element fullscreen, e.g. iPhone Safari). */
-export function FullscreenButton({ class: cls = '' }) {
+/**
+ * A phone or tablet opens the game fullscreen instead of being asked: the first gesture of the page — the entry film's
+ * 点击进入 — is the user activation a fullscreen request needs (no browser grants one at boot), so the game starts in
+ * fullscreen the way a native app would. Only a *refusal* is retried (twice more, then the offer is dropped); once it
+ * is in fullscreen, leaving it is the player's business and the next tap does not drag them back — the fullscreen
+ * button restores it. Desktops keep the one-time offer (FullscreenPrompt), and a browser without element fullscreen
+ * (iPhone Safari) or an already standalone install has nothing to do. Returns a disposer (tests).
+ * @param {any} [win]
+ */
+export function installTouchFullscreen(win = globalThis) {
+  const doc = win.document;
+  const f = detectFeatures(win);
+  if (!doc?.addEventListener || !f.fullscreen || f.standalone || !f.coarse || f.fine || fullscreen.active(win)) return () => {};
+  let armed = true;
+  let tries = 0;
+  function arm() {
+    armed = true;
+    doc.addEventListener('pointerdown', go, true);
+    doc.addEventListener('touchstart', go, true);
+    doc.addEventListener('keydown', go, true);
+  }
+  function disarm() {
+    armed = false;
+    doc.removeEventListener('pointerdown', go, true);
+    doc.removeEventListener('touchstart', go, true);
+    doc.removeEventListener('keydown', go, true);
+  }
+  // inside the gesture: nothing is awaited before the request, or the user activation is spent
+  function go() {
+    if (!armed) return;
+    disarm();
+    tries += 1;
+    void Promise.resolve(fullscreen.enter(win)).then((ok) => {
+      // entered: done for this page load (leaving fullscreen later stays left). Refused — a browser that wants a
+      // different gesture, a policy, a transient: the next tap gets two more chances, and then the offer is dropped
+      // so a browser that will never allow it is not hammered.
+      if (!ok && tries < 3) arm();
+    });
+  }
+  arm();
+  return disarm;
+}
+
+export function useFullscreen() {
   const [on, setOn] = useState(() => fullscreen.active());
-  const [ok] = useState(() => fullscreen.supported());
   useEffect(() => {
     const d = globalThis.document;
     if (!d) return undefined;
     const upd = () => setOn(fullscreen.active());
     d.addEventListener('fullscreenchange', upd);
     d.addEventListener('webkitfullscreenchange', upd);
+    upd();
     return () => { d.removeEventListener('fullscreenchange', upd); d.removeEventListener('webkitfullscreenchange', upd); };
   }, []);
+  return on;
+}
+
+/** Fullscreen toggle (hidden where the browser has no element fullscreen, e.g. iPhone Safari). */
+export function FullscreenButton({ class: cls = '' }) {
+  const on = useFullscreen();
+  const [ok] = useState(() => fullscreen.supported());
   if (!ok) return null;
   const label = on ? t('退出全屏') : t('全屏');
   return html`<button type="button" class=${`fsbtn tapx ${cls}`} aria-label=${label} title=${label} aria-pressed=${on ? 'true' : 'false'}
       onClick=${() => fullscreen.toggle()}>
     <${Icon} name=${on ? 'collapse' : 'expand'} />
   </button>`;
+}
+
+/** Preference key (`sp.pref.fullscreenPrompt`): the offer is made once per browser, not once per page visit. */
+const ASKED_KEY = 'fullscreenPrompt';
+
+/**
+ * The fullscreen offer, asked once: answering it (暂不全屏 or a successful 进入全屏) is remembered, so a later page visit
+ * opens the title straight away instead of over it. The HUD / title fullscreen button stays for changing one's mind, and
+ * clearing the site's storage asks again. Route changes do not reopen it.
+ */
+export function FullscreenPrompt() {
+  const [open, setOpen] = useState(() => fullscreen.supported() && !fullscreen.active()
+    && !detectFeatures().standalone && !touchOnly() && loadPref(ASKED_KEY, false) !== true);
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const close = () => { savePref(ASKED_KEY, true); setOpen(false); };
+  useEffect(() => {
+    if (!open) return undefined;
+    const changed = () => { if (fullscreen.active()) { savePref(ASKED_KEY, true); setOpen(false); } };
+    document.addEventListener('fullscreenchange', changed);
+    document.addEventListener('webkitfullscreenchange', changed);
+    return () => {
+      document.removeEventListener('fullscreenchange', changed);
+      document.removeEventListener('webkitfullscreenchange', changed);
+    };
+  }, [open]);
+  const enter = async () => {
+    setBusy(true); setFailed(false);
+    // Request within the click's user activation; never request fullscreen automatically at boot.
+    const ok = await fullscreen.enter();
+    setBusy(false);
+    if (ok) close(); else setFailed(true);
+  };
+  return html`<${Modal} open=${open} title=${t('全屏游玩')} class="fullscreen-prompt" width="min(5.2rem, 94vw)" onClose=${close}
+      actions=${html`<${Button} variant="secondary" onClick=${close}>${t('暂不全屏')}<//>
+        <${Button} variant="primary" icon="expand" loading=${busy} data-autofocus onClick=${enter}>${t('进入全屏')}<//>`}>
+    <p class="modal__text">${t('点击下方按钮，即可全屏游玩。')}</p>
+    ${failed ? html`<p class="modal__text t-amber" role="status">${t('无法进入全屏，请重试或继续使用窗口模式。')}</p>` : null}
+  <//>`;
 }
 
 /**
@@ -179,6 +372,8 @@ export function PwaInstallButton({ class: cls = '', size = 'sm', square = false 
 export function updateRotateHintPwaI18n(doc = globalThis.document) {
   const btn = doc?.getElementById?.('rotate-hint-pwa');
   if (btn) btn.textContent = t('添加到桌面');
+  const fsBtn = doc?.getElementById?.('rotate-hint-fullscreen');
+  if (fsBtn) fsBtn.textContent = t('点击进入横屏');
 }
 
 // ---- boot-time installation ----------------------------------------------------------------------------------------
@@ -278,6 +473,19 @@ export function installDeviceSupport(win = globalThis) {
     offs.push(pwaInstall.subscribe((available) => { pwaBtn.hidden = !available; }));
     on(pwaBtn, 'click', () => { pwaInstall.request(); });
   }
+
+  // The rotate hint offers the one thing a portrait phone can still do: enter fullscreen, which on
+  // Android Chrome also lets the game lock the landscape orientation (ui/device.js fullscreen.enter).
+  // Browsers without element fullscreen (iPhone Safari) keep the button hidden.
+  const fsHintBtn = doc?.getElementById?.('rotate-hint-fullscreen');
+  if (fsHintBtn) {
+    fsHintBtn.hidden = !fullscreen.supported(win);
+    // the first tap of a touch page already entered fullscreen (installTouchFullscreen): do not send a second request
+    on(fsHintBtn, 'click', () => { if (!fullscreen.active(win)) fullscreen.enter(win); });
+  }
+
+  // a phone / tablet opens straight into fullscreen on its first tap; a desktop keeps the one-time offer
+  offs.push(installTouchFullscreen(win));
 
   installed = () => { for (const off of offs.splice(0)) { try { off(); } catch { /* ignore */ } } clearTimeout(rotTimer); installed = null; };
   return installed;

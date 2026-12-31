@@ -9,8 +9,9 @@
 
 import { PHASE } from '../../../shared/constants.js';
 import { msg, dn } from '../../../shared/i18n.js';
-import { checkLoadout, checkLoadoutOps, cultivationCharIds, checkNotOwned, resolveLoadout, charPotentialChanges, checkSkinSelection, operatorCharIds } from '../../../shared/protocol.js';
+import { checkLoadout, checkLoadoutOps, cultivationCharIds, checkNotOwned, resolveLoadout, charPotentialChanges } from '../../../shared/protocol.js';
 import { cultivationOf } from '../../../shared/potential.js';
+import { isSkinChoices, skinIdFor } from '../../../shared/skins.js';
 import { tileKey, boardOrder } from '../board.js';
 
 /** The charIds a player may set a potential / 练度 for, per game-data object (shared/protocol.js cultivationCharIds). */
@@ -23,6 +24,8 @@ function opsCharIds(raw) {
 }
 
 export class PlayerBasics {
+  /** This seat's fixed shared-pool group (pool.js createPoolGroups); solo / small rooms have one group. */
+  get pool() { return this.m.poolFor(this); }
   get isHumanActive() { return !this.isBot && !this.left; }
   /** The engine acts for this seat (AI teammate or "AI 托管"; a departed human is eliminated, so nothing is left to do). */
   get botControlled() { return this.isBot || this.left || this.autoplay; }
@@ -62,10 +65,9 @@ export class PlayerBasics {
    * changes) when either does not fit the data; bots keep the defaults.
    * @param {any} loadout
    * @param {any} [ops]
-   * @param {{ merge?: boolean }} [opts] merge overlays the named operators onto the current loadout (prepLoadout)
    * @returns {boolean}
    */
-  setLoadout(loadout, ops = undefined, opts = undefined) {
+  setLoadout(loadout, ops = undefined) {
     if (this.isBot) return false;
     let opsRes = null;
     if (ops !== undefined) {
@@ -101,16 +103,11 @@ export class PlayerBasics {
       this.m.log?.warn?.(`[match ${this.m.roomCode}] loadout of ${this.playerId} ignored: ${res && res.detail}`);
       return false;
     }
-    // [ASSUMED] prep merges ops the same way, so a partial panel does not wipe the operators it does not name.
-    const merge = !!(opts && opts.merge);
-    const out = merge && this.loadout && typeof this.loadout === 'object' ? { ...this.loadout } : {};
-    // Validation drops defaults. A named default resets that operator; an omitted operator keeps its choice.
-    if (merge) for (const id of Object.keys(entries)) delete out[id];
+    const out = {};
     for (const [id, e] of Object.entries(res.loadout)) out[id] = Object.freeze({ skill: e.skill, module: e.module ?? null });
     this.loadout = Object.freeze(out);
     if (opsRes) {
-      const o = merge && this.ops && typeof this.ops === 'object' ? { ...this.ops } : {};
-      if (merge) for (const id of Object.keys(ops || {})) delete o[id];
+      const o = {};
       for (const [id, e] of Object.entries(opsRes.ops)) o[id] = Object.freeze({ potential: e.potential, cultivate: e.cultivate });
       this.ops = Object.freeze(o);
     }
@@ -118,57 +115,35 @@ export class PlayerBasics {
   }
 
   /**
-   * The asset key of a chess piece's appearance: the operator's charId, else null (docs/SKINS.md).
+   * 干员皮肤 (docs/SKINS.md): replace this player's appearance choices — `{ [charId]: skinId }`, one entry per
+   * OPERATOR, so the normal chess, its elite and a 自选 slot fielding that operator share one outfit.
    *
-   * A skin is keyed by OPERATOR, not by chess: `chars[charId].skins` is where a cosmetic plugin's overlay writes one and
-   * where `assets.js spineEntry` looks it up. That key is also what carries the choice across the normal / elite pair and
-   * a 自选 slot. Resolve the effective body first, like the model: official activity_table's backupCharId (also
-   * data/chess.json backup.charId), or the 自选 pick. [ASSUMED] A stand-in wears its body's chosen outfit; the official
-   * skin_table.charSkins groups outfits by charId but does not specify this remake's live cosmetic selection.
-   * @param {any} rec a chess record, or its chess id @returns {string|null}
+   * Strict whitelist (shared/skins.js isSkinChoices): every key an operator charId, every value an outfit of THAT
+   * operator in shared/skin-catalogue.js. A map that is not one is refused WHOLE and the previous choice stands — an
+   * unknown id or a made-up operator never reaches a renderer, and there is no second catalogue to keep in date.
+   * Bots always wear the default models, like the loadout.
+   * 来源: Stardust-minus/Stronghold-Protocol @ fab1b97 server/match/player/basics.js.
+   * @param {Record<string, string>|null} choices
+   * @returns {boolean} whether the map was accepted
    */
-  skinCharIdOf(rec) {
-    const r = this.fieldRecord(typeof rec === 'string' ? this.gd.chess(rec) : rec);
-    return r && typeof r.charId === 'string' && r.charId ? r.charId : null;
-  }
-
-  /**
-   * The appearance this player wears for a chess piece, or null (docs/SKINS.md) — the one rule every view and the battle
-   * input ask, so a piece's skin can never disagree between the prep board, a teammate's scouting view and the field.
-   * `charId`, when given, wins: a 自选 slot's own record has none, and it fights as the operator of its pick.
-   * @param {any} rec a chess record @param {string|null} [charId]
-   * @returns {string|null}
-   */
-  skinFor(rec, charId = null) {
-    const skins = this.skins;
-    if (!skins) return null;
-    const key = (typeof charId === 'string' && charId) || this.skinCharIdOf(rec);
-    return key ? skins[key] || null : null;
-  }
-
-  /**
-   * 干员皮肤 (docs/SKINS.md): replace this player's skin choices — `{ [charId]: skinId }`.
-   *
-   * A non-plain object, a key that is not a charId, a value that is not a skinId, or a map larger than
-   * `SKIN_LIMITS.entries` (256 [ASSUMED]) refuses the whole selection and leaves `this.skins` as it was. A charId this
-   * match's content does not have is dropped. An empty map is a valid clear. Bots wear the default model.
-   * An unknown skinId still cannot change a battle: `spineEntry` draws the operator's own model, and no sim rule
-   * reads `Unit.skin`.
-   * @param {Record<string, string>|null} skins
-   * @returns {boolean} false when refused (nothing changes); true when stored, including a clear
-   */
-  setSkins(skins) {
-    if (this.isBot) return false;
-    const ids = operatorCharIds(this.gd?.raw);
-    const res = checkSkinSelection(skins, (id) => ids.has(id));
-    if (!res.ok) return false;
-    const out = {};
-    for (const [charId, skinId] of Object.entries(res.skins)) out[charId] = skinId;
-    this.skins = Object.freeze(out);
-    // No dirty() here: this runs from the constructor too (a seat's choice applied at match start), where `this.m` has
-    // no view to mark yet. Match.setSkins marks the private view (including prep scouts and the boss partner) and
-    // the public selection that updates current battle rendering.
+  setSkins(choices) {
+    if (this.isBot || !isSkinChoices(choices)) return false;
+    this.skins = Object.freeze({ ...choices });
+    // skins are PUBLIC (a teammate sees your skin): dirty() also flags the public view, so the change goes out
+    this.dirty();
     return true;
+  }
+
+  /**
+   * The appearance this player's piece of chess record `rec` wears, or null (the operator's own model).
+   *
+   * Resolved through the BODY the piece fields (fieldRecord: a 补位 stand-in, a 自选 slot's pick), never through the
+   * chess the slot replaces — the whole point of keying a choice per operator, and what makes one entry cover a slot.
+   * @param {object|null} rec a chess record
+   * @returns {string|null} a catalogue skin id
+   */
+  skinIdFor(rec) {
+    return skinIdFor(this.skins, this.fieldRecord(rec)?.charId);
   }
 
   /**
@@ -299,5 +274,5 @@ export class PlayerBasics {
     return moved;
   }
 
-  dirty() { this.m.markPrivate(this); }
+  dirty() { this._viewRevision = (this._viewRevision || 0) + 1; this.m.markPrivate(this); }
 }

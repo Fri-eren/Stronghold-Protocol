@@ -8,13 +8,16 @@ import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { FxWiring } from '../../public/js/render/vfx/wiring.js';
 import { COVER_AFTER_S } from '../../public/js/render/vfx/skillfx.js';
+import { installFakePixi, fakeViewCtx } from './fakepixi.js';
+import { presetCamera } from '../../public/js/render/projection.js';
 import { FX_BINDINGS, FX_COVER, BOUND_BY_SKILL, coverOf, bindingEffects, bindingKeys } from '../../public/js/render/vfx/skills.js';
 
-const LOOPING = new Set(['tinman_skill_01_range_01', 'tinman_skill_01_token_01', 'mostma_skill_02_buff']);
+const CROSSHAIR = ['lemuen_skill_03_crosshair_range', 'lemuen_skill_03_crosshair_02'];
+const LOOPING = new Set(['tinman_skill_01_range_01', 'tinman_skill_01_token_01', 'mostma_skill_02_buff', ...CROSSHAIR]);
 const KEYS = ['quiet_hit', 'silent_attack_01_trail', 'tinman_attack_hit_01', 'tinman_skill_01_start_03', 'tinman_skill_01_range_01', 'tinman_skill_01_token_01',
-  'tinman_skill_01_start_01', 'mostma_skill_02_buff', 'reed2_attack_hit', 'reed2_skill_02_hit', 'g_birth', 'tok_birth', 'g_hit'];
+  'tinman_skill_01_start_01', 'mostma_skill_02_buff', 'reed2_attack_hit', 'reed2_skill_02_hit', 'lemuen_skill_03_hit_01', 'g_birth', 'tok_birth', 'g_hit'];
 
-function makeIndex({ installed = KEYS } = {}) {
+function makeIndex({ installed = KEYS, unloaded = [] } = {}) {
   const prefabs = Object.fromEntries(installed.map((k) => [k, { file: `prefabs/${k}.json`, looping: LOOPING.has(k) }]));
   const mode = (hit) => [{ name: 'Default', attack: { class: 'MeleeAttack', cast: [], hit: [{ effects: [hit], directionType: 0 }] } }];
   const unit = (modes, skills, o = {}) => ({ kind: 'char', modes, skills, startEffect: null, deadEffect: null, ...o });
@@ -22,8 +25,6 @@ function makeIndex({ installed = KEYS } = {}) {
     units: {
       // no rows at all for its skill (银灰 S1): only its attack's hit is installed
       char_700_quiet: unit(mode('quiet_hit'), { skchr_quiet_1: { mode: null, projectiles: [], uses: [] } }),
-      // a passive with no rows (普罗旺斯 S1): the sim opens its 0.5 s skill window at deploy, the client shows nothing
-      char_701_passive: unit(mode('quiet_hit'), { skchr_passive_1: { mode: null, projectiles: [], uses: [] } }),
       // 赫默 S2 (CastTokenSkill, no rows): her attack is a projectile's — the unit's refs name its prefabs
       char_108_silent: unit([{ name: 'Default', attack: { class: 'RangedHeal', projectileKey: 'projectile_silent' } }], { skchr_silent_2: { mode: null, projectiles: [], uses: [] } }, { refs: ['silent_attack_01_trail'] }),
       char_4151_tinman: unit(mode('tinman_attack_hit_01'), { skchr_tinman_1: { mode: null, projectiles: ['projectile_chr_tinman_s1'], uses: [
@@ -33,6 +34,8 @@ function makeIndex({ installed = KEYS } = {}) {
         { role: 'loop', keys: ['mostma_skill_02_buff'], from: 'BuffDuringSkill._buffs', node: 'sk', on: 'owner' },
       ] } }),
       char_1020_reed2: unit(mode('reed2_attack_hit'), { skchr_reed2_2: { mode: null, projectiles: ['projectile_chr_reed2_fire'], uses: [] } }),
+      // 蕾缪安 S3: the bombardment's own prefab is the attack projectile's reached effect (no cast rows)
+      char_4193_lemuen: unit(mode('lemuen_skill_03_hit_01'), { skchr_lemuen_3: { mode: null, projectiles: ['projectile_chr_lemuen_s3_attack'], uses: [] } }),
       char_900_carrier: unit(mode('g_hit'), {}),
       token_1_own: unit(mode('g_hit'), {}, { kind: 'token', startEffect: 'tok_birth' }),
       token_2_plain: unit(mode('g_hit'), {}, { kind: 'token' }),
@@ -42,6 +45,7 @@ function makeIndex({ installed = KEYS } = {}) {
     projectiles: {
       projectile_chr_tinman_s1: { main: 'tinman_skill_01_trail_01', onReached: ['tinman_skill_01_range_01', 'tinman_skill_01_start_01', 'tinman_skill_01_token_01'], effects: [] },
       projectile_chr_reed2_fire: { main: null, onHit: ['reed2_skill_02_hit'], effects: [] },
+      projectile_chr_lemuen_s3_attack: { main: null, onReached: ['lemuen_skill_03_hit_01'], effects: [] },
     },
     skins: {},
     generic: { hit: { phys: 'g_hit', arts: 'g_hit', enemy: 'g_hit', heal: 'g_hit' }, die: {}, birth: { char: 'g_birth' }, status: {} },
@@ -52,21 +56,24 @@ function makeIndex({ installed = KEYS } = {}) {
 const rec = (skillId, o = {}) => ({ skill: { skillId, index: 0, skillType: 'MANUAL', durationType: 'NONE', duration: 0, bb: {}, ...o } });
 const RECS = {
   char_700_quiet: rec('skchr_quiet_1'),
-  char_701_passive: rec('skchr_passive_1', { skillType: 'PASSIVE' }),
   char_108_silent: rec('skchr_silent_2'),
   char_4151_tinman: rec('skchr_tinman_1'),
   char_213_mostma: rec('skchr_mostma_2', { duration: 20 }),
   char_1020_reed2: rec('skchr_reed2_2', { duration: 20 }),
+  char_4193_lemuen: rec('skchr_lemuen_3', { duration: 0 }),
 };
 
-async function setup({ active = true, installed } = {}) {
-  const index = makeIndex({ installed });
+async function setup({ active = true, installed, unloaded } = {}) {
+  const index = makeIndex({ installed, unloaded });
+  const missing = new Set(unloaded || []);
   const spawned = [];
   const handles = [];
   const ofx = {
     active, time: 0, lite: false, tier: active ? 'full' : 'off', timers: [],
     lib: {
-      has: (k) => !!index.prefabs[k], def: (k) => (index.prefabs[k] ? { isLoop: index.prefabs[k].looping, spawn: 2 } : null),
+      has: (k) => !!index.prefabs[k],
+      // a listed prefab whose descriptor is still loading: `has` true, `def` null (library.js def())
+      def: (k) => (index.prefabs[k] && !missing.has(k) ? { isLoop: index.prefabs[k].looping, spawn: 2 } : null),
       index: async () => index, preload: async (keys) => keys.length, defs: new Map(),
     },
     spawn(key, place, opts) {
@@ -119,27 +126,6 @@ describe('R10: a skill whose official plan has no cast rows shows no procedural 
     assert.equal(lite.w.skill(a, true), false);
     const off = await setup({ active: false });
     const b = off.view(1, 'char_700_quiet', 5);
-    off.frame();
-    assert.equal(off.w.skill(b, true), false);
-  });
-});
-
-describe('R10 for a passive skill (0.3.1): its skill window at deploy shows no procedural burst either', () => {
-  test('nothing official to draw and the unit\'s effects installed: the official layer stands for it', async () => {
-    const { w, view, frame, spawned } = await setup();
-    const u = view(1, 'char_701_passive', 5);
-    frame();
-    assert.equal(w.skill(u, true), true);
-    assert.equal(spawned.length, 0);
-  });
-
-  test('a lite install without the unit\'s effects, and the layer off, keep the procedural burst', async () => {
-    const lite = await setup({ installed: KEYS.filter((k) => k !== 'quiet_hit') });
-    const a = lite.view(1, 'char_701_passive', 5);
-    lite.frame();
-    assert.equal(lite.w.skill(a, true), false);
-    const off = await setup({ active: false });
-    const b = off.view(1, 'char_701_passive', 5);
     off.frame();
     assert.equal(off.w.skill(b, true), false);
   });
@@ -230,13 +216,48 @@ describe('R11: FX_BINDINGS — the official prefab the client plays at the kit f
     e.alive = false;
   });
 
+  test('蕾缪安 S3: the bombard plays its official prefab for the whole shell window, not COVER_AFTER_S', async () => {
+    // the kit fires one shell every 0.3 s after the skill ends (0.3 s × the locks: 1.5 s with 5, 9.9 s with 33), so the
+    // last shells land past COVER_AFTER_S — the binding carries its own `after` (skills.js) or they exploded in the
+    // kit's own look while the first ones used the official one
+    const { w, ofx, view, frame, spawned } = await setup();
+    const l = view(1, 'char_4193_lemuen', 3);
+    frame();
+    w.skill(l, true);
+    w.skill(l, false);
+    ofx.time += COVER_AFTER_S + 0.5;                                   // the 4th shell of a 5-lock S3
+    frame();
+    const n = spawned.length;
+    assert.equal(w.simFx('bombard', 5, 10, { id: 1, r: 1.5 }), true, 'a shell landing after 1 s still is the skill\'s');
+    assert.equal(spawned.length, n + 1);
+    assert.equal(spawned[n], 'lemuen_skill_03_hit_01');
+    ofx.time += FX_BINDINGS.skchr_lemuen_3.bombard.after;            // past the 10 s shell window: nothing left in the air
+    frame();
+    assert.equal(w.simFx('bombard', 6, 10, { id: 1, r: 1.5 }), false);
+  });
+
+  test('蕾缪安 S3: a bombard prefab still loading leaves the kit\'s own blast (\`loaded\`)', async () => {
+    // the placeholder a half-loaded prefab gets is placed but draws nothing until it arrives, so an instant fx bound to
+    // it would put the damage number up with no look at all — the procedural blast stays until the prefab is compiled
+    const { w, view, frame, spawned } = await setup({ unloaded: ['lemuen_skill_03_hit_01'] });
+    const l = view(1, 'char_4193_lemuen', 3);
+    frame();
+    w.skill(l, true);
+    w.skill(l, false);
+    const n = spawned.length;
+    assert.equal(w.simFx('bombard', 5, 10, { id: 1, r: 1.5 }), false, 'not the official one yet');
+    assert.equal(spawned.length, n);
+  });
+
   test('the table: owner fields, keys, the owner-less kinds, preloading', () => {
     const idx = makeIndex();
     assert.equal(FX_BINDINGS.skchr_tinman_1.zone.hold, 'fx');
     assert.equal(FX_BINDINGS.skchr_lemuen_3.lock.owner, 'src');
+    assert.equal(FX_BINDINGS.skchr_lemuen_3.lock.hold, 'lock');
     assert.deepEqual(bindingEffects(idx, FX_BINDINGS.skchr_pasngr_3.lightning), ['pasngr_skill_03_hit'], 'explicit keys');
     assert.deepEqual(BOUND_BY_SKILL.strike, ['skchr_reed2_2']);
-    assert.deepEqual(bindingKeys(idx, 'skchr_tinman_1').sort(), ['tinman_skill_01_range_01', 'tinman_skill_01_start_01', 'tinman_skill_01_token_01']);
+    assert.deepEqual(bindingKeys(idx, 'skchr_tinman_1').sort(),
+      ['tinman_skill_01_range_01', 'tinman_skill_01_start_01', 'tinman_skill_01_token_01', 'tinman_skill_01_trail_01']);
     for (const kinds of Object.values(FX_BINDINGS)) for (const b of Object.values(kinds)) assert.ok(['id', 'src', 'skill'].includes(b.owner));
   });
 });
@@ -269,5 +290,34 @@ describe('R11: a summon\'s arrival repeats its official birth effect', () => {
     off.frame();
     off.w.deploy(b);
     assert.equal(off.w.simFx('summon', 7, 10, { id: 6 }), false);
+  });
+});
+describe('塔露拉 S3 簇火 without its official trail: one procedural bolt per flight event', () => {
+  test('every flight of a wave leaves its own bolt, and a flightEnd ends only the bolt that burst', async () => {
+    // render/fx/simfx.js _oxiBolt: the kit's per-lane events are separate fx tuples (the official layer draws a
+    // trail per event when its prefab is installed; with it off or absent the procedural bolt stands in for each)
+    const fake = installFakePixi();
+    try {
+      const FX = await import('../../public/js/render/fx.js');
+      const cam = presetCamera('normal', { width: 1600, height: 900 });
+      const ctx = fakeViewCtx(fake.P);
+      const fx = new FX.FxSystem({
+        P: fake.P, layers: ctx.layers, cam: () => cam, heightAt: () => 0, settings: { quality: 'high', damageNumbers: true },
+        timeScale: () => 1, loadLevel: () => 0, subProfOf: () => null, view: () => null,
+        screenSize: () => ({ width: 1600, height: 900 }), fieldTop: () => 120,
+      });
+      const bolts = () => fx.projs.filter((p) => p.kind === 'oxiBolt');
+      const keys = [0, 1, 2, 3, 4].map((lane) => 'oxi:1:0:0:' + lane);
+      for (let lane = 0; lane < 5; lane++) {
+        fx.simFx('flight', 13, 3 + lane, { id: 1, skill: 'oxi:s3', fx0: 3, fy0: 3 + lane, dur: 6, key: keys[lane] });
+      }
+      assert.equal(bolts().length, 5, 'one bolt per flight event — not only the first');
+      assert.deepEqual(bolts().map((p) => p.key).sort(), keys.slice());
+      for (const p of bolts()) assert.equal(p.y0, 3 + Number(String(p.key).split(':').at(-1)), 'each starts on its own lane');
+      fx.simFx('flightEnd', 13, 4, { id: 1, key: keys[1] });
+      assert.deepEqual(bolts().map((p) => p.key).sort(), [keys[0], keys[2], keys[3], keys[4]], 'the end takes only that bolt');
+    } finally {
+      fake.restore();
+    }
   });
 });

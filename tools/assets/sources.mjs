@@ -62,6 +62,7 @@ export const RAW = Object.freeze({
   arkModels: 'https://raw.githubusercontent.com/isHarryh/Ark-Models/main/',
   aa2: 'https://raw.githubusercontent.com/ArknightsAssets/ArknightsAssets2/cn/assets/dyn/',
   aa2voice: 'https://raw.githubusercontent.com/ArknightsAssets/ArknightsAssets2/voice/assets/dyn/audio/sound_beta_2/',
+  prtsVoice: 'https://torappu.prts.wiki/assets/audio/',
   fonts: 'https://raw.githubusercontent.com/TimWangZi/The-font-of-Arknights/master/font/',
   gamedata: 'https://raw.githubusercontent.com/Kengxxiao/ArknightsGameData/master/zh_CN/gamedata/',
 });

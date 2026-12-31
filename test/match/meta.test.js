@@ -34,6 +34,73 @@ test('built-ins register consume-on-equip items by buff key; createRegistry = bu
   assert.ok(full.has('item:chess_item_1_03_e'));
 });
 
+test('global index preserves replacement order, snapshots and unregister/re-register semantics', () => {
+  const reg = new MetaRegistry();
+  const a = { onBuy() {} }, b = { onPrice() {} }, replacement = { onRefresh() {} };
+  reg.global('a', a).band('unrelated', {}).global('b', b);
+  const snapshot = reg.globals();
+  reg.global('a', replacement);
+  assert.deepEqual(reg.globals(), [['global:a', replacement], ['global:b', b]]);
+  assert.deepEqual(snapshot, [['global:a', a], ['global:b', b]]);
+  snapshot[0][0] = 'modified';
+  snapshot.pop();
+  assert.equal(reg.globals().length, 2);
+  assert.equal(reg.unregister('global:a'), true);
+  assert.equal(reg.unregister('global:a'), false);
+  reg.global('a', a);
+  assert.deepEqual(reg.globals(), [['global:b', b], ['global:a', a]]);
+  // A dispatch must no longer walk the full registry to find three global entries.
+  reg._h[Symbol.iterator] = () => { throw new Error('full registry scan'); };
+  assert.deepEqual(reg.globals(), [['global:b', b], ['global:a', a]]);
+});
+
+test('registry: handler(kind, id) indexes by prefix, hasHook answers per kind and follows changes', () => {
+  const reg = new MetaRegistry();
+  const price = { onPrice() {} }, plain = { onSold() {} }, replacement = { onPrice() {}, onBuy() {} };
+  reg.bond('visiShip', price).bond('otherShip', plain);
+  assert.equal(reg.handler('bond', 'visiShip'), price);
+  assert.equal(reg.handler('bond', 'otherShip'), plain);
+  assert.equal(reg.handler('bond', 'missing'), null);
+  assert.equal(reg.handler('item', 'visiShip'), null, 'kinds do not leak into each other');
+  assert.equal(reg.get('bond:visiShip'), price, 'the indexed answer equals get(key)');
+
+  // hasHook: only the kinds that implement the hook; a garrison's bare run counts for every hook (dispatch falls back to it)
+  assert.equal(reg.hasHook('bond', 'onPrice'), true);
+  assert.equal(reg.hasHook('bond', 'onSold'), true);
+  assert.equal(reg.hasHook('bond', 'onRefresh'), false);
+  assert.equal(reg.hasHook('band', 'onPrice'), false);
+  reg.garrison('SERVER_PRICE', { run() {} });
+  assert.equal(reg.hasHook('garrison', 'onPrice'), true);
+  assert.equal(reg.hasHook('garrison', 'onMerge'), true);
+
+  // a replacement is reflected at once; unregister drops the key and its index entry
+  // any function member is a hook to _call, including a name outside HOOKS and a method on a handler's prototype
+  class ProtoHandler { onTraitDeploy() {} }
+  reg.effect('custom', { onCustom() {} });
+  reg.bond('protoShip', new ProtoHandler());
+  assert.equal(reg.hasHook('effect', 'onCustom'), true);
+  assert.equal(reg.hasHook('bond', 'onTraitDeploy'), true);
+  assert.equal(reg.hasHook('bond', 'run'), false, 'run is not a hook (only a garrison fallback)');
+
+  reg.bond('visiShip', replacement);
+  assert.equal(reg.handler('bond', 'visiShip'), replacement);
+  assert.equal(reg.hasHook('bond', 'onBuy'), true);
+  reg.unregister('bond:visiShip');
+  assert.equal(reg.handler('bond', 'visiShip'), null);
+  assert.equal(reg.has('bond:visiShip'), false);
+  assert.equal(reg.hasHook('bond', 'onBuy'), false);
+  assert.equal(reg.hasHook('bond', 'onSold'), true, 'otherShip still implements onSold');
+
+  // globalPairs is the dispatcher's read-only view; globals() still hands out a copy
+  reg.global('g', replacement);
+  const pairs = reg.globalPairs();
+  assert.deepEqual(pairs, [['global:g', replacement]]);
+  assert.notEqual(reg.globals(), pairs);
+  reg.global('h', price);
+  assert.equal(pairs.length, 1, 'registering replaces the list instead of mutating the one a caller holds');
+  assert.equal(reg.globals().length, 2);
+});
+
 function metaMatch(reg, o = {}) {
   const h = makeMatch({ mode: 'solo', seed: o.seed ?? 70, registry: reg, fake: true, ...o }).start();
   h.toPrep(1);

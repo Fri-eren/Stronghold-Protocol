@@ -1,0 +1,57 @@
+{
+  "phase": "normal",
+  "scenes": [
+    {
+      "scene": "act3autochess_m01_sub_01",
+      "chunks": 12,
+      "materials": 7
+    },
+    {
+      "scene": "act3autochess_m02_sub_01",
+      "chunks": 12,
+      "materials": 7
+    },
+    {
+      "scene": "act3autochess_m03_sub_01",
+      "chunks": 12,
+      "materials": 7
+    },
+    {
+      "scene": "act3autochess_m04_sub_01",
+      "chunks": 12,
+      "materials": 7
+    },
+    {
+      "scene": "act3autochess_m05_sub_01",
+      "chunks": 10,
+      "materials": 5
+    },
+    {
+      "scene": "act3autochess_m06_sub_01",
+      "chunks": 12,
+      "materials": 7
+    },
+    {
+      "scene": "act3autochess_m09_sub_01",
+      "chunks": 8,
+      "materials": 4
+    },
+    {
+      "scene": "act3autochess_m10_sub_01",
+      "chunks": 8,
+      "materials": 4
+    },
+    {
+      "scene": "act3autochess_m11_sub_01",
+      "chunks": 8,
+      "materials": 4
+    },
+    {
+      "scene": "act3autochess_m12_sub_01",
+      "chunks": 9,
+      "materials": 5
+    }
+  ],
+  "errors": [],
+  "failedRequests": []
+}

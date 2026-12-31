@@ -1,0 +1,11 @@
+/* global document, window -- Used inside Puppeteer page callbacks. */
+import assert from 'node:assert/strict';import puppeteer from 'puppeteer-core';
+const browser=await puppeteer.launch({executablePath:process.env.BOSS_CHECK_BROWSER,headless:true,args:['--no-sandbox','--enable-webgl','--use-angle=swiftshader','--enable-unsafe-swiftshader']});
+try{const page=await browser.newPage(),errors=[];page.on('pageerror',e=>errors.push(e.message));await page.setViewport({width:1500,height:900});await page.goto('http://127.0.0.1:3000/',{waitUntil:'domcontentloaded'});
+await page.evaluate(async()=>{document.body.innerHTML='<div id="field" style="width:1500px;height:900px"></div>';const stages=await(await fetch('/data/versions/act3autochess-v3_1/stages.json')).json();const{createFieldView}=await import('/js/render/app.js');window.mapStages=stages;window.mapView=await createFieldView(document.querySelector('#field'),{board:'3d',data:{stages},settings:{quality:'low',officialFx:'off'}});window.mapView.setStage(stages.act3autochess_m05);window.mapView.setPrep({board:[],hand:[],temp:[]},{editable:true});window.mapView.setCamera('bossPrep',{instant:true});});
+await page.waitForFunction(()=>window.mapView.debug.board3d?.stage?.mapVariant==='boss'&&window.mapView.debug.board3d?.official,{timeout:45000});
+const boss=await page.evaluate(()=>({variant:window.mapView.debug.board3d.stage.mapVariant,scene:window.mapView.debug.board3d.stage.sceneId,key:window.mapView.debug.board3d.official.key}));assert.equal(boss.scene,'act3autochess_m05_sub_03');
+await page.screenshot({path:'docs/research/third-boss-field-fixed.png'});
+await page.evaluate(()=>window.mapView.setCamera('prep',{instant:true}));await page.waitForFunction(()=>window.mapView.debug.board3d.stage.sceneId==='act3autochess_m05_sub_01');
+await page.evaluate(()=>window.mapView.setCamera('bossPrep',{instant:true,side:'R'}));await page.waitForFunction(()=>window.mapView.debug.board3d.stage.sceneId==='act3autochess_m05_sub_03');
+assert.deepEqual(errors,[]);console.log(JSON.stringify({passed:true,boss,transitions:['normal to boss prep','boss prep to normal','normal to right boss prep'],errors}));await page.evaluate(()=>window.mapView.destroy());}finally{await browser.close();}

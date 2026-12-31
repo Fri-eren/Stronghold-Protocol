@@ -1,0 +1,121 @@
+/* 乌萨斯齐心团 —— 顶栏中央（group_hud 场景） */
+.u-hudc {
+  position: relative;
+  display: block;
+  pointer-events: none;
+  filter: drop-shadow(0 6px 14px rgba(0, 0, 0, .65));
+}
+.u-hudc .u-text.u-hudc__num {
+  font-size: 19px;
+  letter-spacing: .02em;
+}
+/* 回合数：prefab 的 round/text_num 是 fontSize 16（设计像素），场景再按 1.35 倍缩放。
+   旧值 21px 是"1:1 渲染"时代的补偿，会把数字顶到格子外面。 */
+.u-hudc [data-path$="round/text_num"] {
+  font-size: 16px;
+  /* 官方 1922×1080 截图取样：底格是浅薄荷色（#a4c5ba / #bdd9d3），数字笔画是近黑 #1c1c1c。
+     旧值金黄 #ffd451 是凭印象写的，和官方相反。 */
+  color: #1c1c1c;
+  text-shadow: none;
+}
+/* 生命值：prefab fontSize 21；官方截图取样的字色是中性的 #e6e6e6（不是米白）。 */
+.u-hudc [data-path$="root_hp/text_hp"] {
+  font-size: 21px;
+  color: #e6e6e6;
+  text-shadow: 0 0 10px rgba(242, 194, 0, .35), 0 2px 0 #000;
+}
+/* 击杀 n/m：金色数字 */
+.u-hudc [data-path$="num_layout/text_current"] {
+  font-size: 20px;
+  color: #ffd451;
+}
+.u-hudc [data-path$="num_layout/text_total"] {
+  font-size: 16px;
+  color: #b9b3a6;
+}
+.u-hudc [data-path$="num_layout/text_splitter"] {
+  font-size: 16px;
+  color: #8d8577;
+  padding: 0 2px;
+}
+
+/* 入场：整条轻微下压回弹（官方 group_hud 之外的补充，只在切组时播） */
+.u-hudc.u-hudc--enter { animation: u-hudc-settle 520ms cubic-bezier(.2, .9, .2, 1) both; }
+@keyframes u-hudc-settle {
+  0%   { transform: translateY(-6px); opacity: .72; }
+  60%  { transform: translateY(1px); opacity: 1; }
+  100% { transform: none; opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .u-hudc.u-hudc--enter { animation: none; }
+}
+
+/* 可选背板：顶栏底下垫一层钢板 + 底部危险边，让 HUD 在杂乱背景上也读得清 */
+.u-hudc.u-hudc--plate::before {
+  content: "";
+  position: absolute;
+  left: -10%;
+  right: -10%;
+  top: -46%;
+  bottom: -46%;
+  z-index: -1;
+  background:
+    linear-gradient(180deg, rgba(28, 31, 35, .94), rgba(12, 14, 16, .72) 62%, rgba(10, 11, 13, .0)),
+    repeating-linear-gradient(45deg, rgba(242, 194, 0, .10) 0 6px, transparent 6px 14px);
+  border-top: 1px solid rgba(242, 194, 0, .32);
+  clip-path: polygon(2% 0, 98% 0, 100% 100%, 0 100%);
+  filter: blur(.2px);
+}
+.u-hudc.u-hudc--plate::after {
+  content: "";
+  position: absolute;
+  left: 4%;
+  right: 4%;
+  bottom: -40%;
+  height: 2px;
+  background: repeating-linear-gradient(90deg, #f2c200 0 10px, transparent 10px 18px);
+  opacity: .55;
+}
+
+/* 领袖血条：hp_slider 的底图 hp_bar 是 9 切片轨道，Fill Area 在 prefab 里是 0 宽；
+   客户端运行时按当前 hp/max 补这一层。 */
+.u-hudc [data-path$="group_boss/group_normal/root_hp/hp_slider"] { overflow: hidden; }
+.u-boss-hp__fills {
+  position: absolute;
+  left: 0;
+  top: 50%;
+  width: 100%;
+  height: 58%;
+  transform: translateY(-50%);
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  pointer-events: none;
+  z-index: 1;
+}
+.u-boss-hp__fill {
+  display: block;
+  flex: 1 1 0;
+  min-height: 1px;
+  width: 0;
+  background: linear-gradient(90deg, #ff8f3a, #e63b25 72%, #ffcf6a);
+  box-shadow: 0 0 6px rgba(255, 90, 40, .65), inset 0 0 3px rgba(255, 240, 210, .55);
+  transition: width .18s linear;
+}
+@media (prefers-reduced-motion: reduce) { .u-boss-hp__fill { transition: none; } }
+
+/* 领袖 hp/max 可能到四位数，root_num 的 35 宽文字槽按 16px 收一点，避免压住 回合/血条 */
+.u-hudc [data-path$="group_boss/group_normal/root_num/num_layout"] .u-text {
+  font-size: 16px;
+  letter-spacing: 0;
+}
+
+/* 领袖组的 root_num / root_hp 在 prefab 里贴着屏幕中线左侧；官方顶栏把它们放在 回合 与 25 之间，
+   右移 52 设计像素，避免四位数血量压住 回合 底格。 */
+.u-hudc [data-path$="group_mid_screen/group_boss/group_normal"] { translate: 52px 0 !important; margin-left: 52px; }
+
+/* 首次挂载的轻量入场（不依赖 trans_rest 的整段 clip：整段 clip 在 animate:false 的宿主里
+   会把组内透明度带偏，之前整套顶栏会消失）。 */
+.u-hudc { animation: u-hudc-settle 520ms cubic-bezier(.2, .9, .2, 1) both; }
+@media (prefers-reduced-motion: reduce) { .u-hudc { animation: none; } }

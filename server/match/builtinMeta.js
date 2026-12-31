@@ -55,7 +55,7 @@ function rollSameBond(ctx, bonds, maxTier, exclude = null) {
 }
 
 /** 信标: the living teammate (not the caller) with the most members of `bonds` ("相应盟约人数最多"), ties at random; null without one. */
-function mostBondMate(ctx, bonds) {
+function mostBondMate(ctx, bonds, minCount = 0) {
   const mates = ctx.teammates();
   if (!mates.length) return null;
   let best = -1;
@@ -64,10 +64,86 @@ function mostBondMate(ctx, bonds) {
     const score = bonds.reduce((s, b) => s + t.bondCount(b), 0);
     if (score > best) { best = score; pick = [t]; } else if (score === best) pick.push(t);
   }
-  return ctx.rng.pick(pick) || null;
+  return best >= minCount ? ctx.rng.pick(pick) || null : null;
 }
 
 const ITEM_HANDLERS = {
+  use_equip_reward_same_tier: {
+    onEquip(ctx, ev) {
+      const base = ctx.gd.baseIdOf(ev.target.id);
+      const owned = [...ctx.board(), ...ctx.hand(), ...ctx.temp()].filter(p => p?.kind === 'chess' && !p.golden && ctx.gd.baseIdOf(p.id) === base).length;
+      const id = owned >= 2 ? base : ctx.rollChess({ tier: ctx.gd.tierOf(ev.target.id), ignoreCounts: true });
+      if (!id || !ctx.grantChess(id, { requirePool: false })) toastNothing(ctx, ev);
+    },
+  },
+  // 第三期的简易通讯机 ("装备时销毁，随机获得1名拥有该干员第一盟约的干员"): its buff key differs from the older seasons'
+  // use_equip_reward_char_chess_with_same_bond, and this handler capped at tier 6 instead of the shop level — a shop
+  // level 2 player was offered tier-6 operators (user report 2026-11-19). The rule the owner settled the same day:
+  //   * 自选 (甄选干员, isDiy) and the shop's own operators count against 「不高于当前调度中心等级」;
+  //   * the hidden operators a band / strategy grants — 暴躁铁皮 (emptyShip) and Pith's 调和 盟约·辅助干员 (maniShip) —
+  //     are obtainable whatever the shop level: they are in no pool, so they are added to the roll as extra candidates
+  //     (rollChess extraIds) and skip the cap.
+  // [ASSUMED] the official text names no tier rule; this is the project's reading of 「隐藏干员不计入」 (owner 2026-11-19).
+  equip_destory_first_bond_char: {
+    onEquip(ctx, ev) {
+      const bond = ctx.pieceBonds(ev.target.uid)[0];
+      const cap = Math.max(1, ctx.shopLevel());
+      const hidden = (c) => c.visible === false || c.isHidden === true;
+      const eligible = (id) => {
+        const c = ctx.gd.chess(id);
+        if (!c || !Array.isArray(c.bonds) || !c.bonds.includes(bond)) return false;
+        if (c.isDiy === true) return !(Number.isInteger(c.tier) && c.tier > cap);   // 自选: the level rule applies
+        if (hidden(c)) return true;                                                 // 盟约/策略给的隐藏干员: no cap
+        return !(Number.isInteger(c.tier) && c.tier > cap);
+      };
+      // hidden operators of the bond that no pool holds (the two band/strategy grants), one nominal copy each
+      const extraIds = Object.values(ctx.gd.raw.chess || {})
+        .filter((c) => c && c.isGolden !== true && c.isDiy !== true && hidden(c)
+          && Array.isArray(c.bonds) && c.bonds.includes(bond))
+        .map((c) => c.chessId);
+      for (let k = 0; k < int(paramsOf(ctx, ev.item).count, 1); k++) {
+        const id = ctx.rollChess({ maxTier: 6, filter: eligible, extraIds });
+        if (id) ctx.grantChess(id); else toastNothing(ctx, ev);
+      }
+    },
+  },
+  use_equip_spe_goods_first_bond: {
+    onEquip(ctx, ev) {
+      const bond = ctx.pieceBonds(ev.target.uid)[0], ids = [];
+      for (let k = 0; k < int(paramsOf(ctx, ev.item).option_count, 3); k++) {
+        const id = rollSameBond(ctx, [bond], ctx.shopLevel(), ids);
+        if (id) ids.push(id);
+      }
+      if (ids.length) ctx.offerChess(ids, { source: 'item' }); else toastNothing(ctx, ev);
+    },
+  },
+  prep_end_act_bond: {
+    onPrepEnd(ctx) {
+      const { piece, holder } = ctx.source;
+      if (!holder) return;
+      for (const id of ctx.pieceBonds(holder.uid)) ctx.addLayers(id, int(paramsOf(ctx, piece).count), { requireActive: true, reason: 'item' });
+    },
+  },
+  equip_destory_gain_coin: {
+    onEquip(ctx, ev) {
+      const p = paramsOf(ctx, ev.item);
+      ctx.addFunds(int(p.value) + Math.max(0, ctx.round - ev.item.boughtRound) * int(p.delta), 'item');
+    },
+  },
+  use_equip_spe_goods_equip: {
+    onEquip(ctx, ev) {
+      const p = paramsOf(ctx, ev.item);
+      const ids = Object.values(ctx.data.items).filter(i => !i.isGolden && !i.shopExcluded && !i.hideInShop && i.tier <= ctx.shopLevel()).map(i => i.id);
+      if (!ids.length) { ev.error = 'BAD_TARGET'; return; }
+      ctx.offerItems(ctx.rng.shuffle(ids).slice(0, int(p.option_count, 3)), { source: 'item' });
+    },
+  },
+  equip_use_main_bond: {
+    onEquip(ctx, ev) { ctx.refreshMainBondShop(ctx.pieceBonds(ev.target.uid)[0]); },
+  },
+  equip_destory_skill_pool: {
+    onEquip(ctx, ev) { if (!ctx.offerCommandReplacement(ev.golden ? 6 : 3)) ev.error = 'BAD_TARGET'; },
+  },
   equip_destory_gain_random_coin: {
     onEquip(ctx, ev) {
       const p = paramsOf(ctx, ev.item);
@@ -213,6 +289,40 @@ const ITEM_HANDLERS = {
       }
     },
   },
+  sell_char_count_gain_equip_owner_original: {
+    onSold(ctx) {
+      const { piece, holder } = ctx.source;
+      if (!piece || !holder) return;
+      const need = Math.max(1, int(paramsOf(ctx, piece).count, 8));
+      const key = `pack:${piece.uid}`;
+      if (ctx.incCounter(key) >= need) {
+        ctx.setCounter(key, 0);
+        ctx.grantChess(ctx.gd.baseIdOf(holder.id));
+      }
+    },
+  },
+  use_equip_give_char_to_player_most_bond: {
+    onEquip(ctx, ev) {
+      const target = ctx.piece(ev.target.uid);
+      if (!target) return;
+      if (ctx.chessRecord(target.id)?.diyFor) { ev.error = 'BAD_TARGET'; return; }
+      const bonds = ctx.pieceBonds(target.uid);
+      const to = mostBondMate(ctx, bonds, 1);
+      ctx.destroyPiece(target.uid);
+      if (to) ctx.addEffect({ id: `gift:${ev.item.uid}`, key: 'effect:builtin_gift', hidden: true, battle: false, params: { toPlayerId: to.playerId, chessId: target.id, bonds } });
+      else ctx.grantChess(target.id);
+    },
+  },
+  use_equip_add_goods_rule_with_refresh_shop: {
+    onEquip(ctx, ev) {
+      const bonds = ctx.pieceBonds(ev.target.uid);
+      // [ASSUMED] Special refresh replaces every slot, including frozen equipment slots; it is not a manual refresh.
+      for (let i = 0; i < ctx.shopSlots().length; i++) {
+        const id = rollSameBond(ctx, bonds, ctx.shopLevel());
+        ctx.setShopSlot(i, id ? { kind: 'chess', id } : null);
+      }
+    },
+  },
   // 突变细胞 "战斗结束后，装备者替换为高一阶的随机干员": PRTS 卫戍协议：盟约 下半/PRTS盟约记录 备注 "生效时，原干员销毁，获得
   // 一名高一阶的随机初始干员（最高六阶）" — the carrier (deployed or on the bench) is destroyed and a random NORMAL operator
   // one tier higher (at most 6; an elite carrier too) is gained like any gained operator: into the 整备区 (overflow temp),
@@ -311,6 +421,16 @@ const EFFECT_HANDLERS = {
   },
 };
 
+// The season-three native table renamed these runes without changing their
+// settlement. Keep its original keys in generated data and bind them here.
+for (const [native, legacy] of Object.entries({
+  use_equip_bond_layer: 'use_equip_reward_char_chess_bond_layer',
+  use_equip_take_shop: 'use_equip_reward_random_char_chess_in_shop',
+  use_equip_next_gold: 'use_equip_gain_coin_when_next_round_start',
+  equip_use_deploy: 'equip_destory_deployment_cnt_change',
+  equip_tier_recr_gift: 'use_equip_recruit_new_char_and_give_char_to_player_most_bond',
+})) ITEM_HANDLERS[native] = ITEM_HANDLERS[legacy];
+
 /**
  * Register the built-ins on a registry. Item keys are resolved from the loaded data by buff key.
  * @param {import('./effectsMeta.js').MetaRegistry} reg
@@ -330,6 +450,9 @@ export function registerBuiltins(reg, data = null) {
     for (const sib of [items[`${key}_a`], items[`${key}_b`], items[key]]) {
       if (sib && Array.isArray(sib.buffs)) for (const b of sib.buffs) if (b && typeof b.key === 'string') buffKeys.add(b.key);
     }
+    // The process-wide registry may have loaded this family from an older season (博士投影).
+    // Route the third-season dice by its actual buff key even when the item IDs are shared.
+    if (key === 'chess_item_5_06_e') buffKeys.add('equip_destory_skill_pool');
     const handlers = [...buffKeys].map((k) => ITEM_HANDLERS[k]).filter(Boolean);
     if (!handlers.length) continue;
     done.add(key);

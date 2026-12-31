@@ -51,9 +51,16 @@ test('a single click while already watching that teammate does not open the view
   assert.equal(teammateFieldShown(null, mate), false);
 });
 
-test('the panel wires both guards and keeps 「前往查看」', () => {
-  assert.ok(SRC.includes('onDblClick=${(e) => dblClick(e, p, self)}'));
-  assert.ok(SRC.includes('prepDblClickWatches('));
-  assert.ok(SRC.includes('teammateClickWatches('));
-  assert.ok(SRC.includes("${t('前往查看')}"));
+test('the helpers stay exported; the overview panel wires the field-shown guard and a watch label', () => {
+  // 本分支把队伍面板拆成 teamPanel.js（纯 helper）和 teamOverview.js（展开式概览：点队友头像先展开、再前往观战）：
+  // 双击入口不再接线（public/js 里已没有 onDblClick），两个 helper 仍导出并由上面几个用例覆盖。
+  assert.ok(SRC.includes('export function prepDblClickWatches('));
+  assert.ok(SRC.includes('export function teammateClickWatches('));
+  const overview = readFileSync(path.join(ROOT, 'public/js/ui/teamOverview.js'), 'utf8');
+  // 概览优先用观战玩家 ID 判断，再用战场 ID 兼容已有的观战状态。
+  assert.ok(overview.includes('watchPlayerId ? p.playerId === watchPlayerId : teammateFieldShown(watching, p)'));
+  assert.ok(overview.includes('if (!isWatched(p)) onWatch(p);'));
+  // 「前往查看」在本分支换成概览行的「前往观战」；「前往查看」只留在观战提示文案里（combatHud.js）。
+  assert.ok(overview.includes("${t('前往观战')}"));
+  assert.ok(readFileSync(path.join(ROOT, 'public/js/ui/combatHud.js'), 'utf8').includes('可点击左侧成员头像前往查看'));
 });

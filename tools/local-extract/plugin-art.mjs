@@ -5,11 +5,13 @@ import { fileURLToPath } from 'node:url';
 import { installedArtReferences } from '../../server/plugins/artReferences.js';
 import { parseSkel } from '../assets/skel.mjs';
 import { resolveRoles } from '../assets/anim-roles.mjs';
+import { atlasInfo } from '../assets/atlas.mjs';
 
 const [mode, arg] = process.argv.slice(2);
 if (mode === '--spine') {
   const sk = parseSkel(fs.readFileSync(arg));
-  process.stdout.write(JSON.stringify({ pma: true,
+  const atlas = atlasInfo(fs.readFileSync(arg.replace(/\.skel$/, '.atlas'), 'utf8'));
+  process.stdout.write(JSON.stringify({ pma: atlas.hasPma,
     anims: resolveRoles(sk.animations, { skillIndices: [0, 1, 2], durations: sk.durations }),
     animations: sk.durations, events: sk.events, hits: sk.hits, bounds: sk.bounds }));
 } else {

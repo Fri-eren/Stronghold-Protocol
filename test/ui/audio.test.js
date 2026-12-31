@@ -22,6 +22,56 @@ const asked = (urls, raw) => urls.includes(mediaUrl(raw)) || urls.includes(raw);
 /** 这个 manifest 地址被请求了几次。 */
 const askedCount = (urls, raw) => urls.filter((u) => u === mediaUrl(raw) || u === raw).length;
 
+test('Ursus announcements use the active theme and the shared voice channel', (t) => {
+  let theme = 'ac_n_initial';
+  const previous = Object.getOwnPropertyDescriptor(globalThis, 'document');
+  Object.defineProperty(globalThis, 'document', {
+    configurable: true, value: { documentElement: { getAttribute: () => theme } },
+  });
+  t.after(() => {
+    if (previous) Object.defineProperty(globalThis, 'document', previous);
+    else delete globalThis.document;
+  });
+  const voice = Object.fromEntries(['001', '002', '010', '012', '013', '014', '021'].map(id => [`CN_${id}`, `/theme/CN_${id}.wav`]));
+  let roll = 0, now = 1000;
+  const manager = new AudioManager({ random: () => roll, now: () => now, win: { __spUI: { manifest: { profiles: { ursus: { voice } } } } } });
+  manager.ctx = {};
+  manager.voiceGain = {};
+  const played = t.mock.method(manager, '_playVoice', () => {});
+  assert.equal(manager.ursusVoice('start'), false);
+  theme = 'ac_n_iron';
+  manager.volumes.muted = true;
+  assert.equal(manager.ursusVoice('start'), false);
+  manager.volumes.muted = false;
+  manager.volumes.voice = 0;
+  assert.equal(manager.ursusVoice('start'), false);
+  manager.volumes.voice = 0.8;
+  assert.equal(manager.ursusVoice('hiddenRound'), false);
+  assert.equal(manager.ursusVoice('start'), true);
+  const token = manager.voiceToken;
+  manager.setFieldUnits([]);
+  assert.equal(manager.voiceToken, token, 'the new field keeps its announcement');
+  assert.equal(manager.ursusVoice('freeze'), false, 'a shop line waits even when the current line is still decoding');
+  manager.voiceGate.release();
+  assert.equal(manager.ursusVoice('start'), true);
+  manager.voiceGate.release();
+  roll = 0.25;
+  assert.equal(manager.ursusVoice('buyLow'), false, 'the same roll exceeds the low-tier probability');
+  assert.equal(manager.ursusVoice('buyHigh'), true);
+  assert.equal(manager.ursusVoice('sameOperator'), true, 'a repeat purchase has priority over a high-tier purchase');
+  assert.equal(manager.ursusVoice('upgrade'), true, 'a shop upgrade has priority over a purchase');
+  manager.voiceGate.release();
+  assert.equal(manager.ursusVoice('buyHigh'), false, 'the high-tier trigger remains on cooldown');
+  now += 10000;
+  assert.equal(manager.ursusVoice('buyHigh'), true);
+  roll = 0;
+  manager.voiceGate.release();
+  assert.equal(manager.ursusVoice('buyLow'), true);
+  assert.deepEqual(played.mock.calls.map(call => call.arguments[0]), [
+    voice.CN_001, voice.CN_002, voice.CN_013, voice.CN_010, voice.CN_014, voice.CN_013, voice.CN_012,
+  ]);
+});
+
 describe('bgm selection', () => {
   test('route and phase → key', () => {
     assert.equal(bgmKeyFor('title', null), 'lobby');
@@ -370,7 +420,10 @@ describe('operator battle voice', () => {
       // the settings store hands the choice over (installAudio and ui/settings.js)
       const settings = readFileSync(path.join(ROOT, 'public/js/ui/settings.js'), 'utf8');
       assert.match(settings, /audio\.setVoiceLang\(s\.voiceLang, s\.voiceOverrides\)/);
-      assert.match(settings, /t\('语音语言'\)/);
+      // 语音语言 的选择器搬到了 ui/languageSettings.js（界面语言与干员配音放在同一处）
+      const languageSettings = readFileSync(path.join(ROOT, 'public/js/ui/languageSettings.js'), 'utf8');
+      assert.match(languageSettings, /t\('干员配音'\)/);
+      assert.match(languageSettings, /setVoiceLanguage\(e\.currentTarget\.value\)/);
       assert.match(settings, /audio\.setVoiceNative\(s\.voiceNative\)/);
     } finally {
       globalThis.fetch = origFetch;
@@ -380,8 +433,10 @@ describe('operator battle voice', () => {
   test('English, Korean and the own-language dub use the same fallback as 日本語; 试听 skips the gate', async () => {
     assert.deepEqual(VOICE_TREES, { jp: 'voiceJp', en: 'voiceEn', kr: 'voiceKr', native: 'voiceNative' });
     const id = 'char_102_texas';
+    const collab = 'char_4217_makoto', collabSelect = '/a/voice/jp/char_4217_makoto/cn_021.mp3';
     const audioM = {
       voice: { [id]: { select: '/a/voice/cn/char_a/cn_021.mp3', place: '/a/voice/cn/char_a/cn_023.mp3' } },
+      voiceJp: { [collab]: { select: collabSelect } },
       voiceEn: { [id]: { select: '/a/voice/en/char_a/cn_021.mp3' } },
       voiceKr: { [id]: { place: '/a/voice/kr/char_a/cn_023.mp3' } },
       voiceNative: { [id]: { select: '/a/voice/native/char_a_ita/cn_021.mp3' } },
@@ -418,6 +473,9 @@ describe('operator battle voice', () => {
       assert.equal(a.voice(id, 'select'), true, '本土语言 wins over the global KR dub');
       await tick();
       assert.equal(a.voiceNode?.url, '/a/voice/native/char_a_ita/cn_021.mp3');
+      assert.equal(a.previewVoice(collab), true, 'follow-global preview works for a Japanese-only collab');
+      await tick();
+      assert.equal(a.voiceNode?.url, collabSelect);
       a.volumes.muted = true;
       assert.equal(a.previewVoice(id, 'en'), false, 'muted stays silent');
     } finally {
@@ -455,7 +513,7 @@ describe('operator battle voice', () => {
       assert.equal(a.voice('char_zz', 'place', { unitKey: 1 }), false, 'unknown operator');
       a._stopVoice(); a.voiceGate.reset();
       // the battle events drive the lines: 行动出发 (the first deploy), 部署 (the rest), 行动开始, 作战中N
-      a.setFieldUnits([{ id: 11, side: 'ally', spine: 'model_other', voice: 'char_a', kind: 'op', skillIndex: 2 }, { id: 12, side: 'ally', spine: 'char_b', kind: 'op' }]);
+      a.setFieldUnits([{ id: 11, side: 'ally', spine: 'char_a', kind: 'op', skillIndex: 2 }, { id: 12, side: 'ally', spine: 'char_b', kind: 'op' }]);
       a.handleBattleEvents([['deploy', 11]]);
       await new Promise((r) => setTimeout(r, 10));
       assert.equal(a.voiceNode?.url, '/v/a_start.mp3', 'the first operator deployed says 行动出发');
@@ -577,6 +635,54 @@ function fakeWindow() {
 }
 
 describe('AudioManager', () => {
+  test('Fever music starts once, crossfades to vocals at the current position, and restores the stage loop', async () => {
+    const fw = fakeWindow();
+    const audio = new AudioManager({ win: fw.win, now: () => 1000, getManifest: () => ({
+      audio: { bgm: { fever: { instrumental: '/mid.wav', vocal: '/full.wav' } } },
+    }) });
+    const requested = [];
+    audio._buffer = async (url) => { requested.push(url); return { duration: 25 }; };
+    const music = (vocal = false) => ['fx', 'mujicaMusic', 0, 0, { owner: 'p1', window: 8, elapsed: 0, remaining: 20, vocal }];
+    audio.handleBattleEvents([music()]);
+    assert.deepEqual(requested, [], 'locked audio does not fetch');
+    audio._unlock();
+    await Promise.resolve();
+    assert.equal(audio.stageMusicGain.gain.value, 0);
+    assert.equal(audio.feverNode.url, '/mid.wav');
+    audio.handleBattleEvents([music(), music()]);
+    audio.ctx.currentTime = 4.5;
+    audio.handleBattleEvents([music(true)]);
+    await Promise.resolve();
+    assert.deepEqual(requested, ['/mid.wav', '/full.wav']);
+    assert.equal(audio.feverNode.url, '/full.wav');
+    assert.equal(audio.feverNode.offset, 4.5);
+    audio.handleBattleEvents([['fx', 'mujicaMusicEnd', 0, 0, { owner: 'p1', window: 8 }]]);
+    assert.equal(audio.feverNode, null);
+    assert.equal(audio.stageMusicGain.gain.value, 1);
+  });
+
+  test('Fever playback does not survive a field switch during decode and stays idle while muted', async () => {
+    const fw = fakeWindow();
+    const audio = new AudioManager({ win: fw.win, now: () => 1000, getManifest: () => ({
+      audio: { bgm: { fever: { instrumental: '/mid.wav' } } },
+    }) });
+    let finish;
+    let requested = 0;
+    audio._buffer = () => { requested++; return new Promise(resolve => { finish = resolve; }); };
+    const event = ['fx', 'mujicaMusic', 0, 0, { owner: 'p1', window: 5, elapsed: 0, remaining: 20 }];
+    audio._unlock();
+    audio.setVolumes({ muted: true });
+    audio.handleBattleEvents([event]);
+    assert.equal(requested, 0);
+    audio.setVolumes({ muted: false });
+    assert.equal(requested, 1);
+    audio.setFieldUnits([]);
+    finish({ duration: 25 });
+    await Promise.resolve();
+    assert.equal(audio.feverNode, null);
+    assert.equal(audio.stageMusicGain.gain.value, 1);
+  });
+
   test('no AudioContext / no manifest: every call is a silent no-op', () => {
     const a = new AudioManager({ win: null, getManifest: () => null });
     a.install();
@@ -628,6 +734,66 @@ describe('AudioManager', () => {
       globalThis.fetch = origFetch;
     }
   });
+  test('transient audio failures share one request and retry on later use after a cooldown', async (t) => {
+    const previous = globalThis.fetch;
+    t.after(() => { globalThis.fetch = previous; });
+    let now = 0, calls = 0;
+    const url = 'https://cdn.example/assets/audio/recover.mp3?v=1234567890abcdef';
+    globalThis.fetch = async () => {
+      calls++;
+      return calls === 1 ? { ok: false, status: 503 } : { ok: true, arrayBuffer: async () => new ArrayBuffer(8) };
+    };
+    const manager = new AudioManager({ win: null, now: () => now });
+    const decoded = { duration: 1, length: 100, numberOfChannels: 1 };
+    manager.ctx = { decodeAudioData: (_bytes, success) => { success(decoded); } };
+    const first = manager._buffer(url);
+    assert.equal(manager._buffer(url), first, 'concurrent sound events share a pending fetch');
+    assert.equal(await first, null);
+    now = 4999;
+    assert.equal(await manager._buffer(url), null);
+    assert.equal(calls, 1, 'a failed resource is not requested on every sound event');
+    now = 5000;
+    assert.equal(await manager._buffer(url), decoded, 'the next use recovers once the network is available');
+    assert.equal(await manager._buffer(url), decoded);
+    assert.equal(calls, 2, 'successful bytes remain cached');
+  });
+
+  test('definite missing and undecodable audio stay suppressed instead of being polled', async (t) => {
+    const previous = globalThis.fetch;
+    t.after(() => { globalThis.fetch = previous; });
+    for (const missing of [true, false]) {
+      let now = 0, calls = 0;
+      globalThis.fetch = async () => {
+        calls++;
+        return missing ? { ok: false, status: 404 } : { ok: true, arrayBuffer: async () => new ArrayBuffer(8) };
+      };
+      const manager = new AudioManager({ win: null, now: () => now });
+      manager.ctx = { decodeAudioData: (_bytes, _success, failure) => { failure(); } };
+      const url = `https://cdn.example/assets/audio/${missing ? 'missing' : 'invalid'}.mp3`;
+      assert.equal(await manager._buffer(url), null);
+      now = 60000;
+      assert.equal(await manager._buffer(url), null);
+      assert.equal(calls, 1, 'a definite missing file or bad format does not cause background retries');
+    }
+  });
+
+  test('an evicted pending audio buffer cannot leave orphan decoded-byte accounting', async (t) => {
+    const previous = globalThis.fetch;
+    t.after(() => { globalThis.fetch = previous; });
+    globalThis.fetch = async () => ({ ok: true, arrayBuffer: async () => new ArrayBuffer(8) });
+    const manager = new AudioManager({ win: null });
+    let finish;
+    manager.ctx = { decodeAudioData: (_bytes, success) => { finish = success; } };
+    const url = 'https://cdn.example/assets/audio/pending.mp3';
+    const pending = manager._buffer(url);
+    await new Promise(resolve => setImmediate(resolve));
+    manager.buffers.delete(url); // eviction while decoding is in flight
+    finish({ duration: 1, length: 1024, numberOfChannels: 2 });
+    await pending;
+    assert.equal(manager.bufBytes.has(url), false, 'discarded entries do not consume the remaining cache budget');
+    assert.equal(manager.bufRetryAfter.has(url), false);
+  });
+
   test('BGM is not downloaded while the music is muted or at volume 0; the wanted track starts once it is audible', async () => {
     const fw = fakeWindow();
     const origFetch = globalThis.fetch;
@@ -706,22 +872,22 @@ describe('AudioManager', () => {
       console.warn = origWarn;
     }
   });
-  test('a served manifest\'s content-hashed audio URL is fetched as /media/~<hash>/…, falling back to the hashed .mp3 URL', async () => {
-    const H = '0123456789abcdef';
-    const raw = manifest.audio.bgm.prep.loop.replace(/^\/assets\//, `/assets/~${H}/`);
+  test('本仓库的 /_v/<tag>/ 版本化音频地址被换算成 /_v/<tag>/media/…，且保留发布前缀，404 时回退到原 .mp3 地址', async () => {
+    const V = '0123456789abcdef';
+    const raw = manifest.audio.bgm.prep.loop.replace(/^\/assets\//, `/_v/${V}/assets/`);
     const served = { ...manifest, audio: { ...manifest.audio, bgm: { ...manifest.audio.bgm, prep: { loop: raw } } } };
     const fw = fakeWindow();
     const urls = [];
     const origFetch = globalThis.fetch;
-    globalThis.fetch = async (u) => { urls.push(u); return u.startsWith('/media/') ? { ok: false, status: 404 } : { ok: true, arrayBuffer: async () => new ArrayBuffer(8) }; };
+    globalThis.fetch = async (u) => { urls.push(u); return u.startsWith(`/_v/${V}/media/`) ? { ok: false, status: 404 } : { ok: true, arrayBuffer: async () => new ArrayBuffer(8) }; };
     try {
       const a = new AudioManager({ win: fw.win, getManifest: () => served });
       a.install();
       fw.fire('pointerdown');
       a.playBgm('prep');
       await new Promise((r) => setTimeout(r, 20));
-      assert.deepEqual(urls, [raw.replace(/^\/assets\/(~[0-9a-f]{16})\/audio\/(.+)\.mp3$/, '/media/$1/$2'), raw]);
-      assert.match(urls[0], new RegExp(`^/media/~${H}/bgm/`));
+      assert.deepEqual(urls, [raw.replace(/^(\/_v\/[0-9a-f]{16})\/assets\/audio\/(.+)\.mp3$/, '$1/media/$2'), raw]);
+      assert.match(urls[0], new RegExp(`^/_v/${V}/media/bgm/`));
       assert.equal(a.bgm?.loopUrl, raw);
     } finally {
       globalThis.fetch = origFetch;

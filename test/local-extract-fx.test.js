@@ -18,7 +18,7 @@ import { fileURLToPath } from 'node:url';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const FX_ROOT = process.env.SP_FX_ROOT ? path.resolve(process.env.SP_FX_ROOT) : ROOT;
 const TOOL = path.join(ROOT, 'tools/local-extract');
-const PY = ['python3', 'python'].find((bin) => spawnSync(bin, ['--version']).status === 0);
+const PY = ['python3', 'python', 'python3.12'].find((bin) => spawnSync(bin, ['--version']).status === 0);
 const ENV = { ...process.env, PYTHONDONTWRITEBYTECODE: '1' };
 const readJson = (rel, root = ROOT) => { try { return JSON.parse(readFileSync(path.join(root, rel), 'utf8')); } catch { return null; } };
 const manifest = readJson('data/local-assets.json', FX_ROOT);
@@ -33,6 +33,19 @@ function py(code) {
 }
 
 describe('fx.py encodings (no UnityPy needed)', { skip: !PY && 'no python3' }, () => {
+  test('finds the Windows client shader bundle with or without its content hash', () => {
+    const out = py(`
+from pathlib import Path
+from tempfile import TemporaryDirectory
+with TemporaryDirectory() as d:
+    root = Path(d)
+    for name in ['[uc]shaders.ab', '[uc]shaders.c32628.ab', '[uc]uishaders.081927.ab', '[uc]shaders-backup.ab']:
+        (root / name).touch()
+    print(json.dumps([p.name for p in fx.root_shader_bundles(root)]))
+`);
+    assert.deepEqual(out, ['[uc]shaders.ab', '[uc]shaders.c32628.ab']);
+  });
+
   test('fx_file: URL-safe keys are their own file stem; others get the safe form + the key\'s CRC32', () => {
     const out = py(`print(json.dumps([fx.fx_file(k) for k in ['common_hit_01', 'buff_ fragile_01', 'buff_weak[limit]', 'x#1', 'x_1']]))`);
     assert.equal(out[0], 'common_hit_01');
@@ -517,6 +530,8 @@ describe('extract.py: the fx run is opt-in', { skip: !PY && 'no python3' }, () =
     assert.equal(fx.indexVersion, 3);
     assert.equal(fx.meshVersion, 2);
     assert.equal(fx.optIn, true);
+    assert.equal(fx.textureFormat, 'webp');
+    assert.deepEqual(fx.textureFormats, ['webp', 'png']);
     for (const k of ['common_hit_01', 'buff_stun', 'buff_autochess_frozen', 'inside_attack_01_trail_front', 'ifrit_skill_03_buff', 'enemy_tidmag_attack_01_hit']) {
       assert.ok(fx.sample.keys.includes(k), k);
     }
@@ -811,12 +826,17 @@ describe('extracted effects (when fx was extracted on this machine)', { skip: !f
     for (const f of Object.values(index.skins.char_1038_whitw2?.points?.SpecialPoint0 || {})) assert.equal(f.followRot, true, '荒芜拉普兰德\'s wolves turn with their bones');
   });
 
-  test('projectiles of an index written by the fixed extractor: `main` is the projectile class\'s flying effect, a chain\'s line is `link`', { skip: !Object.values(index?.projectiles || {}).some((p) => p.link) && 'an index written before the fix (the runtime reads the behaviours: flight.js projectileParts)' }, () => {
+  test('projectiles of an index written by the fixed extractor: `main` is the projectile class\'s flying effect, a chain\'s line is `link`', { skip: !Object.values(index?.projectiles || {}).some((p) => p.link) && 'an index written before the fix (the runtime reads the behaviours: flight.js projectileParts)' }, (t) => {
+    let legacy = 0;
     for (const [k, p] of Object.entries(index.projectiles)) {
       const own = (p.behaviours || []).find((b) => /Projectile$/.test(b.class) && b.fields && '_mainEffect' in b.fields);
-      if (own) assert.equal(p.main, (own.fields._mainEffect || '').toLowerCase() || null, `${k}: main`);
       const link = (p.behaviours || []).find((b) => /^(ChainLightningEffectBehaviour|HarpoonRenderer)$/.test(b.class) && b.fields?._mainEffect);
+      // --fx-add-only keeps earlier records byte-identical. A mixed index may contain old line records alongside
+      // newly extracted ones; flight.js reads their behaviours. Do not mistake those old records for new output.
+      if (p.rolesVersion !== 1 && !Object.hasOwn(p, 'link')) { legacy++; continue; }
+      if (own) assert.equal(p.main, (own.fields._mainEffect || '').toLowerCase() || null, `${k}: main`);
       if (link) assert.equal(p.link, link.fields._mainEffect.toLowerCase(), `${k}: link`);
     }
+    if (legacy) t.diagnostic(`${legacy} retained legacy projectile records use the runtime behaviour fallback`);
   });
 });

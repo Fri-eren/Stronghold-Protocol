@@ -130,6 +130,8 @@ const RECS = {
   char_300_qux: { charId: 'char_300_qux', skill: { skillId: 'skchr_qux_1', index: 0, skillType: 'MANUAL', durationType: 'NONE', duration: 10, bb: {} } },
   char_500_once: { charId: 'char_500_once', skill: { skillId: 'skchr_once_1', index: 0, skillType: 'MANUAL', durationType: 'NONE', duration: 20, bb: {} } },
   char_510_oncep: { charId: 'char_510_oncep', skill: { skillId: 'skchr_once_2', index: 0, skillType: 'PASSIVE', durationType: 'NONE', duration: -1, bb: {} } },
+  // 塔露拉 S3 簇火 (the installed 自选 operator): a lasting skill whose waves fly her own projectile
+  char_4247_oxi: { charId: 'char_4247_oxi', skills: [{ skillId: 'skchr_oxi_3', index: 2, skillType: 'MANUAL', durationType: 'NONE', duration: 36, bb: {} }] },
 };
 
 function fakeOfx(index, { active = true } = {}) {
@@ -152,7 +154,7 @@ function fakeOfx(index, { active = true } = {}) {
 }
 
 async function setup(o = {}) {
-  const index = makeIndex();
+  const index = o.index || makeIndex();
   const f = fakeOfx(index, o);
   const views = new Map();
   const w = new FxWiring(f.ofx, { speed: () => 10, record: (info) => RECS[info.defId] || null, view: (id) => views.get(id) || null });
@@ -577,5 +579,174 @@ describe('skills.js helpers of Phase 3b', () => {
     assert.deepEqual(bindingKeys(idx, 'skchr_clemnt_3'), ['clemnt_skill_03_mark_all_01']);
     assert.equal(FX_BINDINGS.skchr_clemnt_3.lock.owner, 'src');
     assert.ok(FLASH.has('blast') && !FLASH.has('reticle'));
+  });
+});
+
+describe('flights (塔露拉 S3 簇火)', () => {
+  const TRAIL = 'oxi_skill_03_trail_01';
+
+  /** The fixture's index with 塔露拉 (char_4247_oxi): her S3's start / loop rows and the 簇火 projectile's trail. */
+  function oxiIndex() {
+    const index = makeIndex();
+    const s3 = { mode: 'S3NoAttack', projectiles: [], uses: [
+      { role: 'loop', keys: ['oxi_skill_03_buff_01'], from: 'ActiveBuffAbility._buffs', node: 'skchr_oxi_3', on: 'owner' },
+      { role: 'start', keys: ['oxi_skill_03_start_01'], from: 'UberEffectEmitter._castEffects', node: 'skchr_oxi_3' },
+    ] };
+    index.skills.skchr_oxi_3 = s3;
+    index.units.char_4247_oxi = {
+      kind: 'char', skin: null, startEffect: null, deadEffect: null,
+      modes: [{ name: 'Default', attack: { class: 'MeleeAttack', cast: [], hit: [] } }, { name: 'S3NoAttack', attack: { class: 'MeleeAttack', cast: [] } }],
+      skills: { skchr_oxi_3: s3 },
+    };
+    Object.assign(index.prefabs, {
+      [TRAIL]: { file: 'prefabs/' + TRAIL + '.json', looping: true },
+      oxi_skill_03_start_01: { file: 'prefabs/oxi_skill_03_start_01.json', looping: false },
+      oxi_skill_03_buff_01: { file: 'prefabs/oxi_skill_03_buff_01.json', looping: true },
+      oxi_skill_03_hit_01: { file: 'prefabs/oxi_skill_03_hit_01.json', looping: false },
+    });
+    index.projectiles.projectile_chr_oxi_s_3_heatwave = { main: TRAIL, effects: [TRAIL, 'oxi_skill_03_hit_01'] };
+    return index;
+  }
+
+  /** Her battle with the trail's descriptor under the test's control; `arrive` false: the load never lands. */
+  async function oxiSetup({ arrive = true } = {}) {
+    const s = await setup({ index: oxiIndex() });
+    const realDef = s.w.ofx.lib.def;
+    let trail = null;
+    const loads = [];
+    s.w.ofx.lib.def = (k) => (k === TRAIL ? trail : realDef(k));
+    s.w.ofx.lib.preload = async (keys) => { loads.push(...keys); if (arrive) trail = { isLoop: true, spawn: 2 }; return keys.length; };
+    return { ...s, loads, trailIn: () => trail };
+  }
+
+  const tick = () => new Promise((r) => setTimeout(r, 0));
+  /** One flight event of a wave: lane L starts at x = 3, y = 10 + L and flies to x = 13 (the sim's own payload). */
+  const fly = (w, lane, key = 'k' + lane) => w.simFx('flight', 13, 10 + lane, { id: 1, skill: 'oxi:s3', fx0: 3, fy0: 10 + lane, dur: 6, key });
+  const wave = (w) => [-2, -1, 0, 1, 2].map((lane) => fly(w, lane));
+
+  test('the official trail rides the board height instead of sinking into high ground', async () => {
+    const { w, index } = await setup();
+    index.projectiles.projectile_chr_oxi_s_3_heatwave = { main: 'oxi_skill_03_trail_01', effects: [] };
+    index.prefabs.oxi_skill_03_trail_01 = { file: 'prefabs/oxi_skill_03_trail_01.json', looping: true };
+    const lib = w.ofx.lib;
+    const realDef = lib.def;
+    lib.def = (k) => (String(k).toLowerCase() === 'oxi_skill_03_trail_01' ? { isLoop: true, spawn: 2 } : realDef(k));
+    w.ofx.ctx = { heightAt: (r, c) => (c >= 6 ? 0.5 : 0) };
+    const U = { id: 1, v: { id: 1, x: 5, y: 5 }, skillId: 'skchr_oxi_3' };
+    const bind = FX_BINDINGS.skchr_oxi_3.flight;
+    assert.equal(w.skills._flightBinding(U, bind, 9, 5, { id: 1, fx0: 5, fy0: 5, key: 'bolt', dur: 4 }), true);
+    const f = w.skills.flights[0];
+    assert.equal(f.view.z, 0, 'starts on the low ground');
+    for (let i = 1; i <= 12; i++) { w.ofx.time = i * 0.2; w.skills._flights(); }
+    assert.ok(f.view.x >= 6, 'the bolt crossed onto the raised tile (' + f.view.x + ')');
+    assert.equal(f.view.z, 0.5, 'the trail took the raised tile height');
+    w.skills.clearFlights();
+  });
+
+  test('the official trail faces the bolt traveling left on the mirrored boss half', async () => {
+    const { w, handles, view } = await oxiSetup();
+    const v = view(1, 'char_4247_oxi', 15, { skill: 2, v: { dir: 'LEFT' } });
+    w.skill(v, true);
+    await tick();
+    assert.equal(w.simFx('flight', -5, 3, { id: 1, skill: 'oxi:s3', fx0: 20, fy0: 3, dur: 6 }), true);
+    const trail = handles.find(h => h.key === TRAIL);
+    assert.equal(trail.place.yaw, Math.PI);
+    const [bolt] = w.skills.flights;
+    w.ofx.time = 0.1;
+    w.skills._flights();
+    assert.ok(bolt.view.x < 20);
+    assert.equal(bolt.view.y, 3);
+    w.skills.clearFlights();
+  });
+
+  test('her trail is warmed when the unit appears, so the first wave is the official trail on every one of its five lanes', async () => {
+    const { w, spawned, view, loads, trailIn } = await oxiSetup();
+    const v = view(1, 'char_4247_oxi', 5, { skill: 2 });
+    const U = w.skills.of(v);
+    assert.equal(U.skillId, 'skchr_oxi_3', 'the binding is found by her own skill id');
+    await tick();
+    assert.deepEqual(loads, [TRAIL], 'the load starts when her view appears — not on the first flight event');
+    assert.ok(trailIn(), 'the descriptor is compiled before the cast');
+    w.skill(v, true);
+    assert.deepEqual(wave(w), [true, true, true, true, true], 'every flight event is the official trail');
+    assert.equal(spawned.filter((k) => k === TRAIL).length, 5, 'five flights, five official trails');
+    assert.equal(w.skills.flights.length, 5, 'five flights in the air');
+    assert.deepEqual(w.skills.flights.map((f) => f.key).sort(), ['k-1', 'k-2', 'k0', 'k1', 'k2']);
+    // each rides its own lane from fx0 / fy0 towards the fx's point
+    for (let i = 1; i <= 12; i++) { w.ofx.time = i * 0.2; w.skills._flights(); }
+    for (const f of w.skills.flights) {
+      const lane = Number(f.key.slice(1));
+      assert.ok(f.view.x > 3, f.key + ' flew forward (' + f.view.x + ')');
+      assert.equal(f.view.y, 10 + lane, f.key + ' stays on its own lane');
+    }
+    w.skills.clearFlights();
+  });
+
+  test('a first flight whose descriptor is still compiling starts the trail pending instead of the procedural bolt', async () => {
+    const { w, spawned, view, loads, trailIn } = await oxiSetup({ arrive: false });
+    const v = view(1, 'char_4247_oxi', 5, { skill: 2 });
+    w.skill(v, true);
+    await tick();
+    assert.ok(loads.includes(TRAIL), 'the load is under way');
+    assert.equal(trailIn(), null, 'the descriptor is not in yet');
+    assert.equal(fly(w, 0, 'k0'), true, 'the official trail is placed pending: the procedural bolt is not asked for');
+    assert.equal(w.skills.flights.length, 1);
+    assert.equal(w.skills.flights[0].h.key, TRAIL, 'the pending flight is the trail prefab');
+    // the rest of the wave goes the same way: the load lands within the flight (up to ~17 s of travel) and every lane
+    // rides the trail; a pending start never times out (OfficialFx.spawn: an `important` spawn)
+    assert.deepEqual([-2, -1, 1, 2].map((lane) => fly(w, lane)), [true, true, true, true]);
+    assert.equal(w.skills.flights.length, 5);
+    assert.equal(spawned.filter((k) => k === TRAIL).length, 5);
+    w.skills.clearFlights();
+  });
+
+  test('a missing trail leaves every one of the five flights to its procedural bolt', async () => {
+    // (1) the prefab is not in the file list at all (官方特效 off / no extraction / this prefab absent)
+    const s1 = await setup({ index: oxiIndex() });
+    delete s1.index.prefabs[TRAIL];
+    const v1 = s1.view(1, 'char_4247_oxi', 5, { skill: 2 });
+    s1.w.skill(v1, true);
+    assert.deepEqual(wave(s1.w), [false, false, false, false, false], 'each flight event keeps its procedural bolt');
+    assert.equal(s1.spawned.filter((k) => k === TRAIL).length, 0, 'nothing official is placed');
+    assert.equal(s1.w.simFx('flightEnd', 13, 10, { id: 1, key: 'k0' }), false, 'and there is no official flight to end');
+    // (2) listed but its load failed (library.js keeps the failure as a null descriptor): missing, not loading
+    const s2 = await setup({ index: oxiIndex() });
+    const realDef2 = s2.w.ofx.lib.def;
+    s2.w.ofx.lib.def = (k) => (k === TRAIL ? null : realDef2(k));
+    s2.w.ofx.lib.defs.set(TRAIL, null);
+    const v2 = s2.view(1, 'char_4247_oxi', 5, { skill: 2 });
+    s2.w.skill(v2, true);
+    assert.deepEqual(wave(s2.w), [false, false, false, false, false], 'a failed load is a missing effect, not a waiting one');
+    assert.equal(s2.spawned.filter((k) => k === TRAIL).length, 0);
+  });
+
+  test('a cast warms the trail even when her record resolved before its prefab was listed', async () => {
+    const s = await setup({ index: oxiIndex() });
+    const lib = s.w.ofx.lib;
+    delete s.index.prefabs[TRAIL];   // she appears while the extraction does not list the trail
+    const v = s.view(1, 'char_4247_oxi', 5, { skill: 2 });
+    assert.equal(s.w.skills.of(v).skillId, 'skchr_oxi_3');
+    await tick();
+    // it is listed now (the effects arrived late, or the setting was switched on): the cast itself warms it
+    s.index.prefabs[TRAIL] = { file: 'prefabs/' + TRAIL + '.json', looping: true };
+    let trail = null;
+    const loads = [];
+    lib.def = (k) => (k === TRAIL ? trail : (s.index.prefabs[k] ? { isLoop: !!s.index.prefabs[k].looping, spawn: 2 } : null));
+    lib.preload = async (keys) => { loads.push(...keys); trail = { isLoop: true, spawn: 2 }; return keys.length; };
+    s.w.skill(v, true);
+    await tick();
+    assert.deepEqual(loads, [TRAIL], 'the cast starts the load');
+  });
+});
+
+describe('塔露拉 hit effects', () => {
+  test('S1 / S2 / S3 hits are the index oneshots, not held loops', () => {
+    for (const [sid, key] of [['skchr_oxi_1', 'oxi_skill_01_hit_01'], ['skchr_oxi_2', 'oxi_skill_02_hit_01'], ['skchr_oxi_3', 'oxi_skill_03_hit_01']]) {
+      const b = FX_BINDINGS[sid].aoe;
+      assert.equal(b.keys[0], key);
+      assert.equal(b.at, 'point');
+      assert.equal(b.oneshot, true, sid + ' plays the hit once');
+      assert.equal(b.holdS, undefined, sid + ' has no fixed hold');
+    }
   });
 });

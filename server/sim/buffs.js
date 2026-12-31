@@ -7,7 +7,7 @@
 // their own timers, at most maxStacks alive — the oldest is dropped), 'keep' (ignore when already present).
 // Additive mod keys scale with stacks (value × stacks); *Mul keys multiply (value ^ stacks).
 
-import { COLD_ASPD, COLD_FREEZE_DURATION, FREEZE_RES_DOWN, RESIST_DEFAULT, RESIST_PALSY_DECAY } from './constants.js';
+import { COLD_ASPD, FREEZE_RES_DOWN, RESIST_DEFAULT, RESIST_PALSY_DECAY } from './constants.js';
 import { powi } from './detmath.js';
 
 /** 抵抗: "麻痹等状态每5秒流失1层" — tick of the resist buff. */
@@ -20,7 +20,7 @@ function resistPalsyDecay({ battle, unit }) {
 /** Additive mod keys (summed; × stacks). `atkFinal` = 最终加算: added after the percentages (units.js _recalc). */
 export const ADD_KEYS = Object.freeze([
   'atkFlat', 'atkPct', 'atkFinal', 'defFlat', 'defPct', 'hpFlat', 'hpPct', 'resFlat', 'aspd', 'batPct', 'blockCnt',
-  'rangeExtend', 'defIgnoreFlat', 'defIgnorePct', 'resIgnoreFlat', 'resIgnorePct', 'dodgePhys', 'dodgeArts',
+  'rangeExtend', 'artsAttackAddition', 'defIgnoreFlat', 'defIgnorePct', 'resIgnoreFlat', 'resIgnorePct', 'dodgePhys', 'dodgeArts',
   'spRecoveryFlat', 'maxTargets', 'taunt', 'hpRegen', 'hpRegenRatio', 'spCostFlat', 'moveFlat', 'massFlat',
   // 阻挡半径倍率 (PRTS 数值范围 BLOCK_RADIUS_SCALE, default 1): the air-block radius 0.8944 × (1 + Σ) — Battle._checkBlock
   'blockRadiusScale',
@@ -29,13 +29,13 @@ export const ADD_KEYS = Object.freeze([
 export const MUL_KEYS = Object.freeze([
   'atkMul', 'defMul', 'hpMul', 'resMul', 'moveMul', 'dmgDealtMul', 'dmgTakenMul', 'physTakenMul', 'artsTakenMul',
   'trueTakenMul', 'elemTakenMul', 'elementalTakenMul', 'healingDealtMul', 'healingTakenMul', 'spRecoveryMul', 'redeployMul',
-  'atkScaleMul', 'physDealtMul', 'artsDealtMul',
+  'atkScaleMul', 'physDealtMul', 'artsDealtMul', 'costMul',
 ]);
 /**
  * Boolean flag keys (OR). `taunt` is also accepted as a numeric mod. `liftoff` = 起飞 of an ally (蒂比's skills): blocks
  * no ground enemy (Battle._blockerFor), 对地规避 against ground enemies (targeting.js evadesGround); it stays a ground
  * unit on its tile (`unit.ground` unchanged). `noHeal` = no heal from another unit (and no heal pick of one); `healFree`
- * = 禁疗 that also stops the unit's own heals (damage.js heal: only an HP-regen attribute and a heal that "无视禁疗" pass —
+ * = 禁疗 that also stops the unit's own heals (attack/heal.js heal: only an HP-regen attribute and a heal that "无视禁疗" pass —
  * 史尔特尔's 余烬, which sets both). `stealthOff` = an enemy 隐匿 source switched off after a block (Battle._stealthSwitch).
  */
 export const FLAG_KEYS = Object.freeze([
@@ -47,6 +47,11 @@ export const FLAG_KEYS = Object.freeze([
   'selfBound', 'healFree', 'stealthOff',
   // 缚地 (status `groundbind`): an enemy air unit counts as a ground unit meanwhile (Unit.isFlying)
   'groundbind',
+  // 非角色单位 (PRTS: 陷阱 / "非角色"; data subProfessionId notchar1 is every token, so the kit must say it): a summon that
+  // is a *thing* on the field rather than a character — 望's 棋子 and the like. Ground terrain ignores it (content/
+  // devices.js terrainFor: no 活性源石 burn, no 沼泽 / 深水) and no other unit heals it (attack/heal.js heal, Battle.
+  // injuredAlliesInKeys). Set by the summon's own kit (op-wang.js, trait:wangStone).
+  'nonChar',
 ]);
 
 /**
@@ -77,7 +82,7 @@ export const STATUS = Object.freeze({
   artsFragile: { mods: (v) => ({ artsTakenMul: 1 + (v ?? 0.3) }), valued: 0.3 },
   physFragile: { mods: (v) => ({ physTakenMul: 1 + (v ?? 0.3) }), valued: 0.3 },
   // 元素脆弱 (ba.elementfragile "受到的元素伤害提升相应比例（同名效果取最高）"): 元素伤害 (the 'elemental' HP damage) only —
-  // never the element gauge (元素损伤 has its own multiplier, `elemTakenMul`; damage.js)
+  // never the element gauge (元素损伤 has its own multiplier, `elemTakenMul`; attack/element.js)
   elemFragile: { mods: (v) => ({ elementalTakenMul: 1 + (v ?? 0.2) }), valued: 0.2 },
   silence: { flags: { silence: true }, immune: 'silence' },
   // 恐惧: 无法被阻挡并四散逃跑 (no attacks, unblockable; leaves its route and runs to random tiles of the fan away from the
@@ -164,10 +169,19 @@ export function makeBuff(b) {
     _acc: 0,
     onExpire: b.onExpire ?? null,
     onRemove: b.onRemove ?? null,
+    injury: b.injury ?? null,
+    observeInjury: b.observeInjury ?? null,
+    damageReduction: b.damageReduction ?? null,
+    // PRTS 伤害减免: reductions of one name keep only the strongest (attack/effects.js); the name, when not the key
+    reductionGroup: b.reductionGroup ?? null,
     tags: b.tags ?? [],
     shield: b.shield ?? (b.mods && b.mods.shield) ?? 0,
     shieldHits: b.shieldHits ?? 0,
-    // a 屏障 that absorbs one damage type only (damage.js absorbShields): 'phys' | 'arts' | 'true' | 'elemental', or a list
+    // Some native barriers (Penance) retain their acquisition position while empty and may refill later.
+    keepEmptyShield: !!b.keepEmptyShield,
+    // Explicit original-game injury priority; ordinary effects use zero.
+    injuryPriority: Number.isFinite(b.injuryPriority) ? b.injuryPriority : 0,
+    // a 屏障 that absorbs one damage type only (attack/effects.js injuryEffects): 'phys' | 'arts' | 'true' | 'elemental', or a list
     // of them (机械师's 屏障: ['phys', 'arts']); null = every type (PRTS 术语释义 屏障 "若无特殊说明，屏障可吸收全种类伤害") —
     // 夜莺 S2 法术护盾 "能吸收…法术伤害"
     shieldType: b.shieldType ?? null,
@@ -180,6 +194,14 @@ export function makeBuff(b) {
 }
 
 /**
+ * A unit's flag set (`u.s.flags`): nothing inherited — an absent flag (or `toString`, `constructor` …) reads undefined,
+ * as on the Object.create(null) it replaces — but a fast-mode object: V8 keeps every null-prototype object in dictionary
+ * mode, and the hot loops read these flags on every unit every tick.
+ */
+function FlagSet() {}
+FlagSet.prototype = Object.create(null);
+
+/**
  * Compute aggregated modifiers of a buff list. Returns `{ add: {k: sum}, mul: {k: product}, flags: {k: bool}, shield,
  * permRangeExtend }` — permRangeExtend = the rangeExtend of persistent never-expiring buffs (talents, modules: part of
  * the initial range, Battle._refreshRange).
@@ -187,7 +209,7 @@ export function makeBuff(b) {
 export function aggregateMods(buffs) {
   const add = Object.create(null);
   const mul = Object.create(null);
-  const flags = Object.create(null);
+  const flags = new FlagSet();
   let shield = 0;
   let permRangeExtend = 0;
   // dodge sources are independent rolls: total = 1 − Π(1 − p)^stacks (one single source keeps its exact value)

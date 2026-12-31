@@ -14,7 +14,7 @@
 //                                         only when the attacks come quicker than the clip —, then base (Move while
 //                                         the sim walks it: it stands for that clip, server/sim/ai.js attackStand)
 //   setSkill(on)                          skill begin once, then the loop for the whole skill when the clip is a
-//                                         begin/loop/end set with no idle of its own (DESIGN §34.4: 白面鸮 S2 holds
+//                                         begin/loop/end set with no idle of its own (DESIGN §54.4: 白面鸮 S2 holds
 //                                         Skill_Loop through every heal). An attack during that skill plays the skill's
 //                                         own attack clip when the skeleton has one (焰影苇草 Skill_3_Attack), or that
 //                                         loop when it has OnAttack (送葬人 S2: scaled to the interval, strikePose on
@@ -93,6 +93,33 @@ export function hasClipping(data) {
 /**
  * Is (x, y) inside the polygon of `n` points `pts` (flat [x0, y0, x1, y1, …])? Ray casting (PR #384 by @Convey123).
  */
+/**
+ * PIXI texture of a named attachment of a slot in a pixi-spine skeleton (null without one). The region pixi-spine
+ * prepared (`RegionAttachment.region.texture`, already rotated / trimmed to the atlas frame) is preferred; an atlas
+ * region without one is cut out of its page's base texture.
+ * @param {any} spineData pixi-spine skeleton data (`spine.spineData`)
+ * @param {string} slotName slot name, e.g. 'C_Eff_Moire_B'
+ * @param {string} attachmentName attachment name, e.g. 'C_Eff_Moire_B'
+ * @param {any} [PIXI] the PIXI namespace (defaults to globalThis.PIXI)
+ * @returns {any} a PIXI Texture, or null
+ */
+export function attachmentTexture(spineData, slotName, attachmentName, PIXI = globalThis.PIXI) {
+  try {
+    const i = spineData?.slots?.findIndex((s) => s.name === slotName) ?? -1;
+    const skin = spineData?.skins?.[0];
+    const att = i >= 0 && typeof skin?.getAttachment === 'function' ? skin.getAttachment(i, attachmentName) : null;
+    const region = att?.region;
+    if (!region || !PIXI?.Texture) return null;
+    if (region.texture) return region.texture;              // pixi-spine's own cut (rotated regions included)
+    const page = region.page;
+    const base = page?.baseTexture;
+    if (!base || region.rotate || !PIXI.Rectangle) return null;
+    const w = base.width || page.width || 0, h = base.height || page.height || 0;
+    if (!w || !h) return null;
+    return new PIXI.Texture(base, new PIXI.Rectangle(Math.round(region.u * w), Math.round(region.v * h), region.width, region.height));
+  } catch { return null; }
+}
+
 export function pointInPolygon(x, y, pts, n) {
   let inside = false;
   for (let i = 0, j = n - 1; i < n; j = i++) {
@@ -416,12 +443,13 @@ export class SpineActor {
     this.endAt = 0;               // landing in endRoles (the next form's) when given
     this.endRoles = null;
     this.skillIndex = null;       // the skill slot whose clip `skill` plays (setSkillIndex), null = the manifest's primary
+    this.strike = null;           // the attack-class skill clip the next / current attack plays (castStrike)
     this.runMode = false;         // move on the model's own Run cycle (setRunMode)
     this.formRoles = null;        // the clip set of the form in force (setForm), over the unit's own roles
     this.skillOn = false;
     this.skillClipOnce = false;    // skillBegin: the skill's own clip plays once (a clip with no Begin / own Idle)
     this.skillEndPending = false;  // … and the skill turned off inside it: play its End clip / base when it ends
-    this.skillBeginPending = false; // setSkill(true) during a stun: Begin plays when the stun ends (§34.4.1)
+    this.skillBeginPending = false; // setSkill(true) during a stun: Begin plays when the stun ends (§54.4.1)
     this.attackUntil = 0;
     this.clock = 0;
     this.current = '';
@@ -438,7 +466,15 @@ export class SpineActor {
     this._applied = false;        // an update has posed the skeleton since its clip last changed (poseHeld)
     this._posed = false;          // the skeleton was ever posed (a model frozen before that shows its clip's first frame)
     this._appliedTint = undefined; // the tint that update put on the slots (pixi-spine applies `tint` in update)
-    this._play(this._idleName(), true);
+    try {
+      this._play(this._idleName(), true);
+      // Async PREP loads may be drawn or measured before the first tick; pose the idle without advancing its clock.
+      this.spine.update(0);
+      // …still as never played: a clip set before the first tick replaces it without a mix from it (spine's
+      // setAnimation skips mixing from an entry with nextTrackLast -1, as before this pose)
+      const posed = this.spine.state?.tracks?.[0];
+      if (posed) posed.nextTrackLast = -1;
+    } catch (err) { this.destroy(); throw err; }
   }
 
   /** Enable / disable the skeleton's clipping masks. */
@@ -567,7 +603,7 @@ export class SpineActor {
 
   _idleName() {
     const sk = this.roles.skill;
-    // [ASSUMED] DESIGN §34.4.1: the resting clip of a held skill is its loop. Idle here is the stand-up a stun
+    // [ASSUMED] DESIGN §54.4.1: the resting clip of a held skill is its loop. Idle here is the stand-up a stun
     // used to leave behind for the rest of the skill (白面鸮 S2).
     if (this._skillLoopHeld()) return sk.loop;
     if (this.skillOn && sk && this.has(sk.idle)) return sk.idle;
@@ -632,7 +668,7 @@ export class SpineActor {
   _leaveStun() {
     this.frozen = false;
     this.mode = 'base';
-    // [ASSUMED] DESIGN §34.4.1: Begin cannot play under a stun. A skill that turned on during it plays Begin
+    // [ASSUMED] DESIGN §54.4.1: Begin cannot play under a stun. A skill that turned on during it plays Begin
     // now and queues the loop. A skill that was already on resumes the loop through _idleName (no second Begin).
     if (this.skillBeginPending && this._skillLoopHeld()) {
       this.skillBeginPending = false;
@@ -726,7 +762,7 @@ export class SpineActor {
   }
 
   /**
-   * Begin / loop / end, and no idle of its own: the loop is the stance for the whole skill (DESIGN §34.4).
+   * Begin / loop / end, and no idle of its own: the loop is the stance for the whole skill (DESIGN §54.4).
    * A distinct skill.idle (折桠 Skill_2_Idle) is the stance between attacks, so the loop stays the attack clip.
    * via:'attack' (远牙: the role is the normal attack triple) is not a skill stance.
    */
@@ -748,7 +784,7 @@ export class SpineActor {
   /**
    * This skill's own strike clip, which the resolver drops when a Loop exists (anim-roles skillFamily: loop =
    * P_Loop before P_Attack). 焰影苇草 S3 is Skill_3_Attack beside Skill_3_Begin/Loop/End.
-   * [ASSUMED] (DESIGN §34.4.1): no table says which clip an atk plays during a held loop. Only a same-prefix
+   * [ASSUMED] (DESIGN §54.4.1): no table says which clip an atk plays during a held loop. Only a same-prefix
    * `<prefix>_Attack` (or `<prefix>_Attack_*`, not Down / Begin / End / Idle) counts — not the normal Attack and
    * not another skill's Attack_2 (塞雷娅). A loop that itself contains OnAttack is not a separate clip: `_attackClip`
    * returns the skill role so the existing per-attack scale and strikePose path plays that loop.
@@ -775,7 +811,18 @@ export class SpineActor {
     return withHit || cands[0];
   }
 
+  /**
+   * The clip of the attack-class skill the next attack is (render/units.js UnitView.onCast: an enemy's `strike` slot,
+   * `anims.skills[slot]` — 杰斯顿·威廉姆斯's C1_Skill): that attack plays it in place of its attack clip, then the clip's end
+   * restores the attack role; null = a plain attack. A clip the model lacks is ignored.
+   * @param {{ begin: string|null, loop: string, end: string|null }|null} clip
+   */
+  castStrike(clip) {
+    this.strike = clip && this.has(clip.loop) ? clip : null;
+  }
+
   _attackClip() {
+    if (this.strike) return this.strike;
     const sk = this.roles.skill;
     const mode = this.skillOn ? this.skillAttackMode?.() : null;
     if (this.skillOn && !this._skillLoopHeld()) {
@@ -786,21 +833,21 @@ export class SpineActor {
         if (mode.animKey === sk?.loop) return sk; // keep a skill's own idle / End ownership
         return { begin: null, loop: mode.animKey, end: null };
       }
-      // [ASSUMED] A cosmetic skeleton missing the official clip retains its own roles (§34.31).
+      // [ASSUMED] A cosmetic skeleton missing the official clip retains its own roles (§54.31).
     }
     if (this.skillOn && sk && this.has(sk.loop) && sk.via !== 'attack' && !this._skillIsBuffOnly()) {
       if (this._skillLoopHeld()) {
         // A dedicated strike clip (焰影苇草 Skill_3_Attack) wins. Otherwise a loop that itself has OnAttack is
         // the strike: return the skill role so windUp / attack scale it and strikePose is that frame. The attack
         // end already returns to the looping loop and skips End. A loop with no OnAttack stays put — returning
-        // the normal attack would stand her up (白面鸮 S2). [ASSUMED] DESIGN §34.4.1.
+        // the normal attack would stand her up (白面鸮 S2). [ASSUMED] DESIGN §54.4.1.
         const atk = this._skillOwnAttack();
         if (atk) return { begin: null, loop: atk, end: null };
         const hits = this.entry && this.entry.hits && this.entry.hits[sk.loop];
         if (Array.isArray(hits) && hits.length) return sk;
         return null;
       }
-      // Without a verified mode mapping the skill clip stays the attack clip, as before §34.31: a lone clip without
+      // Without a verified mode mapping the skill clip stays the attack clip, as before §54.31: a lone clip without
       // OnAttack is not proof of a cast (the integrator kept unverified operators unchanged, with or without the index).
       return sk;
     }
@@ -810,7 +857,7 @@ export class SpineActor {
   }
 
   // Skill loops that are pure stances (no OnAttack in the loop) are still valid attack visuals during a skill;
-  // only an idle-typed skill loop is treated as buff-only (a verified mode mapping wins first, §34.31).
+  // only an idle-typed skill loop is treated as buff-only (a verified mode mapping wins first, §54.31).
   _skillIsBuffOnly() {
     const sk = this.roles.skill;
     return !!sk && sk.loop === this.roles.idle;
@@ -852,7 +899,7 @@ export class SpineActor {
     this.skillOn = on;
     const sk = this.roles.skill;
     if (this.mode === 'stun' || this.mode === 'die') {
-      // [ASSUMED] DESIGN §34.4.1: Begin waits out a stun. A skill that is already on keeps its loop via _idleName.
+      // [ASSUMED] DESIGN §54.4.1: Begin waits out a stun. A skill that is already on keeps its loop via _idleName.
       if (on && this.mode === 'stun' && this._skillLoopHeld()) this.skillBeginPending = true;
       if (!on) this.skillBeginPending = false;
       return;
@@ -943,6 +990,18 @@ export class SpineActor {
     return 0;
   }
 
+  /** Hold the built-in model's visible wreck pose while the operator waits to redeploy. */
+  holdKnockoutPose() {
+    const track = this.spine.state.tracks[0];
+    if (this.mode !== 'die' || track?.animation?.name !== 'Die'
+      || !/\/assets\/spine\/op\/char_618_acrbot\/(front|back)\/char_618_acrbot\.skel(?:\?|$)/.test(this.entry.skel)) return;
+    // The reference shows the wreck held at frame 20 of the 29-frame Die clip (30 fps).
+    const end = 20 / 30;
+    if (track.animationEnd <= end) return;
+    track.animationEnd = end;
+    this._applied = false;
+  }
+
   /**
    * True while an update would draw the same pixels: a frozen model, or a dead one whose only clip — track 0, not
    * looping, not mixing — has played out (the held end of a death clip; a skeleton without one holds its idle at
@@ -991,12 +1050,13 @@ export class SpineActor {
           this.mode = 'base';
           this.wound = false;
           // a held begin/loop/end skill: the dedicated attack clip (if the skeleton has one) returns to the
-          // looping loop. Skill_End and Idle would stand her up between heals (DESIGN §34.4).
+          // looping loop. Skill_End and Idle would stand her up between heals (DESIGN §54.4).
           if (this._skillLoopHeld() && this.has(this.roles.skill.loop)) {
             this._play(this.roles.skill.loop, true, { mix: 0.15 });
             break;
           }
           const clip = this._attackClip() || this.roles.attack;
+          this.strike = null;   // a strike attack is over (castStrike)
           // a skill with its own idle: back to that idle (its end clip is for the end of the skill, setSkill(false))
           const toSkillIdle = clip === this.roles.skill && !!this._skillIdle();
           if (clip && this.has(clip.end) && !toSkillIdle) { this._play(clip.end, false); this._queue(this._baseName(), true); }
@@ -1037,19 +1097,19 @@ export class SpineActor {
         break;
       default: break;
     }
-    // frozen (a stun without a stun clip, a death without a death or idle clip): the pose holds — but a model frozen before
-    // it was ever posed (built while its unit is stunned or dead) is posed once at the current clip's first frame, never
-    // left in its setup pose, which no clip shows and the impostor box does not cover (GitHub #542: 隐现's Back model
-    // stands 900 units to the right of its feet in the setup pose)
-    if (!this.frozen || !this._posed) {
+    // Freeze animation time, not the first pose, a pending tint or a clip change. A model frozen before it was ever
+    // posed (built while its unit is stunned without a stun clip, or dead without a death or idle clip) is posed once
+    // at the current clip's first frame, never left in its setup pose, which no clip shows and the impostor box does
+    // not cover (GitHub #542: 隐现's Back model stands 900 units to the right of its feet in the setup pose).
+    if (!this.frozen || !this._posed || !this._applied || this.spine.tint !== this._appliedTint) {
       try {
         this.spine.update(this.frozen ? 0 : dt);
-        this._posed = true;               // (a first update that threw is tried again: no setup pose left on screen)
-      } catch { /* a broken skeleton must not stop the frame */ }
+        this._posed = true;               // a first update that threw is tried again: no setup pose left on screen
+        this._applied = true;
+        this._appliedTint = this.spine.tint;
+      } catch { this._applied = false; this._posed = false; } // a failed pose must not become a held blank image
     }
     if (this.clipped && !this.clipOn) this._eyeMaskFallback();
-    this._applied = true;
-    this._appliedTint = this.spine.tint;
   }
 
   /**
@@ -1128,6 +1188,23 @@ export class SpineActor {
       clips.set(n, rec.rects.get(n));
     }
     return clips;
+  }
+
+  /**
+   * PIXI texture of a named attachment of a slot of this model (null without one) — the official effect art a kit
+   * attaches at runtime: 魔王's three 「微尘」 live in the slots `C_Eff_Moire_B` / `B2` / `B3` (all sharing the region
+   * `C_Eff_Moire_B`), but every animation leaves those slots empty, so render/motes.js draws them itself and needs the
+   * region. The texture is cached per (slot, attachment).
+   * @param {string} slotName e.g. 'C_Eff_Moire_B'
+   * @param {string} attachmentName e.g. 'C_Eff_Moire_B'
+   * @returns {any} a PIXI Texture, or null (no such slot / attachment, no region, no PIXI)
+   */
+  effectTexture(slotName, attachmentName) {
+    const key = `${slotName}|${attachmentName}`;
+    if (this._effectTex?.has(key)) return this._effectTex.get(key);
+    const out = attachmentTexture(this.spine?.spineData, slotName, attachmentName, globalThis.PIXI);
+    (this._effectTex || (this._effectTex = new Map())).set(key, out);
+    return out;
   }
 
   /** Model height in skeleton units (setup-pose bounds, else a chibi default). */

@@ -1,0 +1,31 @@
+{
+  "source": "Local decoded client activity_table071163, tmp/s3_tables.json bonds field 11; absent scalar defaults to 0",
+  "weights": {
+    "yanShip": 10,
+    "sargonShip": 10,
+    "victoriaShip": 10,
+    "kjeragShip": 10,
+    "egirShip": 10,
+    "siracusaShip": 10,
+    "kazimierzShip": 10,
+    "ursusShip": 10,
+    "iberiaShip": 10,
+    "lethaniaShip": 10,
+    "preciShip": 10,
+    "swiftShip": 10,
+    "skillfulShip": 10,
+    "steadShip": 10,
+    "deputShip": 10,
+    "visiShip": 10,
+    "miraShip": 10,
+    "investShip": 0,
+    "raidShip": 10,
+    "indomShip": 10,
+    "maniShip": 0,
+    "emptyShip": 0,
+    "soloShip": 0,
+    "suntShip": 0,
+    "docShip": 10,
+    "arcaneShip": 10
+  }
+}

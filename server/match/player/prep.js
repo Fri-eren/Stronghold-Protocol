@@ -5,8 +5,9 @@
 // the player state).
 
 import { ERR, PHASE } from '../../../shared/constants.js';
-import { freeSlot } from '../board.js';
+import { freeBenchIndex } from '../../../shared/benchSlots.js';
 import { OK, fail } from './common.js';
+import { isMutationCell } from '../../sim/content/support/index.js';
 
 export class PlayerPrep {
   _gate({ allowWhenReady = false } = {}) {
@@ -28,16 +29,16 @@ export class PlayerPrep {
     if (!Number.isInteger(idx) || idx < 0 || idx >= offer.slots.length) return fail(ERR.BAD_TARGET);
     const slot = offer.slots[idx];
     if (!slot || slot.sold) return fail(ERR.SOLD_OUT);
-    const handFull = freeSlot(this.hand) < 0;
+    const handFull = freeBenchIndex(this.hand, slot.kind) < 0;
     if (slot.kind === 'item') {
       if (!this.gd.item(slot.id)) return fail(ERR.BAD_TARGET);
-      // Already displayed equipment rewards survive stock exhaustion (#624, maintainer 2026-10-14).
+      if (this.gd.economy.regulationEquipmentStock === true && !this.m.itemPoolFor(this).canGain(slot.id)) return fail(ERR.SOLD_OUT);
       if (handFull) return fail(ERR.HAND_FULL);
     } else if (slot.kind === 'chess') {
       const rec = this.gd.chess(slot.id);
-      if (!rec || (rec.isDiy && !rec.diyFor)) return fail(ERR.BAD_TARGET);
+      if (!rec || (rec.isDiy && !rec.diyFor) || this.m.chessExcluded?.(rec) === true) return fail(ERR.BAD_TARGET);
       // Owner decision 2026-10-11 (#498): already displayed operator rewards survive stock exhaustion.
-      // acquireChess records the deficit. Displayed item rewards do the same (acquireItem displayed).
+      // acquireChess records the deficit.
       if (handFull) return fail(ERR.HAND_FULL);
     } else return fail(ERR.BAD_TARGET);
     const price = Number.isFinite(slot.price) && slot.price > 0 ? Math.trunc(slot.price) : 0;
@@ -49,7 +50,7 @@ export class PlayerPrep {
       const gained = this.acquireItem(slot.id, { source: 'reward', displayed: true });
       // #677: maintainer decision 2026-10-17 (official play memory): one Cathy cell per player/match.
       // [ASSUMED] Only a successful pick from this source counts; Quintus's grant is independent.
-      if (gained && offer.source === 'band:band_cathy' && slot.id === 'chess_item_5_08_e_a') {
+      if (gained && offer.source === 'band:band_cathy' && isMutationCell(slot.id, this.gd.raw)) {
         this.counters['band:cathy:cellTaken'] = 1;
         // [ASSUMED] Remove the cell from queued Cathy offers too, retaining their other choices without rerolling.
         for (const pending of this.offers) if (pending.source === 'band:band_cathy') {
@@ -66,7 +67,7 @@ export class PlayerPrep {
   setReady(on) {
     if (!this.alive) return fail(ERR.ELIMINATED);
     if (this.m.phase !== PHASE.PREP) return fail(ERR.WRONG_PHASE);
-    if (on && this.personalChoice) return fail(ERR.BAD_TARGET, '请先完成教鞭选择'); // i18n-ignore: developer error detail
+    if (on && this.personalChoice) return fail(ERR.BAD_TARGET, this.personalChoice.kind === 'command' ? 'command choice pending' : '请先完成教鞭选择'); // i18n-ignore: developer error detail
     if (on && !this.tempEmpty) return fail(ERR.TEMP_NOT_EMPTY);
     if (this.ready === !!on) return OK;
     this.ready = !!on;

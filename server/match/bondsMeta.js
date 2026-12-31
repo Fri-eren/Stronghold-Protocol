@@ -158,11 +158,21 @@ export function offBondCounts(gd, ps) {
   return out;
 }
 
-/** Ascending member-count thresholds of a bond (fallback: activeCount). */
+/**
+ * Ascending member-count thresholds of a bond (fallback: activeCount).
+ * Memoized per bond record: it is a pure function of the (frozen) data, and computeBonds asks for every bond of
+ * every recompute — a player action recomputes once per placement, purchase and grant.
+ */
+const thresholdsCache = new WeakMap();
 export function thresholdsOf(bond) {
-  if (Array.isArray(bond.thresholds) && bond.thresholds.length) return bond.thresholds.filter((n) => Number.isFinite(n)).sort((a, b) => a - b);
-  if (Number.isFinite(bond.activeCount)) return [bond.activeCount];
-  return [2];
+  let th = thresholdsCache.get(bond);
+  if (th) return th;
+  th = Array.isArray(bond.thresholds) && bond.thresholds.length
+    ? bond.thresholds.filter((n) => Number.isFinite(n)).sort((a, b) => a - b)
+    : Number.isFinite(bond.activeCount) ? [bond.activeCount] : [2];
+  Object.freeze(th);
+  thresholdsCache.set(bond, th);
+  return th;
 }
 
 /** Tier for a member count (downward bonds: 1 while 1 ≤ count ≤ maxCount). */
@@ -243,9 +253,45 @@ export function bondsWithGains(bonds, gains) {
   return out || bonds;
 }
 
-/** Snapshot for PlayerBattleInput.bonds: { [bondId]: { count, active, tier, layers } } (plain copy). */
-export function bondSnapshot(bonds) {
+/**
+ * The bond effect record a player plays for `bondId`: the data record's own, unless a strategy replaced it
+ * (`auto_chess_effect_replace`, third season — the sim resolves the blackboard through it, docs/SIM.md §7.2).
+ */
+export function effectiveBondEffectKey(gd, overrides, bondId) {
+  const rec = gd && typeof gd.bond === 'function' ? gd.bond(bondId) : null;
+  const own = rec ? (rec.effectId ?? rec.effectKey ?? null) : null;
+  const over = own && overrides ? overrides[own] : null;
+  return over || own;
+}
+
+/**
+ * The blackboard of the bond effect record `bondId` plays for this player (`{ ...params, ...bb }` of the effective
+ * record, a strategy-replaced variant included; null when the data has no such record). The prep side needs a number a
+ * swapped record carries — 阿戈尔-第二方向's `power_bond_char_cnt` / `switch_cnt_max` decide whether its six-member
+ * clause can summon a bench operator, so its bench bodies ride in the battle spec (PlayerBattleInput, round.js).
+ */
+export function effectiveBondParams(gd, overrides, bondId) {
+  const key = effectiveBondEffectKey(gd, overrides, bondId);
+  const rec = key && gd && typeof gd.effect === 'function' ? gd.effect(key) : null;
+  if (!rec) return null;
+  const buffs = Array.isArray(rec.buffs) ? rec.buffs : [];
+  const buff = buffs.find((b) => b && b.key === 'env_gbuff_new') || buffs[0] || null;
+  const bb = buff && buff.bb && typeof buff.bb === 'object' ? buff.bb : {};
+  const params = rec.params && typeof rec.params === 'object' ? rec.params : {};
+  return { ...params, ...bb };
+}
+
+/**
+ * Snapshot for PlayerBattleInput.bonds: { [bondId]: { count, active, tier, layers } } (plain copy); `effectKeyFor` adds
+ * the effective effect record of each bond, which is how a replaced variant reaches the battle.
+ */
+export function bondSnapshot(bonds, effectKeyFor = null) {
   const o = {};
-  for (const [id, b] of Object.entries(bonds || {})) o[id] = { count: b.count, active: b.active, tier: b.tier, layers: b.layers };
+  for (const [id, b] of Object.entries(bonds || {})) {
+    const entry = { count: b.count, active: b.active, tier: b.tier, layers: b.layers };
+    const effectKey = typeof effectKeyFor === 'function' ? effectKeyFor(id) : null;
+    if (effectKey) entry.effectKey = effectKey;
+    o[id] = entry;
+  }
   return o;
 }

@@ -46,9 +46,9 @@ test('plan: audio.voiceJp is the JP dub (ArknightsAssets2 voice/) of the very sl
   assert.deepEqual(Object.keys(jp).sort(), Object.keys(cn).sort());
   assert.equal(jp.select.length, 2, 'one leaf per line: 选中干员1 / 2');
   assert.deepEqual(jp.select.map((l) => l.alts[0].rel), ['audio/voice/jp/char_263_skadi/cn_021.mp3', 'audio/voice/jp/char_263_skadi/cn_022.mp3']);
-  assert.deepEqual(jp.select[0].alts[0].urls, [`${RAW.aa2voice}voice/char_263_skadi/cn_021.mp3`]);
+  assert.deepEqual(jp.select[0].alts[0].urls, [RAW.aa2voice, RAW.prtsVoice].map((root) => `${root}voice/char_263_skadi/cn_021.mp3`));
   assert.deepEqual(cn.select.map((l) => l.alts[0].rel), ['audio/voice/cn/char_263_skadi/cn_021.mp3', 'audio/voice/cn/char_263_skadi/cn_022.mp3']);
-  assert.deepEqual(cn.select[0].alts[0].urls, [`${RAW.aa2voice}voice_cn/char_263_skadi/cn_021.mp3`]);
+  assert.deepEqual(cn.select[0].alts[0].urls, [RAW.aa2voice, RAW.prtsVoice].map((root) => `${root}voice_cn/char_263_skadi/cn_021.mp3`));
   assert.equal(jp.start.alts[0].rel, 'audio/voice/jp/char_263_skadi/cn_019.mp3');
   assert.equal(t.audio.voiceJp.char_602_cdfend, undefined, 'an operator the game does not field (a stand-in) gets neither tree');
   assert.equal(t.audio.voice.char_602_cdfend, undefined);
@@ -62,21 +62,52 @@ test('plan: audio.voiceJp is the JP dub (ArknightsAssets2 voice/) of the very sl
   assert.ok(plan({ voiceSlots: null }).audio.voiceJp.char_263_skadi.gacha);
 });
 
-test('data/assets.json: voiceJp gives every voiced operator the JP twin of each Chinese line (192 operators, 2688 files); stand-ins, 盟约·辅助干员 and summons have neither', () => {
+test('plan: alternate forms use their own word key and Japanese-only collabs plan only Japanese', () => {
+  const medic = 'char_1037_amiya3', collab = 'char_4217_makoto';
+  const select = { placeType: 'BATTLE_SELECT', voiceId: 'CN_021', voiceIndex: 21 };
+  const { audio } = plan({
+    charword: {
+      charWords: {
+        medic: { ...select, charId: 'char_002_amiya', wordKey: medic, voiceAsset: `${medic}/CN_021` },
+        collab: { ...select, charId: collab, wordKey: collab, voiceAsset: `${collab}/CN_021` },
+      },
+      voiceLangDict: {
+        [medic]: { dict: { CN_MANDARIN: {}, JP: {} } },
+        [collab]: { dict: { LINKAGE: { voicePath: 'Audio/Sound_Beta_2/Voice/' } } },
+      },
+    },
+    extraOperators: { [medic]: { name: '阿米娅' }, [collab]: { name: '结城理' } },
+    optionalVoice: true,
+  });
+  assert.equal(audio.voice[medic].select.alts[0].rel, `audio/voice/cn/${medic}/cn_021.mp3`);
+  assert.equal(audio.voiceJp[medic].select.alts[0].rel, `audio/voice/jp/${medic}/cn_021.mp3`);
+  assert.equal(audio.voiceJp[collab].select.alts[0].rel, `audio/voice/jp/${collab}/cn_021.mp3`);
+  for (const key of ['voice', 'voiceEn', 'voiceKr', 'voiceNative']) assert.equal(audio[key][collab], undefined);
+});
+
+test('data/assets.json: shared dubs match, Japanese-only collabs have JP lines, and stand-ins are silent', () => {
   const m = readJson('data/assets.json');
   const cn = m.audio.voice;
   const jp = m.audio.voiceJp;
   assert.ok(jp && typeof jp === 'object', 'the manifest carries the JP tree');
-  assert.deepEqual(Object.keys(jp), Object.keys(cn), 'the same operators');
+  const jpOnly = ['char_4182_oblvns', 'char_4183_mortis', 'char_4217_makoto'];
+  assert.deepEqual(Object.keys(jp).filter((id) => !cn[id]).sort(), jpOnly);
+  for (const id of jpOnly) assert.equal(jp[id].select.length, 2);
+  for (const id of ['char_1037_amiya3', 'char_4078_bdhkgt', 'char_4152_morphs', 'char_4169_caledo', 'char_421_crow']) {
+    assert.equal(cn[id].select.length, 2);
+    assert.equal(jp[id].select.length, 2);
+  }
   assert.equal(m.stats.voiceJpChars, Object.keys(jp).length);
   assert.equal(m.stats.voiceChars, Object.keys(cn).length);
-  assert.equal(Object.keys(jp).length, 192);
-  // the JP tree is the Chinese one with the folder swapped: same slots, same lines in the same order, same file names
-  assert.deepEqual(JSON.parse(JSON.stringify(cn).replaceAll('/assets/audio/voice/cn/', '/assets/audio/voice/jp/')), jp);
+  // For shared dubs the event numbers and slot order agree, even when the recording format differs.
+  for (const id of Object.keys(jp).filter((id) => cn[id])) {
+    const expected = JSON.stringify(cn[id]).replaceAll('/assets/audio/voice/cn/', '/assets/audio/voice/jp/').replaceAll('.wav', '.mp3');
+    assert.deepEqual(jp[id], JSON.parse(expected), `${id}: the JP twin`);
+  }
   const lines = [];
   const walk = (x) => { if (typeof x === 'string') lines.push(x); else if (Array.isArray(x)) x.forEach(walk); else if (x && typeof x === 'object') Object.values(x).forEach(walk); };
   walk(jp);
-  assert.equal(lines.length, 2688);
+  assert.ok(lines.length >= 2500, `${lines.length} JP lines`); // 2688 before the 2026 trio; a floor guards a truncation
   for (const u of lines) assert.match(u, /^\/assets\/audio\/voice\/jp\/char_[^/]+\/cn_\d+\.mp3$/);
   // no voice: the 17 stand-ins of data/backups.json (预备干员 / 原型干员), the mode's 盟约·辅助干员, every summon
   const backups = readJson('data/backups.json');
@@ -91,7 +122,7 @@ test('data/assets.json: voiceJp gives every voiced operator the JP twin of each 
   if (fs.existsSync(dir)) for (const u of lines) assert.ok(fs.statSync(path.join(ROOT, 'public', u)).size > 0, u);
 });
 
-test('settings 语音语言: 中文 by default, 日本語 / English / 한국어 kept, nothing else; the row is translated in every language pack', () => {
+test('settings 语音语言: 中文 by default, 日本語 / English / 한국어 kept, nothing else; the shared language control stays translated', () => {
   assert.deepEqual([...VOICE_LANGS], ['cn', 'jp', 'en', 'kr']);
   assert.equal(DEFAULT_SETTINGS.voiceLang, 'cn', 'not tied to the interface language: 中文 until the player picks another dub');
   assert.equal(DEFAULT_SETTINGS.voiceNative, false);
@@ -103,9 +134,8 @@ test('settings 语音语言: 中文 by default, 日本語 / English / 한국어 
   assert.equal(sanitizeSettings({ voiceNative: true }).voiceNative, true);
   assert.equal(sanitizeSettings({ voiceNative: 'yes' }).voiceNative, false);
   const ui = fs.readFileSync(path.join(ROOT, 'public/js/ui/settings.js'), 'utf8');
-  assert.match(ui, /updateSettings\(\{ voiceLang: id \}\)/);
-  assert.match(ui, /const VOICE_LANG_NAMES = \{ cn: '中文', jp: '日本語', en: 'English', kr: '한국어' \};/, 'each dub named in its own language');
-  assert.match(ui, /updateSettings\(\{ voiceNative: !s\.voiceNative \}\)/);
+  assert.match(ui, /<\$\{LanguageSettings\}/, 'one shared language control, not a second Japanese-only selector');
+  assert.match(ui, /setVoiceLanguage\(next\.voiceLang\)/, 'explicit compatible settings API updates the canonical preference');
   assert.match(ui, /audio\.setVoiceLang\(s\.voiceLang, s\.voiceOverrides\)/);
   for (const code of ['en', 'ja', 'ko', 'zh-TW']) {
     const pack = readJson(`public/i18n/${code}.json`);

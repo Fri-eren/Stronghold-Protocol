@@ -67,7 +67,7 @@ import { MirrorPolicy, selectDownloadSource, validateSource } from './assets/net
 import { normalizeProxyPrefix } from './assets/sources.mjs';
 import { loadIndexes } from './assets/cache.mjs';
 import { indexAudio, VOICE_DIRS } from './assets/audio.mjs';
-import { buildPlan, charModesFromIndex, VOICE_OPTIONAL_TREES } from './assets/plan.mjs';
+import { buildPlan, VOICE_OPTIONAL_TREES } from './assets/plan.mjs';
 import {
   processModels, findLocalEnemyModels, findLocalTokenModels, localSpineMeta, loadLocalSpines, LOCAL_ENEMY_SPINES_FILE,
   LOCAL_TOKEN_SPINES_FILE, LOCAL_ENEMY_SPINE_DIR, LOCAL_TOKEN_SPINE_DIR,
@@ -77,6 +77,7 @@ import { fontJobs, buildFonts } from './assets/fonts.mjs';
 import { statsTemplateJobs } from './assets/stats-template.mjs';
 import { skelParserAvailable } from './assets/skel.mjs';
 import { SourceVerifier } from './assets/source-verifier.mjs';
+import { versionAssetData, presentationUnion, addManifestEntries } from './assets/versions.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const ASSETS = join(ROOT, 'public', 'assets');
@@ -274,7 +275,13 @@ export function runExitCode({ requiredMisses = 0, droppedLeaves = 0, strict = fa
  */
 export function orphanFiles(onDisk, referenced) {
   const listed = new Set([...referenced].map((r) => r.toLowerCase()));
-  return onDisk.filter((r) => !listed.has(r.toLowerCase()) && !r.startsWith('local/'));
+  // tools/optimize-images writes <file>.png.webp beside a listed PNG (the server's WebP sibling): a derived copy, so
+  // --prune must not delete it (it is regenerated in a minute, but never worth pruning between asset updates)
+  const derived = (r) => {
+    const low = r.toLowerCase();
+    return low.endsWith('.webp') && listed.has(low.slice(0, -'.webp'.length));
+  };
+  return onDisk.filter((r) => !listed.has(r.toLowerCase()) && !derived(r) && !r.startsWith('local/'));
 }
 
 const mb = (n) => `${(n / 1048576).toFixed(1)} MB`;
@@ -310,7 +317,15 @@ function tidyManifest(m) {
   if (m.skillsById) {
     for (const [sid, iconId] of Object.entries(m.skillsById)) if (!m.skills?.[iconId]) delete m.skillsById[sid];
   }
-  for (const c of Object.values(m.chars || {})) if (c.spine && !Object.keys(c.spine).length) delete c.spine;
+  for (const c of Object.values(m.chars || {})) {
+    if (c.spine && !Object.keys(c.spine).length) delete c.spine;
+    // 干员皮肤 (custom_docs/SKINS.md): a skin whose Front model failed to download has no usable spine — drop it entirely,
+    // and drop the whole `skins` object when nothing is left (resolveTemplate already dropped its file leaves).
+    if (c.skins) {
+      for (const [skinId, s] of Object.entries(c.skins)) if (!s.spine) delete c.skins[skinId];
+      if (!Object.keys(c.skins).length) delete c.skins;
+    }
+  }
 }
 
 /**
@@ -331,7 +346,10 @@ export function tidyVoiceTrees(m) {
 function countStats(m, bytes, files) {
   const vals = (o) => Object.values(o || {});
   const spines = new Set();
-  for (const c of vals(m.chars)) for (const s of vals(c.spine)) spines.add(s.skel);
+  for (const c of vals(m.chars)) {
+    for (const s of vals(c.spine)) spines.add(s.skel);
+    for (const sk of vals(c.skins)) for (const s of vals(sk.spine)) spines.add(s.skel);
+  }
   for (const e of vals(m.enemies)) if (e.spine) spines.add(e.spine.skel);
   for (const t of vals(m.tokens)) if (t.spine) spines.add(t.spine.skel);
   return {
@@ -344,6 +362,9 @@ function countStats(m, bytes, files) {
     tokens: Object.keys(m.tokens || {}).length,
     tokensWithSpine: vals(m.tokens).filter((t) => t.spine).length,
     spineModels: spines.size,
+    // 干员皮肤 (custom_docs/SKINS.md): how many are actually installed, and on how many operators
+    skins: vals(m.chars).reduce((n, c) => n + vals(c.skins).length, 0),
+    charsWithSkins: vals(m.chars).filter((c) => c.skins).length,
     bonds: Object.keys(m.bonds || {}).length,
     items: Object.keys(m.items || {}).length,
     bands: Object.keys(m.bands || {}).length,
@@ -409,12 +430,18 @@ async function main() {
   log(`[assets] root ${ROOT}`);
   if (!skelParserAvailable()) throw new Error('@pixi-spine/runtime-3.8 not found — run `npm install` first');
 
-  const [assets07, ops03, enemies05, maps05] = await Promise.all([
+  const [assets07, ops03, enemies05, maps05, skins08] = await Promise.all([
     readJson('docs/research/07-assets.json'),
     readJson('docs/research/03-operators.json'),
     readJson('docs/research/05-enemies.json'),
     readJson('docs/research/05-maps.json'),
+    // 干员皮肤 (custom_docs/SKINS.md). Optional: without the file the manifest simply carries no skins.
+    readJson('docs/research/08-skins.json').catch(() => null),
   ]);
+  // Which of them to build. Empty by default (custom_docs/SKINS.md): tools/install-skins.mjs adds ids here when a player
+  // installs one, so a normal `npm run assets` never pulls the whole ~190 MB set.
+  const installedSkins = await readJson('data/skins-installed.json').catch(() => null);
+  const skinsInstalled = new Set(Array.isArray(installedSkins?.installed) ? installedSkins.installed : []);
   const proxyPrefix = resolveProxyPrefix(opts.source, opts.offline);
   const verifier = opts.sourceSnapshot ? new SourceVerifier(JSON.parse(await readFile(opts.sourceSnapshot, 'utf8'))) : undefined;
   const source = await selectDownloadSource({ mode: opts.source, offline: opts.offline, proxyPrefix, log, verified: !!verifier });
@@ -422,24 +449,15 @@ async function main() {
   const network = { source, proxyPrefix, mirrorPolicy, verifier };
   const { audioData, modelsData, charword } = await loadIndexes(ROOT, { refresh: opts.refreshIndex && !opts.offline, offline: opts.offline, log, ...network });
   const audio = indexAudio(audioData);
-  // Skill attack slots follow each operator's mode list when the local fx index is on disk (#679). It is a client
-  // extract (public/assets is not in git); without it the plan keeps the filename-letter fallback.
-  const fxIndexPath = join(ROOT, 'public', 'assets', 'local', 'fx', 'index.json');
-  let charModes = null;
-  if (existsSync(fxIndexPath)) {
-    const fxIndex = JSON.parse(await readFile(fxIndexPath, 'utf8'));
-    charModes = charModesFromIndex(fxIndex);
-    log(`[fx] skill modes for ${charModes.size} operators`);
-  } else {
-    log('[fx] no local fx index — skill attack slots stay on the filename letter');
-  }
   // The game data built by tools/build-data.mjs (when present) may reference more
   // spawnable enemies/tokens than research lists (e.g. 机变 enemy swaps): cover them too.
-  const [dataEnemies, dataTokens, dataBosses, dataBackups, dataChess] = await Promise.all(
-    ['data/enemies.json', 'data/tokens.json', 'data/bosses.json', 'data/backups.json', 'data/chess.json'].map((f) => readJson(f).catch(() => null)));
-  const extras = dataExtras(dataBackups, dataChess);
+  const versionSets = versionAssetData(ROOT);
+  const all = presentationUnion(versionSets);
+  log(`[versions] planning presentation for ${versionSets.length} official versions`);
   const extraHandbook = {};
-  for (const b of Object.values(dataBosses || {})) if (b?.enemyKey && typeof b.handbookId === 'string') extraHandbook[b.enemyKey] = b.handbookId;
+  for (const d of versionSets) for (const b of Object.values(d.bosses || {})) {
+    if (b?.enemyKey && typeof b.handbookId === 'string') extraHandbook[b.enemyKey] ??= b.handbookId;
+  }
   const localEnemySpines = await syncLocalSpines(opts, 'enemy');
   const localTokenSpines = await syncLocalSpines(opts, 'token');
   const statsTemplate = await statsTemplateJobs(ROOT, { offline: opts.offline || opts.dryRun, log });
@@ -447,22 +465,26 @@ async function main() {
     assets07, ops03, enemies05, maps05, audio, modelsData, charword, voiceLang: opts.voiceLang,
     // default: only the slots a battle can play (plan.mjs VOICE_BATTLE_SLOTS); --voice-all takes the whole official set
     voiceSlots: opts.voiceAll ? null : undefined,
+    skins08, skinsInstalled,
     optionalVoice: opts.optionalVoice,
-    extraEnemyIds: Object.keys(dataEnemies || {}),
-    extraTokenIds: [...Object.keys(dataTokens || {}), ...extras.tokenIds],
+    extraEnemyIds: Object.keys(all.enemies),
+    extraTokenIds: Object.keys(all.tokens),
     extraHandbook,
     localEnemySpines,
     localTokenSpines,
-    extraOperators: extras.extraOperators,
-    moduleTypes: extras.moduleTypes,
+    extraOperators: all.operators,
+    extraBands: all.bands,
+    extraItems: all.items,
+    extraBonds: all.bonds,
+    moduleTypes: all.moduleTypes,
     statsTemplate,
-    charModes,
   });
   const leaves = collectLeaves(plan.template);
+  const skinCount = Object.values(plan.template.chars).reduce((n, c) => n + Object.keys(c.skins || {}).length, 0);
   log(`[plan] ${leaves.length} files + ${plan.models.size} Spine models ` +
     `(${Object.keys(plan.template.chars).length} chars, ${Object.keys(plan.template.enemies).length} enemies, ` +
     `${Object.keys(plan.template.tokens).length} tokens, ${Object.keys(plan.template.ui).length} UI sprites, ` +
-    `${Object.keys(plan.template.audio.sfx.units).length} units with SFX, ` +
+    `${skinCount} skins, ${Object.keys(plan.template.audio.sfx.units).length} units with SFX, ` +
     `${Object.keys(plan.template.audio.voice).length} operators with ${opts.voiceLang.toUpperCase()} voice, ` +
     `${Object.keys(plan.template.audio.voiceJp || {}).length} with JP voice, ` +
     `${Object.keys(plan.template.audio.voiceEn || {}).length} with EN, ` +
@@ -513,13 +535,23 @@ async function main() {
     root: ASSETS, spine: spine.entries, sourceOf: (rel) => dl.ledger.files[rel]?.url,
     ...(verifier ? { available: (rel) => dl.accepted.has(rel) } : null),
   });
-  const body = resolved.value;
+  let body = resolved.value;
   tidyManifest(body);
   tidyVoiceTrees(body);
   const fontFaces = {};
   for (const [name, f] of Object.entries(fonts.files)) fontFaces[name] = f;
   body.fonts = opts.addOnly && current?.fonts ? current.fonts
     : (verifier ? fonts.css : existsSync(join(FONTS, 'fonts.css'))) ? { css: '/fonts/fonts.css', faces: fontFaces } : { faces: fontFaces };
+  if (opts.addOnly && current) {
+    const { version, hash, generator, stats, ...previous } = current;
+    body = addManifestEntries(previous, body);
+    // Retained entries still participate in size accounting and orphan detection.
+    const files = (v) => {
+      if (typeof v === 'string' && v.startsWith('/assets/')) resolved.files.add(v.slice('/assets/'.length));
+      else if (v && typeof v === 'object') for (const x of Object.values(v)) files(x);
+    };
+    files(body);
+  }
   const bytes = totalBytes(ASSETS, resolved.files);
   const manifest = {
     version: MANIFEST_VERSION,
@@ -535,7 +567,7 @@ async function main() {
   const orphans = orphanFiles(await listFiles(ASSETS), new Set([...resolved.files, ...dl.preserved]));
   if (opts.prune) for (const r of orphans) { try { await unlink(join(ASSETS, r)); } catch { /* ignore */ } }
 
-  const charIds = Object.keys(assets07.operators || {});
+  const charIds = Object.keys(plan.template.chars);
   const required = requiredMisses(manifest, charIds);
   // Leaves the plan had resolved and the manifest loses here (no alternative of theirs on disk): reported on their own
   // line below and kept in the report, whether or not they shrink the committed manifest.

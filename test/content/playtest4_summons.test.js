@@ -72,6 +72,25 @@ test('#12 炎佑 stays where it is when no enemy is on the field (no fixed retur
   checkInvariants(h.b);
 });
 
+test('#12 炎佑: a flying ally does not keep holding the ground tile it was summoned on', REAL, () => {
+  // 它是贴地悬浮的空中单位：飞走以后出生格必须立刻回到可用状态（旧实现只改 x / y，tileR / tileC 留在出生格，
+  // 整场都占着那一格）。
+  const h = makeBattle({ defs: { enemies: { enemy_dummy: dummy() } }, units: [], enemies: [{ key: 'enemy_dummy', pos: [9, 4] }], autoFinish: false, timeLimit: 90 });
+  h.step();
+  const [y] = spawnYanyou(h.b, 'p1', { atk: 0, hp: 5000 });
+  const home = [y.tileR, y.tileC];
+  assert.equal(h.b.unitAt(home[0], home[1]), y, 'it owns its summon tile while it stands there');
+  assert.equal(h.b.isReservedTile(home[0], home[1]), true, 'so the tile takes no deployment then');
+  const e = h.enemy('enemy_dummy');
+  assert.ok(h.runUntil(() => dist(y, e) <= 0.3, 30), 'flies over the enemy');
+  h.step();
+  assert.notDeepEqual([y.tileR, y.tileC], home, 'its tile record follows it');
+  assert.equal(h.b.unitAt(home[0], home[1]), null, 'the summon tile is free again');
+  assert.equal(h.b.isReservedTile(home[0], home[1]), false, 'and no longer reserved');
+  assert.equal(h.b.unitAt(y.tileR, y.tileC), y, 'the tile it hovers over is the one it holds');
+  checkInvariants(h.b);
+});
+
 test('#12 炎佑 tracks the highest-aggro enemy of the whole field (least remaining path), not the nearest one', REAL, () => {
   // two standing enemies on the walk route to the goal (9,2): (9,4) is 2 tiles from it, (12,9) far away
   const h = makeBattle({ defs: { enemies: { enemy_dummy: dummy() } }, units: [], enemies: [{ key: 'enemy_dummy', pos: [12, 9] }, { key: 'enemy_dummy', pos: [9, 4] }], autoFinish: false, timeLimit: 90 });

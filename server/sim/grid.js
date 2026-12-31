@@ -57,6 +57,7 @@
 
 import { ROWS, COLS } from './constants.js';
 import { hypot } from './detmath.js';
+import { TERRAIN_BY_TILEKEY } from '../../shared/terrain.js';
 
 /** Move cost of an obstacle-like tile (client `Tile.get_moveCost`: obstacle-like ? 1000 : 1). */
 export const OBSTACLE_COST = 1000;
@@ -99,7 +100,7 @@ export const DEFAULT_LEGEND = Object.freeze({
  */
 export const DEPLOY_REFUSED_TILES = Object.freeze(new Set(['tile_deepsea']));
 
-const TERRAIN_BY_KEY = { tile_mire: 'mire', tile_smog: 'smog', tile_deepsea: 'deepsea', tile_infection: 'infection', tile_deepwater: 'deepsea' };
+const TERRAIN_BY_KEY = TERRAIN_BY_TILEKEY;
 const SPECIAL_BY_KEY = { tile_start: 'start', tile_end: 'end', tile_telin: 'telin', tile_telout: 'telout' };
 
 function normPass(v) {
@@ -151,7 +152,7 @@ export class Grid {
     this.rows = ROWS;
     this.cols = COLS;
     const rows = Array.isArray(this.stage.rows) ? this.stage.rows : [];
-    const legend = this.stage.legend || {};
+    const legend = this.stage.legend || this.stage.tiles || {};
     const cache = new Map();
     const info = (g) => {
       if (!cache.has(g)) cache.set(g, Object.freeze(normalizeLegendEntry(g, legend[g])));

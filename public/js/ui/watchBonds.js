@@ -61,7 +61,7 @@ export function bondOwnerId({ pub, myId, fieldId = null, field = null, layer = '
     return ok(pid) ? pid : myId;
   }
   const meta = isObj(field) && field.fieldId === fieldId ? field : null;
-  const sides = meta ? sidesOf(meta) : {};
+  const sides = meta ? sidesOf(meta, pub) : {};
   if (halves && meta && (layer === 'L' || layer === 'R')) {
     const pid = Object.keys(sides).find((id) => sides[id] === layer);
     if (ok(pid)) return pid;

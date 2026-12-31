@@ -378,7 +378,10 @@ export function normalizeStage(id, s) {
     stats: d.stats ?? null,
     raw: d,
   }));
-  return { _norm: true, id: s.id ?? s.stageId ?? id, name: s.name ?? id, rows, legend: s.legend ?? s.tiles ?? null, devices, special: s.special ?? null, raw: s };
+  // `mapVariant` / `sceneId` / `mapChars` are the arena `shared/stageVariant.js` picked for this battle: keep them so the
+  // content that reads the sim-ready stage (tokens.js map characters) sees the same arena as the rows and devices.
+  return { _norm: true, id: s.id ?? s.stageId ?? id, name: s.name ?? id, rows, legend: s.legend ?? s.tiles ?? null, devices, special: s.special ?? null,
+    mapVariant: s.mapVariant ?? null, sceneId: s.sceneId ?? null, mapChars: s.mapChars ?? null, raw: s };
 }
 
 function pairOf(v) {
@@ -567,6 +570,7 @@ export class DataSource {
       waves: asMap(unwrap(raw.waves, 'waves'), 'id') ?? {},
       backups: raw.backups && typeof raw.backups === 'object' && raw.backups.units ? raw.backups : null,
       effects: raw.effects && typeof raw.effects === 'object' ? raw.effects : null,
+      config: raw.config ?? null,
     };
     this.fallback = fallback;
     this._chess = new Map();

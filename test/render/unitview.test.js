@@ -43,17 +43,6 @@ function view(info, opts = {}, assets = store()) {
   return new UnitView(ctx, { id: 1, side: 'ally', kind: 'chess', defId: 'char_x', tier: 3, x: 5, y: 12, maxHp: 1000, ...info }, opts);
 }
 
-test('prep pips retain both equipment slots and a zero-slot morph, then remove only unequipped pips', () => {
-  const v = view({}, { prep: true });
-  v.setItems(['one', 'two', 'morph']);
-  assert.deepEqual(v.itemPips.map((p) => p._url), ['one', 'two', 'morph']);
-  v.setItems(['one', 'two']);
-  assert.deepEqual(v.itemPips.map((p) => p._url), ['one', 'two']);
-  v.setItems([]);
-  assert.equal(v.itemPips.length, 0);
-  v.destroy();
-});
-
 describe('tier chips', () => {
   test('summon tokens in the hand show no tier chip (tokens have no tier)', async () => {
     const v = view({ kind: 'token', defId: 'token_10028_vigil_wolf', avatar: 'token_10028_vigil_wolf' }, { prep: true });
@@ -72,6 +61,72 @@ describe('tier chips', () => {
     e.update(1 / 60, cam(), 0);
     assert.equal(e.chip, null);
   });
+});
+
+test('equipment beside the upper-left tier badge shows at most two filled slots', () => {
+  const v = view({ kind: 'op' }, { prep: true });
+  const camera = cam();
+  v.update(1 / 60, camera, 0);
+  assert.ok(v.chip.x < v.screen.x && v.chip.y < v.screen.y);
+  assert.equal(v.equipmentBadge, undefined);
+
+  v.setEquipmentCount(1);
+  v.update(1 / 60, camera, 0);
+  const one = v.equipmentBadge.texture;
+  assert.equal(v.equipmentBadge.visible, true);
+  assert.ok(v.equipmentBadge.x > v.chip.x);
+  assert.equal(v.equipmentBadge.y, v.chip.y);
+  assert.equal(v.equipmentBadge.height, v.chip.height);
+
+  v.setEquipmentCount(2);
+  const two = v.equipmentBadge.texture;
+  assert.notEqual(two, one);
+  v.setEquipmentCount(3);
+  assert.equal(v.equipmentBadge.texture, two);
+  assert.equal(v.equipmentCount, 2);
+  v.setEquipmentCount(0);
+  assert.equal(v.equipmentBadge.visible, false);
+  v.destroy();
+});
+
+test('operator HP and SP follow the feet while the tier and enemy HP stay above the model', () => {
+  const operator = view({ kind: 'op' });
+  const enemy = view({ kind: 'enemy', side: 'enemy', boss: true });
+  const camera = cam();
+  operator.spMax = 20;
+  for (const z of [0, 0.5]) {
+    operator.setWorld(5, 12, z);
+    operator.update(1 / 60, camera, 0);
+    assert.ok(operator.hpFill.visible && operator.spFill.visible);
+    assert.ok(operator.hpBg.y - operator.hpBg.height / 2 > operator.screen.y);
+    assert.ok(operator.spFill.y > operator.hpFill.y);
+    assert.ok(operator.chip.y < operator.screen.y);
+  }
+  enemy.update(1 / 60, camera, 0);
+  assert.ok(enemy.hpFill.visible && enemy.hpFill.y < enemy.screen.y);
+  const nearer = new UnitView(operator.ctx, { ...operator.info, id: 2, y: 11 });
+  nearer.update(1 / 60, camera, 0);
+  assert.equal(operator.hpFill.parent, operator.barHud);
+  assert.equal(operator.barHud.parent, nearer.root.parent);
+  assert.ok(operator.root.zIndex < operator.barHud.zIndex && operator.barHud.zIndex < nearer.root.zIndex);
+  assert.equal(operator.chip.parent, operator.ctx.layers.bars.children[0]);
+  const barHud = operator.barHud;
+  operator.destroy();
+  assert.equal(barHud.parent, null);
+  nearer.destroy();
+  enemy.destroy();
+});
+
+test('bench models retain most of their normal size and recover their full size on deployment', () => {
+  const v = view({ kind: 'op', x: 6, y: 7 }, { prep: true });
+  v.setWorld(6, 7, 0.4);
+  const camera = cam();
+  v.update(1 / 60, camera, 0, true);
+  assert.equal(v.body.scale.x, 0.9);
+  assert.equal(v.screen.y, camera.project(6, 7, 0.4).y);
+  v.update(1 / 60, camera, 1 / 60);
+  assert.equal(v.body.scale.x, 1);
+  v.destroy();
 });
 
 describe('fallback portraits (avatar diamonds)', () => {
@@ -241,20 +296,27 @@ describe('bounds (view.pieceScreenRect)', () => {
     assert.ok(Math.abs(fr.y - (foe.screen.y - foe._headTiles * foe.screen.s)) < 1e-6 && foe._headTiles > 1.5, 'its own height');
   });
 
-  test('item plates: floating above the slot; centred on the pointer while dragged (lifted)', async () => {
+  test('item plates sit behind the operator row and rise over the drop target while dragged', async () => {
     const { ItemView } = await import('../../public/js/render/units.js');
     const ctx = fakeViewCtx(fake.P, { assets: store(), cam });
-    const it = new ItemView(ctx, { id: 'p:9', uid: 9, defId: 'item_x', x: 3, y: 7 });
-    it.setWorld(3, 7, 0.16);
-    it.update(1 / 60, cam(), 0);
+    const operator = view({ x: 4, y: 7 }, { prep: true });
+    operator.update(1 / 60, cam(), 0, true);
+    const it = new ItemView(ctx, { id: 'p:9', uid: 9, defId: 'item_x', x: 4, y: 8 });
+    it.setWorld(4, 8, 0.16);
+    it.update(1 / 60, cam(), 0, true);
+    assert.ok(it.root.zIndex < operator.root.zIndex);
     let r = it.bounds();
     assert.ok(Math.abs(r.y + r.height - it.screen.y) < 1e-6, 'resting: the plate above its anchor');
     it.lift = 0.3;
+    it.setWorld(4, 7, 0.16);
     it.update(1 / 60, cam(), 0);
+    assert.ok(it.root.zIndex > operator.root.zIndex);
     r = it.bounds();
-    const g = cam().project(3, 7, 0.16);
+    const g = cam().project(4, 7, 0.16);
     assert.ok(Math.abs(r.x + r.width / 2 - g.x) < 1e-6 && Math.abs(r.y + r.height / 2 - g.y) < 1e-6, 'dragged: centred on its ground point (the pointer)');
     assert.equal(it.plate.anchor.y, 0.5);
+    operator.destroy();
+    it.destroy();
   });
 });
 
@@ -622,6 +684,20 @@ describe('a push / pull slide (推拉: the official impulse under friction)', ()
       step(v, v.slide.dur / 2);
       assert.equal(v.visFacing, sign, 'the slide and sampled velocity retain that facing');
     }
+  });
+
+  test('a scripted face turns a standing enemy, and a slide keeps its own facing', async () => {
+    const v = await view(11);
+    v.sync({ x: 5, y: 12, hp: 100, maxHp: 100, sp: 0, spMax: 0, flags: 0, anim: 0, vx: 0, face: 1 });
+    assert.equal(v.visFacing, 1, 'a block freezes velocity; the published sign still turns the model');
+    v.sync({ x: 5, y: 12, hp: 100, maxHp: 100, sp: 0, spMax: 0, flags: 0, anim: 0, vx: 0 });
+    assert.equal(v.visFacing, 1, 'no face leaves the last sign');
+    v.sync({ x: 4.5, y: 12, hp: 100, maxHp: 100, sp: 0, spMax: 0, flags: 0, anim: 0, vx: -1 });
+    assert.equal(v.visFacing, -1, 'a walk without a published face follows velocity');
+    v.slideTo(6.5, 12, { keepFacing: true });
+    v.sync({ x: 6.5, y: 12, hp: 100, maxHp: 100, sp: 0, spMax: 0, flags: 0, anim: 0, vx: 0, face: 1 });
+    assert.equal(v.visFacing, -1, 'a slide ignores the published sign');
+    v.destroy();
   });
 
   test('a snapshot in flight does not teleport it (the slide owns the position until it lands)', async () => {

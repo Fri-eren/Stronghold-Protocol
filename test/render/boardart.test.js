@@ -15,6 +15,7 @@ import { MATERIALS as CROPS, SOURCES, BACKDROP, decodePng, encodePng, rectStats,
 import { MATERIALS } from '../../public/js/render/textures.js';
 import { parseStage, buildTileQuads, boxQuads, buildPlaneQuads, deviceBoxOf, DEVICE_BOX, splitQuadGroups } from '../../public/js/render/tiles.js';
 import { FX_KINDS, fxSpec, tilesAround } from '../../public/js/render/fx.js';
+import { FxSim } from '../../public/js/render/fx/simfx.js';
 import { statusIconKey } from '../../public/js/render/style.js';
 import { STATUS_KEYS } from '../../public/js/render/textures.js';
 import { createAssets, localAssetUrl } from '../../public/js/assets.js';
@@ -157,6 +158,27 @@ describe('sim fx coverage', () => {
     }
   };
   walk(path.join(ROOT, 'server/sim'));
+
+  test('regulation projectiles, bursts and healing use the rendered target in procedural mode', () => {
+    const calls = [];
+    const target = { x: 6.4, y: 7, z: 0.1 };
+    const fx = Object.assign(new FxSim(), {
+      ctx: { view: (id) => id === 2 ? target : null, cam: () => ({ project: () => ({ s: 1 }) }) },
+      _chest: () => ({ s: 1 }),
+      _oxiBolt: (...args) => calls.push(args),
+      explosion: (x, y, z, r) => calls.push([x, y, z, r]),
+      heal: (v) => calls.push(v),
+    });
+    const hit = { id: 1, target: 2 };
+    for (const kind of ['mujicaNote1', 'mujicaNote8', 'mujicaOrgan']) {
+      fx.simFx(kind, 6, 7, { ...hit, fx0: 3, fy0: 4, dur: 0.4 });
+      assert.deepEqual(calls.pop(), [3, 4, 6.4, 7, 0.2, 0xda8eea, null], kind);
+    }
+    fx.simFx('nightmareWake', 6, 7, hit);
+    assert.deepEqual(calls.pop(), [6.4, 7, 0.1, 1.5]);
+    fx.simFx('personaHeal', 6, 7, hit);
+    assert.equal(calls.pop(), target);
+  });
 
   test('every fx kind literal in server/sim has an explicit visual', () => {
     assert.ok(kinds.size > 50, `found ${kinds.size} kinds`);
@@ -313,6 +335,25 @@ describe('local-art manifest helpers', () => {
     assert.equal(missing.localUrl('map/autochess', 'TX_autochessi_D'), null);
     const broken = createAssets({ manifest: {}, fetch: async () => { throw new Error('offline'); } });
     assert.equal(await broken.local(), null);
+  });
+
+  test('the 2D board waits for hashes and versions its derived CDN crop table', async (t) => {
+    const previous = { fetch: globalThis.fetch, cdn: globalThis.__spAssetCdn, ready: globalThis.__spManifestReady };
+    t.after(() => { globalThis.fetch = previous.fetch; globalThis.__spAssetCdn = previous.cdn; globalThis.__spManifestReady = previous.ready; resetBoardArt(); });
+    const base = 'https://cdn.example', dir = '/assets/local/map/autochess/';
+    globalThis.__spAssetCdn = { base, manifest: '/assets-manifest.json?v=1234567890abcdef' };
+    let publish;
+    globalThis.__spManifestReady = new Promise((resolve) => { publish = resolve; });
+    const asked = [];
+    const tiles = { materials: {}, source: { D: { path: dir + 'TX_autochessi_D.png' } } };
+    globalThis.fetch = async (url) => { asked.push(url); return { ok: true, json: async () => tiles }; };
+    resetBoardArt();
+    const loading = loadBoardArt({ local: async () => ({}), localUrl: () => `${base}${dir}TX_autochessi_D.png?v=aaaaaaaaaaaaaaaa`, image: async () => ({ width: 4 }) });
+    await Promise.resolve();
+    assert.deepEqual(asked, [], 'no unversioned request while the manifest is pending');
+    publish({ hashes: { [dir + 'tiles.json']: 'bbbbbbbbbbbbbbbb' } });
+    assert.ok((await loading)?.images.D);
+    assert.deepEqual(asked, [`${base}${dir}tiles.json?v=bbbbbbbbbbbbbbbb`]);
   });
 
   test('board art loads the crop-table textures at the URLs the manifest lists (one download with the 3D board)', async () => {

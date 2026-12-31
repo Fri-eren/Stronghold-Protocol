@@ -25,7 +25,9 @@
 // the pointer, so the pieces under it stay draggable.
 
 import { html, HexBadge, Icon } from './components.js';
-import { GIcon } from './gameComponents.js';
+import { GIcon, Img } from './gameComponents.js';
+import { skillRecordIconUrl } from './assetUrls.js';
+import { data } from '../data.js';
 import { useTileScreen } from './facingWheel.js';
 import { hotkeyLabelOf } from './settings.js';
 import { localAsset } from '../data.js';
@@ -78,9 +80,9 @@ export function underframeRect(g, rem = 100) {
 
 /**
  * @param {{ view: any, uid?: number|null, row: number, col: number, actions: { retreat: boolean, sell: number|null, destroy: boolean },
- *   name?: string, busy?: boolean, onRetreat?: () => void, onSell?: () => void, onDestroy?: () => void }} props
+ *   name?: string, busy?: boolean, skill?: any, onRetreat?: () => void, onSell?: () => void, onDestroy?: () => void }} props
  */
-export function Underframe({ view, uid = null, row, col, actions, name = '', busy = false, onRetreat, onSell, onDestroy }) {
+export function Underframe({ view, uid = null, row, col, actions, name = '', busy = false, skill = null, onRetreat, onSell, onDestroy }) {
   const g = useTileScreen(view, row, col);
   if (!g || !actions) return null;
   const s = g.s > 0 ? g.s : 64;
@@ -108,6 +110,12 @@ export function Underframe({ view, uid = null, row, col, actions, name = '', bus
       <${PlateIcon} sprite="icon_destory" glyph="trash" tone="destroy" />
       <span class="uframe__label">${t('销毁')}</span>
     </button>` : null}
+    ${skill && skill.spCost > 0 && skill.spType !== 'ON_DEPLOY' && skill.skillType !== 'PASSIVE' ? html`
+      <div class="uframe__skill" aria-label=${skill.name}>
+        <${Img} src=${skillRecordIconUrl(data.get('assets'), skill, { empty: false })} class="uframe__skill-icon"
+          fallback=${html`<${GIcon} name="bolt" />`} />
+        <span class="num"><${GIcon} name="bolt" />${skill.initSp ?? 0}/${skill.spCost}</span>
+      </div>` : null}
   </div>`;
 }
 

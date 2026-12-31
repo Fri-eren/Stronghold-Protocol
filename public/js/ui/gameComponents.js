@@ -6,13 +6,20 @@ import { html, Icon, TierChip, Tooltip } from './components.js';
 import { data, useData, localAsset } from '../data.js';
 import { parseRichText, rtClassName } from './richText.js';
 import { t as tr } from '../../../shared/i18n.js';
+import { recoverImageError } from '../image.js';
+import { resourceUrl } from '../resourceUrl.js';
+import { useStore } from '../store.js';
+import { skinsStore, ownerSkin, SKINS_KEY } from './skins.js';
+import { settingsStore } from './settingsStore.js';
 import {
-  uiUrl, chessAvatarUrl, chessPortraitUrl, itemIconUrl, tokenAvatarUrl, enemyIconUrl, bondIconUrl, bandIconUrl,
+  uiUrl, chessAvatarUrl, chessPortraitUrl, shopPortraitUrl, skinIllustrationUrl, itemIconUrl, tokenAvatarUrl, enemyIconUrl, bondIconUrl, bandIconUrl,
 } from './assetUrls.js';
 
 const cx = (...p) => p.flat().filter(Boolean).join(' ');
 
-/** Data files the in-match screens use (`backups`: the 补位 stand-ins' bodies — cards, the board model, the detail card). */
+/** Data files the in-match screens use (`backups`: the 补位 stand-ins' bodies — cards, the board model, the detail card;
+ * the 皮肤 section needs no data file of its own: its catalogue is the code module shared/skin-catalogue.js, and what is
+ * installed comes out of `assets` above, docs/SKINS.md). */
 export const GAME_FILES = ['config', 'assets', 'chess', 'bonds', 'items', 'bands', 'enemies', 'bosses', 'stages', 'tokens',
   'choices', 'effects', 'garrisons', 'factions', 'local', 'backups'];
 
@@ -24,8 +31,9 @@ export const GAME_FILES = ['config', 'assets', 'chess', 'bonds', 'items', 'bands
  */
 export function useGameData() {
   const ready = useData(...GAME_FILES);
-  // (config / factions / choices are read once per memo: a language switch reads them again in the new locale)
-  return useMemo(() => makeLookups(ready), [ready, data.locale()]);
+  // (config / factions / choices are read once per memo: a language switch reads them again in the new locale, a
+  // content switch — a version or a plugin set — from the new files)
+  return useMemo(() => makeLookups(ready), [ready, data.locale(), data.contentId()]);
 }
 
 /** A 自选 operator's summon record (data/backups.json `tokens`, 0.2.0), or null. */
@@ -60,17 +68,58 @@ export function makeLookups(ready = true) {
 
 /**
  * <img> that swaps to a fallback node when the URL is missing or fails.
- * @param {{ src?: string|null, class?: string, alt?: string, fallback?: any, style?: string }} props
+ * @param {{ src?: string|null, class?: string, alt?: string, fallback?: any, style?: string, loading?: 'lazy'|'eager' }} props
  */
-export function Img({ src, class: cls, alt = '', fallback = null, style }) {
+export function Img({ src, class: cls, alt = '', fallback = null, style, loading = 'lazy' }) {
   const [bad, setBad] = useState(null);
+  // A versioned URL that failed (the server answers 503 when the file changed after it started): retry the plain one.
+  const [plain, setPlain] = useState(null);
   if (!src || bad === src) return fallback;
-  return html`<img class=${cls} src=${src} alt=${alt} draggable=${false} loading="lazy" style=${style} onError=${() => setBad(src)} />`;
+  // The published art URL (`/_v/<artTag>/`, or the CDN's per-file hash): immutable for a year, so opening the screen again
+  // never revalidates hundreds of operator pictures. A static host, a test and a non-art URL get the URL unchanged.
+  const resolved = resourceUrl(src);
+  const shown = plain === src ? src : resolved;
+  return html`<img crossorigin="anonymous" class=${cls} loading=${loading} src=${shown} alt=${alt} draggable=${false} decoding="async" style=${style}
+    onError=${(event) => {
+      if (shown !== src && plain !== src) { setPlain(src); return; }
+      recoverImageError(event, () => setBad(src));
+    }} />`;
+}
+
+/** Owner-aware operator pictures, with live selection / settings updates even on an already open card.
+ * `ownerId` omitted = local picker; null = unowned catalogue art. Callers resolve stand-ins / DIY first.
+ * B6, maintainer option A (2026-10-18); docs/SKINS.md and §35.4. Model outfits retain their models.
+ */
+export function OperatorImage({ m, chess, ownerId, skin = null, portrait = false, avatarFallback = false, defaultPortrait = null,
+  portraitClass, avatarClass, illustrationClass, ...props }) {
+  useData('assets');
+  m = data.get('assets') || m;
+  const localSkins = useStore((s) => s[SKINS_KEY], Object.is, skinsStore);
+  const portraits = useStore((s) => s.portraits, Object.is, skinsStore);
+  const otherSkins = useStore((s) => s.otherSkins, Object.is, settingsStore);
+  const selected = useStore((s) => ownerSkin(chess?.charId, { ownerId, skin, myId: s.me.playerId,
+    players: s.match.public?.players || [], localSkins, otherSkins, chessId:chess?.chessId, baseId:chess?.baseId }));
+  const portraitChoice = ownerId === undefined ? portraits[chess?.baseId] ?? portraits[chess?.chessId] ?? portraits[chess?.charId] : null;
+  const art = portrait ? portraitChoice ? shopPortraitUrl(m, chess, portraitChoice) : !selected && defaultPortrait ? defaultPortrait : chessPortraitUrl(m, chess, { skin: selected }) : null;
+  const src = art || (!portrait || avatarFallback ? chessAvatarUrl(m, chess, { skin: selected }) : null);
+  const picture = html`<${Img} ...${props} src=${src} class=${art ? portraitClass ?? props.class : avatarClass ?? props.class} />`;
+  if (!illustrationClass) return picture;
+  const e2Illustration = /^char_\w+$/.test(chess?.charId || '') ? `/assets/char/illust/${chess.charId}_2.webp` : null;
+  const baseIllustration = html`<${Img} src=${e2Illustration} class=${illustrationClass} fallback=${picture} />`;
+  const skinArt = skinIllustrationUrl(m, chess, selected) || skinIllustrationUrl(m, chess, portraitChoice);
+  return skinArt ? html`<${Img} key="skin" src=${skinArt} class=${illustrationClass} fallback=${baseIllustration} />` : baseIllustration;
 }
 
 /** Official UI sprite by 'group/key' with a fallback. */
-export function Sprite({ k, class: cls, fallback = null }) {
-  return html`<${Img} src=${uiUrl(data.get('assets'), k)} class=${cx('sprite', cls)} fallback=${fallback} />`;
+export function Sprite({ k, class: cls, fallback = null, loading = undefined }) {
+  return html`<${Img} src=${uiUrl(data.get('assets'), k)} class=${cx('sprite', cls)} fallback=${fallback} loading=${loading} />`;
+}
+
+/** Official promotion phase from the resolved record's status (not its shop tier or normal / golden form). */
+export function PromotionIcon({ m, phase, class: cls }) {
+  if (!Number.isInteger(phase) || phase < 0 || phase > 2) return null;
+  return html`<${Img} src=${uiUrl(m, `elite/elite_${phase}`)} class=${cls}
+    fallback=${html`<small class=${cls}>E${phase}</small>`} />`;
 }
 
 /**
@@ -102,11 +151,12 @@ export const isGoldenPiece = (piece, chess) => !!(piece?.golden || chess?.isGold
 /**
  * Square unit thumbnail for a piece / chess / item / token / enemy: art + tier chip + elite frame.
  * @param {{ kind?: 'chess'|'item'|'token'|'enemy', id: string, golden?: boolean, size?: 'xs'|'sm'|'md'|'lg', tier?: number,
- *   showTier?: boolean, class?: string, dim?: boolean, badge?: any, title?: string, rec?: any }} props
+ *   showTier?: boolean, class?: string, dim?: boolean, badge?: any, title?: string, rec?: any, ownerId?: string|null, skin?: string|null }} props
  *   `rec`: the chess record to draw instead of the data's (a 自选 piece's composed record — 0.2.0, gameLogic/diy.js; a
  *   补位 stand-in's — gameLogic/standIn.js: drawn with a small 「替补」 mark in the corner)
+ *   `skin`: the 干员皮肤 this operator wears, when the caller has it (the roster / detail fallback; docs/SKINS.md)
  */
-export function UnitThumb({ kind = 'chess', id, golden, size = 'md', tier, showTier = true, class: cls, dim = false, badge = null, title, rec = null }) {
+export function UnitThumb({ kind = 'chess', id, golden, size = 'md', tier, showTier = true, class: cls, dim = false, badge = null, title, rec = null, ownerId, skin = null }) {
   const m = data.get('assets');
   let src = null;
   let name = '';
@@ -115,7 +165,7 @@ export function UnitThumb({ kind = 'chess', id, golden, size = 'md', tier, showT
   if (kind === 'chess') {
     const c = rec || data.lookup('chess', id);
     si = rec && typeof rec.standInFor === 'string' && rec.standInFor ? rec : null;
-    src = chessAvatarUrl(m, c);
+    src = chessAvatarUrl(m, c, { skin });
     name = c?.name || '';
     t = t ?? c?.tier;
     golden = golden ?? !!c?.isGolden;
@@ -138,7 +188,9 @@ export function UnitThumb({ kind = 'chess', id, golden, size = 'md', tier, showT
   return html`<span class=${cx('uthumb', `uthumb--${size}`, `uthumb--${kind}`, golden && 'is-golden', dim && 'is-dim', t && `uthumb--t${Math.max(1, Math.min(6, t | 0))}`, cls)}
       title=${title ?? name}>
     <span class="uthumb__art">
-      <${Img} src=${src} fallback=${html`<span class="uthumb__glyph">${glyph}</span>`} />
+      ${kind === 'chess'
+        ? html`<${OperatorImage} m=${m} chess=${rec || data.lookup('chess', id)} ownerId=${ownerId} skin=${skin} fallback=${html`<span class="uthumb__glyph">${glyph}</span>`} />`
+        : html`<${Img} src=${src} fallback=${html`<span class="uthumb__glyph">${glyph}</span>`} />`}
     </span>
     ${showTier && t && kind !== 'enemy' && kind !== 'token' ? html`<${TierChip} tier=${t} golden=${golden} size="sm" class="uthumb__tier" />` : null}
     ${kind === 'token' ? html`<span class="uthumb__tag">${tr('召唤')}</span>` : null}
@@ -179,6 +231,9 @@ export function gearPath({ teeth = 8, rTip = 10, rRoot = 7.4, tipW = 3.2, rootW 
 /** Extra 24×24 glyphs used by the in-match HUD (original shapes). */
 export const GLYPHS = Object.freeze({
   gear: gearPath(),
+  // a terminal window with a `>` prompt and a caret: the developer console button (game.js) — it must not read as a
+  // second gear next to 设置, which is what it did while it reused `gear`
+  console: 'M2 4h20v16H2zM4 6v12h16V6zM6.5 9.3 7.9 7.9 12.4 12 7.9 16.1 6.5 14.7 9.5 12zM13 14.2h5v1.8h-5z',
   eye: 'M12 5c5 0 9 4.5 10 7-1 2.5-5 7-10 7S3 14.5 2 12c1-2.5 5-7 10-7zm0 3a4 4 0 1 0 0 8 4 4 0 0 0 0-8zm0 2a2 2 0 1 1 0 4 2 2 0 0 1 0-4z',
   emote: 'M8.2 2h7.6L22 8.2v7.6L15.8 22H8.2L2 15.8V8.2zM8.5 8.5v3h2v-3zm5 0v3h2v-3zM7.8 14.2a5.5 5.5 0 0 0 8.4 0l-1.5-1.3a3.5 3.5 0 0 1-5.4 0z',
   dp: 'M13 2 4 13.5h6.2L9 22l11-12.5h-6.4z',
@@ -226,11 +281,12 @@ export function CoinGlyph({ class: cls }) {
 }
 
 /** Bond glyph image (white mask tinted by CSS) or first-letter fallback. */
-export function BondGlyph({ bondId, class: cls }) {
+export function BondGlyph({ bondId, class: cls, preferredSrc = null }) {
   const b = data.lookup('bonds', bondId);
   const src = bondIconUrl(data.get('assets'), bondId);
+  const glyph = html`<${Img} src=${src} fallback=${html`<span class="bglyph__txt">${[...(b?.name || '?')][0]}</span>`} />`;
   return html`<span class=${cx('bglyph', cls)} title=${b?.name || bondId}>
-    <${Img} src=${src} fallback=${html`<span class="bglyph__txt">${[...(b?.name || '?')][0]}</span>`} />
+    ${preferredSrc ? html`<${Img} src=${preferredSrc} fallback=${glyph} />` : glyph}
   </span>`;
 }
 
@@ -253,21 +309,32 @@ export function RichTip({ text, children, placement = 'top' }) {
 }
 
 /**
- * Seat-coloured player avatar: band icon when a band is picked, else glyph/robot.
- * @param {{ player: any, size?: 'sm'|'md', self?: boolean, class?: string }} props
+ * Seat-coloured player avatar with account art, a band icon, or a glyph/robot.
+ * @param {{ player: any, avatar?: string|null, size?: 'sm'|'md', self?: boolean, class?: string }} props
  */
-export function PlayerAvatar({ player, size = 'md', self = false, class: cls }) {
+export function playerAvatarStatus(player) {
+  if (player?.status === 'left') return 'left';
+  if (player?.alive === false || player?.status === 'dead') return 'dead';
+  return null;
+}
+
+export function PlayerAvatar({ player, avatar = null, size = 'md', self = false, battleStatusArt = false, class: cls }) {
   const src = player?.bandId ? bandIconUrl(data.get('assets'), player.bandId) : null;
   const glyph = [...(player?.name || '').trim()][0] || '?';
-  const dead = player?.alive === false || player?.status === 'dead';
-  const left = player?.status === 'left';
+  const status = playerAvatarStatus(player);
+  const left = status === 'left';
+  const dead = status === 'dead';
+  const bandArt = html`<${Img} src=${src} fallback=${player?.isBot ? html`<${Icon} name="robot" class="pavatar__bot" />` : html`<span class="pavatar__glyph">${glyph}</span>`} />`;
   const hue = [162, 196, 38, 280][((player?.seat | 0) % 4 + 4) % 4];
   return html`<span class=${cx('pavatar', `pavatar--${size}`, self && 'is-self', dead && 'is-dead', left && 'is-left', player?.isBot && 'is-bot',
       player?.connected === false && !player?.isBot && 'is-offline', cls)} style=${`--seat-hue:${hue}`}>
     <span class="pavatar__img">
-      <${Img} src=${src} fallback=${player?.isBot ? html`<${Icon} name="robot" class="pavatar__bot" />` : html`<span class="pavatar__glyph">${glyph}</span>`} />
+      ${avatar ? html`<${Img} src=${avatar} alt=${player?.name || ''} fallback=${bandArt} />` : bandArt}
     </span>
-    ${dead ? html`<span class="pavatar__x" aria-label=${tr('已淘汰')}><${Icon} name="close" /></span>` : null}
-    ${left ? html`<span class="pavatar__door" aria-label=${tr('已离开')}><${Icon} name="exit" /></span>` : null}
+    ${status ? html`<span class=${left ? 'pavatar__door' : 'pavatar__x'} aria-label=${left ? tr('已离开') : tr('已淘汰')}>
+      <${Img} class="pavatar__status-art" loading="eager"
+        src=${battleStatusArt ? uiUrl(data.get('assets'), left ? 'autochess/player_card_quit' : 'autochess/icon_dead') : null}
+        fallback=${html`<${Icon} name=${left ? 'exit' : 'close'} />`} />
+    </span>` : null}
   </span>`;
 }

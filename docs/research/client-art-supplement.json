@@ -1,0 +1,111 @@
+{
+  "client": "E:/Hypergryph Launcher/games/Arknights Game",
+  "addedUiFiles": 415,
+  "registeredUiEntries": 415,
+  "repairedModels": [
+    "char_002_amiya:front",
+    "char_002_amiya:back",
+    "char_1036_fang2:front",
+    "char_1036_fang2:back",
+    "char_129_bluep:front",
+    "char_129_bluep:back",
+    "char_185_frncat:front",
+    "char_185_frncat:back",
+    "char_194_leto:front",
+    "char_194_leto:back",
+    "char_367_swllow:front",
+    "char_367_swllow:back",
+    "char_4041_chnut:front",
+    "char_4041_chnut:back",
+    "char_4047_pianst:front",
+    "char_4047_pianst:back",
+    "char_4066_highmo:front",
+    "char_4066_highmo:back",
+    "char_4147_mitm:front",
+    "char_4147_mitm:back",
+    "char_4232_hbound:front",
+    "char_4232_hbound:back",
+    "char_455_nothin:front",
+    "char_455_nothin:back",
+    "char_484_robrta:front",
+    "char_484_robrta:back",
+    "char_488_buildr:front",
+    "char_488_buildr:back",
+    "char_499_kaitou:front",
+    "char_499_kaitou:back"
+  ],
+  "repairedFiles": 88,
+  "validation": {
+    "checkedManifestReferences": 21670,
+    "missingManifestFiles": [],
+    "repairedModelsPassed": 30,
+    "verifiedClientUiPngs": 1389,
+    "thirdContentCheckPassed": true
+  },
+  "remainingModelIssues": [
+    "op:char_4045_heidi:back: missing skel",
+    "op:char_618_acrbot:back: missing skel",
+    "token:token_10055_phatm2_mndclv: missing skel",
+    "token:token_10065_demetr_dmtpos: missing skel",
+    "token:token_10071_aglna2_agairp: missing skel"
+  ],
+  "remainingAssetJobs": {
+    "operators": [],
+    "enemies": [
+      "enemy_9016_acstmr"
+    ],
+    "sprites": []
+  },
+  "remainingAssetMisses": [
+    "chars.char_4045_heidi.spine.back (spine op:char_4045_heidi:back)",
+    "chars.char_618_acrbot.spine.back (spine op:char_618_acrbot:back)",
+    "enemies.enemy_5601_entlec.icon",
+    "tokens.token_10055_phatm2_mndclv.avatar",
+    "tokens.token_10055_phatm2_mndclv.spine (spine token:token_10055_phatm2_mndclv)",
+    "tokens.token_10065_demetr_dmtpos.avatar",
+    "tokens.token_10065_demetr_dmtpos.spine (spine token:token_10065_demetr_dmtpos)",
+    "tokens.token_10071_aglna2_agairp.avatar",
+    "tokens.token_10071_aglna2_agairp.spine (spine token:token_10071_aglna2_agairp)"
+  ],
+  "browserValidation": {
+    "models": [
+      {
+        "id": "char_129_bluep",
+        "face": "front",
+        "animation": "Idle",
+        "width": 219.54938507080078,
+        "height": 388.17526721954346
+      },
+      {
+        "id": "char_194_leto",
+        "face": "back",
+        "animation": "Idle",
+        "width": 504.1393737792969,
+        "height": 419.46224212646484
+      },
+      {
+        "id": "char_499_kaitou",
+        "face": "front",
+        "animation": "Idle",
+        "width": 473.0552673339844,
+        "height": 440.5883593559265
+      },
+      {
+        "id": "char_4047_pianst",
+        "face": "front",
+        "animation": "Idle",
+        "width": 304.1352233886719,
+        "height": 473.1837086677551
+      },
+      {
+        "id": "char_4232_hbound",
+        "face": "back",
+        "animation": "Idle",
+        "width": 355.71302032470703,
+        "height": 380.6875903606415
+      }
+    ],
+    "scriptErrors": []
+  },
+  "extractedMissingFilesFromHotfix": 15
+}

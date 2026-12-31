@@ -2,7 +2,7 @@
 // (中文 | English | every pack in public/i18n/, ui/lang.js; a title in an alphabetic script — English — is the big one and
 // the small wordmark above it hides).
 //
-// Pressing 开始 validates the nickname (1..NAME_MAX_LEN chars, no control characters), stores it,
+// Pressing 开始 optionally POSTs the nickname for server approval (no dictionary is delivered), then stores it,
 // marks this tab as "entered" (so reloads skip the title) and hands the name to net.js, which
 // sends `hello` (now, or as soon as the socket is open). The router then shows the lobby.
 //
@@ -10,52 +10,132 @@
 // entry/loading illustration names) it is layered under the CSS art; otherwise the screen is
 // pure CSS/SVG (radar, ridgelines, glow), so it never issues a request that can 404.
 //
-// The full art, under the login box: 下载完整素材 (ui/assetDownload.js — its dialog downloads from this server) and
-// 导入素材包 (ui/assetImport.js — the player's own folder or zip, no server download) side by side, so an import never
-// opens the download (docs/history/0.3.0.md §32.14.39).
 //
 // Plugins (DESIGN §32 P1a, the design study's §7.4): when the server has unofficial plugins (content.plugins of /healthz or
 // welcome — content.js installedCount), the footer says 「本服务器安装了 N 个插件」 — a button that loads the list
 // (ui/pluginPanel.js InstalledPlugins, which fetches the catalogue when it opens); nothing on a server without any, which
 // the page never asks for its catalogue — and the title page loads none of the panel's code.
 
+import { REPOSITORY_URL } from '../../../shared/constants.js';
+import { AnnouncementButton } from '../ui/announcement.js';
+import { recoverImageError } from '../image.js';
 import { ResumeMatchButton } from '../ui/resumeMatch.js';
-import { AssetDownloadButton } from '../ui/assetDownload.js';
-import { AssetImportButton } from '../ui/assetImport.js';
-import { useEffect, useMemo, useState } from '../../vendor/hooks.module.js';
-import { NAME_MAX_LEN, APP_VERSION, DEV_BUILD } from '../../../shared/constants.js';
-import { html, Button, Icon, MicroLabel, TextField, PingPill } from '../ui/components.js';
+import { useEffect, useMemo, useRef, useState } from '../../vendor/hooks.module.js';
+import { NAME_MAX_LEN, APP_VERSION, DEV_BUILD, ERR_TEXT, ERR } from '../../../shared/constants.js';
+import { html, Button, Icon, MicroLabel, PingPill } from '../ui/components.js';
+import { OnlinePill } from '../ui/online.js';
 import { GuideButton } from '../ui/guide.js';
 import { openStats } from './stats.js';
-import { toast } from '../ui/toasts.js';
+import { AboutModal } from '../ui/about.js';
 import { net, identity } from '../net.js';
+import { AuthForm, useCurrentAccount, logoutAccount } from '../ui/accounts.js';
 import { store, useStore, shallowEqual } from '../store.js';
 import { data, useData } from '../data.js';
 import { FullscreenButton, PwaInstallButton, detectFeatures } from '../ui/device.js';
 import { LangToggle, useLang } from '../ui/lang.js';
-import { t, N_ } from '../../../shared/i18n.js';
+import { t, tParts, N_ } from '../../../shared/i18n.js';
 import { scriptOf } from '../../../shared/i18nPacks.js';
 import { GIcon } from '../ui/gameComponents.js';
 import { SettingsModal } from '../ui/settings.js';
+import { useSettings, updateSettings } from '../ui/settings.js';
+import { ResourceLauncher } from '../ui/resourcePanel.js';
 import { installedCount } from '../content.js';
-import { NoticesButton } from '../ui/notices.js';
-import { sanitizeName, isValidName } from '../ui/playerName.js';
+import { seasonOf, startupVersion, versionSeason } from '../versions.js';
+import { AllianceBackdrop, useLobbyArt } from '../ui/allianceScene.js';
+import { RegulationBackdrop, RegulationStill, useRegulationPack, REGULATION } from '../ui/regulationBackdrop.js';
 
-export { stripLoneSurrogates, sanitizeName, isValidName } from '../ui/playerName.js';
+// Same character classes as server/net.js sanitizeName (control, zero-width, bidi, BOM), so a name
+// the client accepts is never rejected by the server's hello validation.
+const CONTROL_CHARS = /[\u0000-\u001f\u007f-\u009f\u00ad\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]/g;
+// Lone surrogates are removed by a scan, not a regex: the lookbehind such a regex needs is a *syntax error* in Safari
+// < 16.4, which would stop the whole client from loading there.
+export function stripLoneSurrogates(str) {
+  let out = '';
+  for (let i = 0; i < str.length; i++) {
+    const c = str.charCodeAt(i);
+    if (c >= 0xd800 && c <= 0xdbff) {
+      const n = i + 1 < str.length ? str.charCodeAt(i + 1) : 0;
+      if (n >= 0xdc00 && n <= 0xdfff) { out += str[i] + str[i + 1]; i++; }
+      continue;
+    }
+    if (c >= 0xdc00 && c <= 0xdfff) continue;
+    out += str[i];
+  }
+  return out;
+}
 
 /**
- * Enter the game shell with a nickname (title → lobby).
- * @param {string} rawName
- * @returns {boolean} false when the name is invalid
+ * Normalise a nickname like the server does (NFC, strip lone surrogates / control / invisible /
+ * bidi characters, collapse whitespace, trim), then clamp to NAME_MAX_LEN UTF-16 code units — the
+ * protocol's `hello.name` limit — without splitting a surrogate pair.
+ * @param {any} raw
+ * @returns {string}
  */
-export function enterSession(rawName) {
+export function sanitizeName(raw) {
+  let s = String(raw ?? '');
+  try { s = s.normalize('NFC'); } catch { /* keep as is */ }
+  s = stripLoneSurrogates(s).replace(/\s+/g, ' ').replace(CONTROL_CHARS, '').replace(/ {2,}/g, ' ').trim();
+  if (s.length > NAME_MAX_LEN) {
+    s = s.slice(0, NAME_MAX_LEN);
+    // Don't leave half a surrogate pair at the end.
+    if (/[\ud800-\udbff]$/.test(s)) s = s.slice(0, -1);
+    s = s.trim();
+  }
+  return s;
+}
+
+/** @param {any} raw @returns {string | null} */
+export function nameError(raw) {
+  const name = sanitizeName(raw);
+  return !name ? N_('请输入博士代号') : null;
+}
+/** @param {any} raw @returns {boolean} */
+export const isValidName = (raw) => nameError(raw) === null;
+
+// Temporary suspension (2026-10-17): restore true together with the Nginx API exception.
+// Keep the HTTP implementation for re-enabling; WebSocket hello still validates names on the server.
+export const NICKNAME_PREFLIGHT_ENABLED = false;
+
+/**
+ * Optional HTTP approval before entering. A stale/unmounted attempt cannot commit.
+ * @param {string} rawName
+ * @param {{ signal?: AbortSignal, isCurrent?: () => boolean, preflight?: boolean }} options
+ * @returns {Promise<boolean>}
+ */
+export async function enterSession(rawName, { signal, isCurrent = () => true, preflight = NICKNAME_PREFLIGHT_ENABLED } = {}) {
   const name = sanitizeName(rawName);
-  if (!name) return false;
-  identity.saveName(name);
-  identity.setEntered(true);
-  store.set((s) => ({ me: { ...s.me, name }, session: { ...s.session, entered: true } }));
-  net.setName(name);
-  return true;
+  if (!isValidName(name)) return false;
+  const controller = new AbortController();
+  const abort = () => controller.abort();
+  if (signal?.aborted) return false;
+  signal?.addEventListener('abort', abort, { once: true });
+  const timer = setTimeout(abort, 8000);
+  try {
+    if (preflight) {
+      const response = await fetch('/api/nickname/validate', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name }), cache: 'no-store', credentials: 'same-origin', signal: controller.signal,
+      });
+      const result = await response.json();
+      if (controller.signal.aborted || !isCurrent()) return false;
+      if (!response.ok || result?.ok !== true) {
+        // Only known codes are interpreted; never display arbitrary response data.
+        throw new Error(result?.code === ERR.NICKNAME_SENSITIVE ? ERR_TEXT.NICKNAME_SENSITIVE : N_('昵称校验失败，请稍后重试'));
+      }
+    }
+    if (controller.signal.aborted || !isCurrent()) return false;
+    identity.saveName(name);
+    identity.setEntered(true);
+    store.set((s) => ({ me: { ...s.me, name }, session: { ...s.session, entered: true } }));
+    net.setName(name);
+    return true;
+  } catch (error) {
+    if (signal?.aborted || !isCurrent()) return false;
+    if (error?.message === ERR_TEXT.NICKNAME_SENSITIVE) throw error;
+    throw new Error(N_('昵称校验失败，请稍后重试'), { cause: error });
+  } finally {
+    clearTimeout(timer); signal?.removeEventListener('abort', abort);
+  }
 }
 
 // data/assets.json `ui` keys are 'group/key' (docs/ASSETS.md).
@@ -110,7 +190,7 @@ const EMBLEM = [
   'XXXXXXXXXXXXX',
 ];
 
-function Emblem() {
+export function Emblem() {
   const dots = useMemo(() => {
     const out = [];
     EMBLEM.forEach((row, r) => {
@@ -162,16 +242,24 @@ const STATUS_TEXT = {
 
 /** Title screen component. */
 export function TitleScreen() {
+  const settings = useSettings();
   const conn = useStore((s) => s.connection, shallowEqual);
+  // 2026-11-12: the title follows the version this browser plays (the lobby's chip and 返回主页 agree)
+  const version = useStore(startupVersion);
+  const regulation = seasonOf(version) === REGULATION;
+  useData('local');
+  const regulationPack = useRegulationPack(regulation);
+  const allianceReady = useLobbyArt();
+  const alliance = !regulation && allianceReady;
+  const regulationStill = Boolean(regulationPack);
   const pendingJoin = useStore((s) => s.ui.pendingJoin);
   useLang(); // re-render on a language switch
-  const currentName = useStore((s) => s.me.name);
-  const [name, setName] = useState(() => currentName || identity.loadName() || '');
-  // An import may restore the current name while this screen remains behind the stats overlay.
-  useEffect(() => {
-    if (currentName) setName((draft) => draft || currentName);
-  }, [currentName]);
+  const [checking, setChecking] = useState(false);
+  const [serverError, setServerError] = useState(() => conn.lastError?.code === ERR.NICKNAME_SENSITIVE ? ERR_TEXT.NICKNAME_SENSITIVE : null);
+  const attempt = useRef(null);
+  useEffect(() => () => { attempt.current?.abort(); attempt.current = null; }, []);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [aboutOpen, setAboutOpen] = useState(false);
   // the list of the server's plugins once loaded (ui/pluginPanel.js — a component in state: set through an updater)
   const [Installed, setInstalled] = useState(null);
   const openPlugins = () => {
@@ -192,10 +280,27 @@ export function TitleScreen() {
   // CSS ridgelines only when there is no ridge art (avoids a swap flash when the art arrives).
   const cssRidges = assetsSettled && (!ridges || ridgesFailed);
 
-  const valid = isValidName(name);
-  const start = () => {
-    if (!valid) { toast(t('请输入博士代号'), 'warn'); return; }
-    enterSession(name);
+  // A successful login / registration (ui/accounts.js AuthForm) enters the game under the account's name.
+  const signIn = async (account) => {
+    if (attempt.current) return;
+    const request = new AbortController();
+    attempt.current = request; setChecking(true); setServerError(null);
+    try {
+      await enterSession(account.name, { signal: request.signal, isCurrent: () => attempt.current === request });
+    } catch (error) {
+      if (attempt.current === request) setServerError(error.message);
+      throw error;
+    } finally {
+      if (attempt.current === request) { attempt.current = null; setChecking(false); }
+    }
+  };
+
+  // 登录状态保持 (2026-10-29): the server's cookie keeps the account across reloads, so a returning player lands on
+  // 「已登录账号 · 以此名字进入」 + 开始 instead of the login form; only 退出登录 (or 切换账号) signs out.
+  const acct = useCurrentAccount().me;
+  const switchAccount = async () => {
+    try { await logoutAccount(); } catch { /* the cookie is cleared locally anyway */ }
+    globalThis.location?.reload?.();
   };
 
   const online = conn.status === 'online' || conn.status === 'connected';
@@ -206,16 +311,22 @@ export function TitleScreen() {
   // a title in an alphabetic script (English, French …) is the big one in the display face and the wordmark above it
   // hides; a CJK / kana / Hangul title keeps the Chinese layout (shared/i18nPacks.js scriptOf — a pack needs no flag)
   const alphabetic = scriptOf(t('卫戍协议')) === 'alphabetic';
-  return html`<div class="screen title-screen">
-    <div class=${`title-bg${bgLoaded ? ' has-art' : ''}${ridgesLoaded ? ' has-ridges' : ''}`} aria-hidden="true">
-      ${backdrop ? html`<img class="title-bg__art" src=${backdrop} alt="" draggable=${false}
-        onLoad=${() => setBgLoadedUrl(backdrop)} />` : null}
+  const seasonArt = regulation || alliance;
+  return html`<div class=${`screen title-screen${regulationStill ? ' is-reg-still' : ''}`}>
+    <div class=${`title-bg${bgLoaded || seasonArt ? ' has-art' : ''}${seasonArt ? ' has-season-art' : ''}${ridgesLoaded ? ' has-ridges' : ''}`} aria-hidden="true">
+      ${regulation ? html`<div class="title-reg">
+        ${regulationStill ? html`<${RegulationStill} pack=${regulationPack} />` : html`<${RegulationBackdrop} />`}
+      </div>` : null}
+      ${alliance ? html`<${AllianceBackdrop} />` : null}
+      ${backdrop && !seasonArt ? html`<img crossorigin="anonymous" class="title-bg__art" src=${backdrop} alt="" draggable=${false}
+        onLoad=${() => setBgLoadedUrl(backdrop)} onError=${recoverImageError} />` : null}
       <div class="title-bg__glow"></div>
       <div class="title-bg__radar"><div class="title-bg__sweep"></div></div>
       <div class="title-bg__target"></div>
-      ${cssRidges ? html`<${Ridges} />` : null}
-      ${ridges && !ridgesFailed ? html`<div class="title-bg__ridge-art" style=${`background-image:url("${ridges}")`}>
-        <img src=${ridges} alt="" hidden onLoad=${() => setRidgesLoadedUrl(ridges)} onError=${() => setRidgesFailedUrl(ridges)} />
+      ${cssRidges && !seasonArt ? html`<${Ridges} />` : null}
+      ${ridges && !ridgesFailed && !seasonArt ? html`<div class="title-bg__ridge-art" style=${`background-image:url("${ridges}")`}>
+        <img crossorigin="anonymous" src=${ridges} alt="" hidden onLoad=${() => setRidgesLoadedUrl(ridges)}
+          onError=${(event) => recoverImageError(event, () => setRidgesFailedUrl(ridges))} />
       </div>` : null}
       <div class="title-bg__haze"></div>
       <span class="cross" style="left:7%;top:22%"></span>
@@ -239,13 +350,14 @@ export function TitleScreen() {
       </div>
     </div>
 
-    <main class="title-main">
-      <${Emblem} />
-      ${alphabetic ? null : html`<div class="title-en">
+    ${regulationStill ? html`<i class="title-reg-gap" aria-hidden="true"></i>` : null}
+    <main class=${`title-main${regulationStill ? ' title-main--reg' : ''}`}>
+      ${regulationStill ? null : html`<${Emblem} />`}
+      ${alphabetic || regulationStill ? null : html`<div class="title-en">
         <span class="title-en__a">STRONGHOLD PROTOCOL</span>
-        <span class="title-en__b">ALLIANCE</span>
+        <span class="title-en__b">${regulation ? 'REGULATION' : 'ALLIANCE'}</span>
       </div>`}
-      <h1 class=${`title-cn${alphabetic ? ' title-cn--latin' : ''}`}>${t('卫戍协议')}<span class="title-cn__colon">${alphabetic ? ': ' : '：'}</span><em>${t('盟约')}</em></h1>
+      <h1 class=${`title-cn${alphabetic ? ' title-cn--latin' : ''}${regulationStill ? ' sr-only' : ''}`}>${t('卫戍协议')}<span class="title-cn__colon">${alphabetic ? ': ' : '：'}</span><em>${versionSeason(version)}</em></h1>
       <p class="title-tag">${t('调配资金与干员，与同伴协同布防，抵御多波次进攻，直至击败敌方领袖。')}</p>
 
       <div class="title-login">
@@ -253,38 +365,59 @@ export function TitleScreen() {
           <${Icon} name="key" />
           <span>${t('收到同盟邀请')}</span><b class="num">${pendingJoin}</b><span class="t-lo">${t('· 输入代号后将自动加入')}</span>
         </div>` : null}
-        <${TextField} label=${t('博士代号')} micro="CALLSIGN" size="lg" icon="user" value=${name} maxLength=${NAME_MAX_LEN}
-          placeholder=${t('输入你的代号（最多 {NAME_MAX_LEN} 字）', { NAME_MAX_LEN })} autoFocus=${!touchUi}
-          onInput=${setName} onEnter=${start} />
-        <${Button} variant="primary" size="xl" block=${true} iconRight="chevrons" disabled=${!valid} onClick=${start}>${t('开始')}<//>
-        <div class="title-conn">
-          <span class=${`status-dot ${dotClass}`}></span>
-          <span>${STATUS_TEXT[conn.status] ? t(STATUS_TEXT[conn.status]) : conn.status}</span>
-          ${conn.status === 'online' ? html`<${PingPill} ms=${conn.ping} />` : null}
-          <${GuideButton} class="title-guide" label=${t('玩法说明')} />
-          <button type="button" class="title-settings fsbtn tapx" aria-label=${t('设置')} title=${t('设置')}
-            onClick=${() => setSettingsOpen(true)}><${GIcon} name="gear" /></button>
-          <${FullscreenButton} class="title-fs" />
+        ${acct ? html`<div class="auth auth--account">
+          <div class="title-account">
+            <span class="title-account__pic">${acct.avatar ? html`<img crossorigin="anonymous" src=${acct.avatar} alt="" onError=${recoverImageError} />` : [...acct.name][0]}</span>
+            <span class="title-account__text">
+              <${MicroLabel}>${t('已登录账号 · 以此名字进入')}<//>
+              <b class="title-account__name">${acct.name}<span class="acct-tag">#${acct.tag}</span></b>
+            </span>
+            <button type="button" class="title-account__switch" onClick=${switchAccount}>${t('切换账号')}</button>
+          </div>
+          <${Button} variant="primary" size="xl" block=${true} iconRight="chevrons" disabled=${checking} onClick=${() => signIn(acct)}>${checking ? t('正在进入…') : t('开始')}<//>
+        </div>` : html`<${AuthForm} onDone=${signIn} autoFocus=${!touchUi} />`}
+        ${serverError === ERR_TEXT.NICKNAME_SENSITIVE ? html`<p class="title-name-feedback" role="status">
+          ${tParts('如果你认为昵称没有问题，可以{feedback}。', {
+            feedback: html`<a href=${`${REPOSITORY_URL}/issues/new?template=BugReport.yml`}
+              target="_blank" rel="noopener noreferrer">${t('前往 GitHub 反馈')}</a>`,
+          })}
+        </p>` : null}
+        <div class="title-meta">
+          <div class="title-conn">
+            <span class=${`status-dot ${dotClass}`}></span>
+            <span>${STATUS_TEXT[conn.status] ? t(STATUS_TEXT[conn.status]) : conn.status}</span>
+            ${conn.status === 'online' ? html`<${PingPill} ms=${conn.ping} />` : null}
+            <${OnlinePill} />
+          </div>
+          <div class="title-tools">
+            <${GuideButton} class="title-guide" label=${t('玩法说明')} />
+            <button type="button" class="title-settings fsbtn tapx" aria-label=${t('设置')} title=${t('设置')}
+              onClick=${() => setSettingsOpen(true)}><${GIcon} name="gear" /></button>
+            <${FullscreenButton} class="title-fs" />
+          </div>
         </div>
       </div>
-      <div class="title-assets">
-        <${AssetDownloadButton} />
-        <${AssetImportButton} />
+      <div class="title-actions">
+        <${AnnouncementButton} />
+        <${Button} class="title-about" variant="ghost" size="sm" icon="info" onClick=${() => setAboutOpen(true)}>${t('关于')}<//>
       </div>
     </main>
 
+    <div class="title-preload"><${ResourceLauncher} enabled=${settings.preload} onChange=${(v) => updateSettings({ preload: v })} /></div>
     <${SettingsModal} open=${settingsOpen} onClose=${() => setSettingsOpen(false)} />
+    <${AboutModal} open=${aboutOpen} onClose=${() => setAboutOpen(false)} />
     ${Installed ? html`<${Installed} open=${true} onClose=${() => setInstalled(null)} />` : null}
 
     <footer class="title-foot">
-      <${ResumeMatchButton} />
-      <${PwaInstallButton} />
-      <${NoticesButton} />
-      ${installed ? html`<button type="button" class="title-plugins" data-testid="title-plugins" onClick=${openPlugins}>
-        <${Icon} name="info" />${t('本服务器安装了 {n} 个插件', { n: installed })}</button>` : null}
+      <div class="title-foot__actions">
+        <${PwaInstallButton} />
+        <${ResumeMatchButton} />
+        ${installed ? html`<button type="button" class="title-plugins" data-testid="title-plugins" onClick=${openPlugins}>
+          <${Icon} name="info" />${t('本服务器安装了 {n} 个插件', { n: installed })}</button>` : null}
+      </div>
       <span>${t('非官方同人复刻 · 游戏素材版权归 上海鹰角网络 / Yostar 所有')}</span>
       <span class="title-foot__meta">
-        <a class="title-repo" href="https://github.com/sganggs/Stronghold-Protocol" target="_blank" rel="noopener noreferrer">${t('项目仓库')}</a>
+        <a class="title-repo" href=${REPOSITORY_URL} target="_blank" rel="noopener noreferrer">${t('项目仓库')}</a>
         <${MicroLabel}>v${APP_VERSION} · WEB SIMULATION<//>
         ${DEV_BUILD ? html`<span class="title-dev" role="note">${t('开发版 · 不稳定，请勿用于公开服务器')}</span>` : null}
       </span>

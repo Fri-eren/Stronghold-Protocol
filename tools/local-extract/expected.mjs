@@ -2,7 +2,7 @@
 // Source of truth: tools/local-extract/extract.py expected_local_groups() and fx.py,
 // printed by `python3 tools/local-extract/extract.py --print-jobs` (no game client).
 // test/setup-local-freshness.test.js fails when this copy drifts.
-// DESIGN §34.3
+// DESIGN §54.3
 //
 // [ASSUMED] A full extract (no --only) writes exactly these local-assets group keys. A client
 // that is missing one bundle still lacks that key, and setup asks for --local again. Extra
@@ -26,6 +26,7 @@ export const EXPECTED_LOCAL_GROUPS = Object.freeze([
   "mesh/s_common_box_01",
   "mesh/s_wind_device",
   "mesh/trap_110",
+  "mesh/trap_19",
   "module",
   "projectiles",
   "scene/act1autochess_m01",
@@ -39,9 +40,58 @@ export const EXPECTED_LOCAL_GROUPS = Object.freeze([
   "scene/act2autochess_m02",
   "scene/act2autochess_m03",
   "scene/act2autochess_m04",
+  "scene/act3autochess_m01_sub_01",
+  "scene/act3autochess_m01_sub_02",
+  "scene/act3autochess_m01_sub_03",
+  "scene/act3autochess_m02_sub_01",
+  "scene/act3autochess_m02_sub_02",
+  "scene/act3autochess_m02_sub_03",
+  "scene/act3autochess_m03_sub_01",
+  "scene/act3autochess_m03_sub_02",
+  "scene/act3autochess_m03_sub_03",
+  "scene/act3autochess_m04_sub_01",
+  "scene/act3autochess_m04_sub_02",
+  "scene/act3autochess_m04_sub_03",
+  "scene/act3autochess_m05_sub_01",
+  "scene/act3autochess_m05_sub_02",
+  "scene/act3autochess_m05_sub_03",
+  "scene/act3autochess_m06_sub_01",
+  "scene/act3autochess_m06_sub_02",
+  "scene/act3autochess_m06_sub_03",
+  "scene/act3autochess_m09_sub_01",
+  "scene/act3autochess_m09_sub_02",
+  "scene/act3autochess_m09_sub_03",
+  "scene/act3autochess_m10_sub_01",
+  "scene/act3autochess_m10_sub_02",
+  "scene/act3autochess_m10_sub_03",
+  "scene/act3autochess_m11_sub_01",
+  "scene/act3autochess_m11_sub_02",
+  "scene/act3autochess_m11_sub_03",
+  "scene/act3autochess_m12_sub_01",
+  "scene/act3autochess_m12_sub_02",
+  "scene/act3autochess_m12_sub_03",
   "scene/tex",
+  "spine/enemy/enemy_1104_lfkght_3",
+  "spine/enemy/enemy_1201_sfzhi",
+  "spine/enemy/enemy_1249_lysdb",
+  "spine/enemy/enemy_1254_lypa",
+  "spine/enemy/enemy_1275_dwlock",
   "spine/enemy/enemy_1305_mhslim",
   "spine/enemy/enemy_1305_mhslim_2",
+  "spine/enemy/enemy_1373_ltnhor_2",
+  "spine/enemy/enemy_1376_ltndru",
+  "spine/enemy/enemy_9016_acstmr",
+  "spine/enemy/enemy_9024_acsgnt",
+  "spine/enemy/enemy_9025_aclts",
+  "spine/enemy/enemy_9026_acltm",
+  "spine/enemy/enemy_9027_acfnca",
+  "spine/enemy/enemy_9028_acfncb",
+  "spine/enemy/enemy_9029_acfnc",
+  "spine/enemy/enemy_9030_acpara",
+  "spine/enemy/enemy_9034_acblk",
+  "spine/enemy/enemy_9036_acweb",
+  "spine/enemy/enemy_9039_acrefm",
+  "spine/enemy/enemy_9040_accrit",
   "spine/token/token_10002_kalts_mon3tr",
   "spine/token/token_10003_cgbird_bird",
   "spine/token/token_10005_mgllan_drone1",
@@ -50,6 +100,7 @@ export const EXPECTED_LOCAL_GROUPS = Object.freeze([
   "spine/token/token_10007_phatom_twin",
   "spine/token/token_10008_cqbw_box",
   "spine/token/token_10009_weedy_cannon",
+  "spine/token/token_10018_robrta_mach",
   "spine/token/token_10020_ling_soul1",
   "spine/token/token_10020_ling_soul2",
   "spine/token/token_10020_ling_soul3",
@@ -64,6 +115,7 @@ export const EXPECTED_LOCAL_GROUPS = Object.freeze([
   "spine/token/token_10032_jesca2_jckshd",
   "spine/token/token_10034_ray_sndbst",
   "spine/token/token_10035_wisdel_wward",
+  "spine/token/token_10037_mitm_trshrb",
   "spine/token/token_10041_cathy_catsld",
   "spine/token/token_10043_necras_skeltn",
   "spine/token/token_10050_monstr_prosts",
@@ -88,7 +140,7 @@ export const EXPECTED_LOCAL_GROUPS = Object.freeze([
 ]);
 
 // Manifest `scene` record version (kind Scene on each scene/<stageId> group). scene.json's mesh version stays 1.
-// An extracted record whose version is not this one is stale: setup asks once (DESIGN §34.12).
+// An extracted record whose version is not this one is stale: setup asks once (DESIGN §54.12).
 // 4 removes exact redundant scene renderers (#684); older extracts still contain the source duplicates.
 // [ASSUMED] A group with no kind:Scene record is not a version problem (the group-key check still applies).
 export const EXPECTED_SCENE = Object.freeze({

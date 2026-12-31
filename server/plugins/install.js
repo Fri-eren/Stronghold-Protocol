@@ -639,7 +639,6 @@ export function installPluginBytes(bytes, { pluginsDir, force = false, expectedI
   let incoming = null;
   /** @type {string | null} */
   let tempPlugin = null;
-  let committed = false;
   /** @type {string | null} */
   let replaced = null;
   try {
@@ -662,7 +661,6 @@ export function installPluginBytes(bytes, { pluginsDir, force = false, expectedI
       }
       throw new InstallError('PLUGIN_INSTALL_ZIP', String(e?.code || 'rename failed'), { id });
     }
-    committed = true;
     return { id, dir: finalDir, replaced };
   } finally {
     if (incoming) fs.rmSync(incoming, { recursive: true, force: true });

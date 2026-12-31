@@ -4,23 +4,63 @@
 //   * a URL longer than 4096 characters → 414; one that does not parse → 400;
 //   * /studio and /studio/… → the plugin studio (server/studio/index.js: for this machine and the local network only — any
 //     other client gets the 404 page; its API also takes POST / PUT / DELETE), when the server has one;
+//   * POST /api/nickname/validate → server-only nickname preflight, bounded and rate-limited;
+//   * GET/POST /api/account/* → the QQ account service (http/account.js): login, registration, logout and the current
+//     account of this browser's cookie; absent when the server was started without one;
+//   * GET/HEAD /api/avatar/<accountId> → that account's QQ avatar, fetched by this server (http/avatar.js) so the QQ
+//     number never reaches another player's browser; absent with the account service;
+//   * GET /admin and /api/account-admin/* → the optional browser console of the account administration
+//     (server/accountAdminWeb.js): an operator without a shell signs in with SP_ACCOUNT_ADMIN_TOKEN once and gets a
+//     cookie; absent unless SP_ACCOUNT_ADMIN_WEB=on (the loopback API stays the default);
+//   * other routes reject methods but GET / HEAD with 405;
+//   * GET /healthz → the PUBLIC status (protocol `version`, release `app`, uptime, the served `build`, the asset
+//     identity fields, sockets/sessions/rooms/matches/humans/bots/spectators and this fork's public counters
+//     roomProtection/botPopulation/foreignSessions), HTTP no-store with a one-second internal snapshot. This fork's
+//     process diagnostics are NOT part of it — they describe this host, not the players, and live on /metrics below.
+//     `content.vanilla`, `content.sets` and, when there are some, `content.plugins` (the unofficial plugin count the
+//     title screen reads before any hello, DESIGN 32) ride along with the upstream 0.3.0 content block;
+//     `?build=1` answers the release tag alone; `?traffic=1` adds the traffic counters (traffic.js: bytes by category
+//     since the start, WebSocket wire and payload bytes) for a loopback or private-network client only — the
+//     maintainer's decision of 2026-10-12: the figures are the host's, so any other client, also one a tunnel or
+//     proxy on this machine forwards, gets the plain report (net.js clientAddress, honouring TRUST_PROXY like the
+//     WebSocket limits);
+//   * GET /metrics → the one endpoint carrying those diagnostics: workers, memory, static cache, socket buffers,
+//     outbound wire counters, state-delta and persistence accounting, chat log, rehearsal pressure and the
+//     per-instance process windows, plus bounded WebSocket latency diagnostics. Always collected fresh, and NOT
+//     public: only a loopback or private-network client gets it — every other caller falls through to the static
+//     files and sees the same 404 as an unknown path, so the route does not even advertise itself. The host's monitor
+//     reads it over 127.0.0.1 (sp-portal collector.mjs; MON_METRICS_URL, default derived as
+//     http://127.0.0.1:<game port>/metrics);
+//   * GET /api/ping → a tiny public latency probe ({ ok: true }, no session, CORS `*`);
+//   * GET /api/online → the public online-player count ({ online }, no session, CORS `*`; SessionRegistry.onlineCount);
+//   * GET /api/rooms/<code>/status → the room's read-only public projection (server/roomStatus.js), rate-limited per
+//     network; private enumeration and room controls live on the separate loopback listener (server/roomAdmin.js);
+//   * GET /api/announcement → the hot-loaded maintenance notice, the server time and the announcement revision
+//     this process actually observed (announcement.js `delivery()`; the Agent reports it to the central, no write API);
+//   * GET /api/portal-room (feature probe) / POST /api/portal-room (submit this room) / GET /api/portal-room/status
+//     (the result of that submission) → the opt-in room share (http/portalRoom.js). The mode (off / legacy-http /
+//     agent), the destination and the credentials all come from the startup configuration, never from the request;
 //   * any method but GET / HEAD → 405 with `Allow: GET, HEAD`;
-//   * GET /healthz → JSON status (protocol `version`, release `app`, uptime, the served `build`, the vanilla content
-//     hash `content.vanilla`, the modded content sets in use `content.sets` and — only when there are some — how many
-//     unofficial plugins the server has, `content.plugins` (the title screen's count before any hello) — DESIGN §32 —,
-//     sockets, sessions,
-//     rooms, matches), never cached; `?traffic=1` adds the traffic counters (traffic.js: bytes by category since the
-//     start, WebSocket wire and payload bytes) for a loopback or private-network client only — the maintainer's
-//     decision of 2026-10-12: the figures are the host's, so any other client, also one a tunnel or proxy on this
-//     machine forwards, gets the plain report (net.js clientAddress, honouring TRUST_PROXY like the WebSocket limits);
 //   * everything else → the static files (static.js).
 // Every response's body bytes count in the traffic counters (traffic.js meter). A route that throws is logged and
 // answers 500.
 
-import { PROTOCOL_VERSION, APP_VERSION } from '../../shared/constants.js';
-import { buildTag } from './buildTag.js';
-import { setSecurityHeaders, sendError, sendJson, splitUrl } from './common.js';
-import { clientAddress, isLocalIp } from '../net.js';
+// Health snapshot reuse adapted from xinhai 23d0a929; retain this fork's detailed fields.
+import { createAccountHandler } from './account.js';
+import { createAvatarHandler } from './avatar.js';
+import { createFriendsHandler } from './friends.js';
+import { validateNickname } from './nickname.js';
+import { createPublicApiLimiter, isPublicApiPath, publicApiCountryStatus } from './publicApiLimit.js';
+import { createIpBanStore } from './ipBans.js';
+import { markHttpRejection } from './rejection.js';
+import { createPortalRoomHandler, PORTAL_ROOM_STATUS_PATH } from './portalRoom.js';
+import { performance } from 'node:perf_hooks';
+import { Readable } from 'node:stream';
+import { PROTOCOL_VERSION, APP_VERSION, ROOM_CODE_LEN, ERR, ERR_TEXT } from '../../shared/constants.js';
+import { CODE_ALPHABET } from '../lobby.js';
+import { clientAddress, isLocalIp, wireStatsSnapshot } from '../net.js';
+import { stateDeltaStats } from '../stateTransport.js';
+import { setSecurityHeaders, sendError, sendJson, sendJsonBody, splitUrl } from './common.js';
 
 const MAX_URL_LENGTH = 4096;
 
@@ -28,9 +68,7 @@ const MAX_URL_LENGTH = 4096;
 function pluginCount(lobby) {
   let n;
   try { n = Number(lobby?.plugins?.unofficial?.()) || 0; } catch { n = 0; }
-  let notices = false;
-  try { notices = lobby?.plugins?.hasNotices?.() === true; } catch { /* optional catalogue hint */ }
-  return { ...(n > 0 ? { plugins: n } : {}), ...(notices ? { notices: true } : {}) };
+  return n > 0 ? { plugins: n } : {};
 }
 
 /** The content sets with gameplay plugins rooms hold now (DESIGN §32.6; 0 without any). */
@@ -38,33 +76,139 @@ function contentSets(lobby) {
   try { return Number(lobby?.plugins?.contentInUse?.()) || 0; } catch { return 0; }
 }
 
+/** Players with a live socket (SessionRegistry.onlineCount; a fixture without it falls back to its session count). */
+function onlinePlayers(registry) {
+  try { return registry?.onlineCount?.() ?? registry?.size ?? 0; } catch { return 0; }
+}
+
 /**
- * The GET /healthz body (`withTraffic`: plus the traffic counters and the asset index's state, `?traffic=1`).
+ * The public GET /healthz body: protocol and asset identity plus the counters a player, the middle station or a
+ * third-party site may see. Deliberately free of process diagnostics — healthReport below adds those, and only
+ * /metrics (loopback/private-network) ever serves them.
  * @param {{ startedAt: number, network: import('../net.js').Network, registry: import('../net.js').SessionRegistry,
- *           lobby: import('../lobby.js').Lobby, content?: { cs: string } | null,
- *           traffic?: ReturnType<typeof import('./traffic.js').createTrafficCounter>,
- *           assetIndex?: ReturnType<typeof import('./assetIndex.js').createAssetIndex> | null,
- *           views?: ReturnType<typeof import('./assetViews.js').createManifestViews> | null }} health
- *   content: the server's vanilla content (server/plugins/identity.js)
- * @param {boolean} [withTraffic]
+ *           lobby: import('../lobby.js').Lobby, serveStatic?: object, cdn?: { base: string, version: string },
+ *           assetsManifest?: object | null, content?: { cs: string } | null }} health
+ *   content: the server content the report carries (server/plugins/identity.js), or none
  */
-export function healthReport({ startedAt, network, registry, lobby, content = null, traffic, assetIndex, views, trusted }, withTraffic = false) {
+export function publicHealthReport({ startedAt, network, registry, lobby, serveStatic = null, cdn = null, assetsManifest = null, content = null, versions = null, versionHosts = null }) {
   const report = {
     ok: true, version: PROTOCOL_VERSION, app: APP_VERSION, uptimeSec: Math.round((Date.now() - startedAt) / 1000),
-    // the runtime the server is serving right now (public/js/ui/buildGuard.js): a page whose own build is
+    // the release the server is serving right now (public/js/ui/buildGuard.js): a page whose own build is
     // older than this reloads itself, so a deploy reaches clients that never reload
-    build: buildTag(),
+    build: serveStatic ? serveStatic.version : null,
+    ...(serveStatic ? { runtimeVersion: serveStatic.runtimeVersion, artVersion: serveStatic.artVersion } : {}),
+    assetsCdn: cdn?.base || null,
+    assetsCdnVersion: cdn?.version || null,
+    assetsManifest: assetsManifest?.tag || null,
+    // The distribution mode the static layer enforces (SP_RESOURCE_TIERS): the page shows its one-time package notice
+    // on a restricted deployment before it fetches the preload manifest.
+    ...(serveStatic?.resources ? { resources: serveStatic.resources } : {}),
     // what its rooms play (DESIGN §32): the vanilla content hash, and how many content sets with gameplay plugins rooms
     // hold now (P1c, §32.6 — a room's cosmetic plugins leave its cs the vanilla one, §32.3); how many unofficial plugins
     // it has, when it has some (a page's title screen says so; P1a)
     ...(content ? { content: { vanilla: content.cs, sets: contentSets(lobby), ...pluginCount(lobby) } } : {}),
     sockets: network.connectionCount, sessions: registry.size, ...lobby.stats(),
+    // The fork own limits (server/roomProtection.js, server/botPopulation.js). A handler built without them (a test
+    // fixture, a tool) reports null instead of failing the whole public body with a 500.
+    roomProtection: lobby.roomActions?.stats() || null,
+    botPopulation: lobby.botPopulation?.stats() || null,
+    foreignSessions: network.foreignSessions?.stats() || null,
   };
-  if (trusted && Object.keys(trusted).length) report.plugins = trusted;
-  if (withTraffic && traffic) report.traffic = traffic.snapshot();
-  // content-hashed asset URLs (assetIndex.js / assetViews.js): off, building, or ready with how many files and URLs
-  if (withTraffic) report.assetHashes = assetIndex ? { ...assetIndex.stats(), views: views ? views.stats() : null } : null;
+  // the official versions (DESIGN §35.23): only when another one than 第二期下半 is enabled
+  if (versions && versions.nonDefault.length) {
+    report.versions = { enabled: [...versions.ids], default: versions.defaultId,
+      hosts: versionHosts ? versionHosts.stats() : { workers: 0, matches: 0, transport: 'process' } };
+  }
   return report;
+}
+
+/**
+ * The GET /metrics body: the public snapshot plus every process diagnostic this fork adds. Served to a loopback
+ * or private-network client only (`withTraffic`: plus the traffic counters, the loopback-only `?traffic=1`).
+ * @param {{ startedAt: number, network: import('../net.js').Network, registry: import('../net.js').SessionRegistry,
+ *           lobby: import('../lobby.js').Lobby, workerPool: object | null, matchWorkers?: object | null, persister: object | null, store: object | null,
+ *           serveStatic: object, cdn: { base: string, version: string }, assetsManifest: object | null, content?: { cs: string } | null, trusted?: object | null,
+ *           traffic?: ReturnType<typeof import('./traffic.js').createTrafficCounter>,
+ *           chatLog?: import('../chatLog.js').ChatLog }} health
+ * @param {boolean} [withTraffic] plus the traffic counters (the loopback/private-network-only `?traffic=1`)
+ */
+export function healthReport({ startedAt, network, registry, lobby, content = null, trusted = null, workerPool = null, matchWorkers = null, persister = null, store = null, serveStatic = null, cdn = null, assetsManifest = null, traffic = null, chatLog = null, versions = null, versionHosts = null }, withTraffic = false) {
+  const report = {
+    ...publicHealthReport({ startedAt, network, registry, lobby, serveStatic, cdn, assetsManifest, content, versions, versionHosts }),
+    ...(serveStatic ? { staticCache: serveStatic.cacheStats() } : {}),
+    rehearsalPressure: network.diagnostics?.rehearsalPressure?.stats() || null,
+    workers: workerPool?.stats() || null,
+    // 对局线程池（server/workers/matchPool.js，SP_MATCH_WORKERS）：每条 lane 的负载与它手上的房间；null 时对局全在主线程
+    matchWorkers: matchWorkers?.stats() || null,
+    // rss is process-wide (all Workers); other memory counters describe this main thread, in bytes.
+    memory: process.memoryUsage(),
+    socketBuffers: network.bufferedBytes?.() || null,
+    processDiagnostics: network.diagnostics?.intervals?.snapshot() || null,
+    chatLog: chatLog?.stats() || null,
+    // outbound frames since process start, per socket send (`byType` only knows the frame's type; poll twice
+    // for rates — which types dominate the broadcast/serialization cost)
+    wire: wireStatsSnapshot(),
+    // state-delta accounting (server/stateTransport.js): how many state frames were sent whole / as a patch, how often
+    // a baseline had to be parsed, and (with SP_STATE_DELTA_VERIFY=1) how many replayed deltas disagreed with the
+    // state they describe. Poll twice for rates — this is the sampling hook for the state-sync chain.
+    stateDelta: { ...stateDeltaStats },
+    persist: persister ? { enabled: true, backend: store?.kind || 'custom', mode: store?.mode || null, writes: persister.writes,
+      failures: persister.failures, checkpoints: persister.matchDocs.size,
+      lastSaveMs: persister.lastSaveMs ?? null,
+      // checkpoint encode bookkeeping (snapshot.js persistVersion): encodes committed, checkpoints skipped because the
+      // match did not change, verification comparisons, and versions that missed a change (must stay 0).
+      checkpointsEncoded: persister.versionStats?.encodes ?? null,
+      checkpointsSkipped: persister.versionStats?.skipped ?? null,
+      versionChecks: persister.versionStats?.verified ?? null,
+      versionHoles: persister.versionStats?.holes ?? null,
+      // lane 里跨线程 capture 被结构化克隆拒绝、退回对局线程自己编码的轮次（应保持 0：>0 说明快照里混进了函数）
+      checkpointsFallbacks: persister.versionStats?.fallbacks ?? null,
+      // 启动读失败时拒绝写的轮次（Persister.deferLoad / retryLoad）：>0 且在涨说明存档一直没读到，写被挡住了
+      deferredSkips: persister.deferredSkips ?? 0,
+      pendingLoad: persister.pendingLoad === true,
+      workerMemory: persister.encoder?.memory || null } : null,
+  };
+  // The traffic counters are the host's own figures (upstream 0.2.6): the caller gates them on isLocalIp, and they
+  // never come from the one-second snapshot createHealthBody caches.
+  if (trusted && Object.keys(trusted).length) report.plugins = trusted;
+  // the official versions (DESIGN §35.23): only when another one than 第二期下半 is enabled
+  if (versions && versions.nonDefault.length) {
+    report.versions = { enabled: [...versions.ids], default: versions.defaultId,
+      hosts: versionHosts ? versionHosts.stats() : { workers: 0, matches: 0, transport: 'process' } };
+  }
+  if (withTraffic && traffic) report.traffic = traffic.snapshot();
+  return report;
+}
+
+/** Cache expensive collection and encoded JSON for at most one second per server.
+ * Cheap connection/session/uptime fields stay current. Topology changes invalidate immediately.
+ * Refresh errors propagate; HTTP remains no-store. The cached body is publicHealthReport — the process
+ * diagnostics /metrics serves are never cached there, and /metrics always collects fresh.
+ */
+export function createHealthBody(health, { now = () => performance.now(), maxAgeMs = 1000 } = {}) {
+  let snapshot = null, body = null, expiresAt = -Infinity;
+  let rooms = -1, queued = -1, sockets = -1, sessions = -1, uptimeSec = -1;
+  return () => {
+    // A handler built without the lobby topology (a test fixture, a tool) has nothing to invalidate on: the room
+    // and queue counts stay 0 and only the one-second maxAge applies.
+    const at = now(), currentRooms = health.lobby.rooms?.size ?? 0;
+    const currentQueued = health.lobby.matchmaking?.entries.size ?? 0;
+    const refresh = !snapshot || at >= expiresAt || currentRooms !== rooms || currentQueued !== queued;
+    const currentSockets = health.network.connectionCount, currentSessions = health.registry.size;
+    const currentUptime = Math.round((Date.now() - health.startedAt) / 1000);
+    if (!body || refresh || currentSockets !== sockets || currentSessions !== sessions || currentUptime !== uptimeSec) {
+      // The cached body is the PUBLIC report: the diagnostics /metrics serves are always collected fresh.
+      const next = refresh ? publicHealthReport(health) : snapshot;
+      const encoded = Buffer.from(JSON.stringify({ ...next, sockets: currentSockets, sessions: currentSessions, uptimeSec: currentUptime }));
+      // Commit only after collection and encoding both succeed: failed refreshes must retry.
+      if (refresh) {
+        snapshot = next; expiresAt = at + maxAgeMs;
+        rooms = currentRooms; queued = currentQueued;
+      }
+      body = encoded; sockets = currentSockets; sessions = currentSessions; uptimeSec = currentUptime;
+    }
+    return body;
+  };
 }
 
 /** Does the query ask for the traffic counters (`traffic`, `traffic=1`, `traffic=true`)? */
@@ -74,19 +218,235 @@ const wantsTraffic = (query) => /(?:^|&)traffic(?:=(?:1|true|yes))?(?:&|$)/i.tes
  * The request listener for `http.createServer`.
  * @param {{ serveStatic: (req: import('node:http').IncomingMessage, res: import('node:http').ServerResponse,
  *             rawPath: string, query: string) => Promise<void>,
- *           health: Parameters<typeof healthReport>[0], log: object, trustProxy?: 'auto' | boolean,
- *           csp?: string | null,
+ *           health: Parameters<typeof healthReport>[0], log: object,
+ *           allowNickname?: (req: import('node:http').IncomingMessage) => boolean,
+ *           allowStatus?: (req: import('node:http').IncomingMessage) => boolean,
+ *           readAnnouncement?: () => Promise<object | null>, announcementSource?: { mode: string, siteId: string | null },
+ *           portalRoom?: object, trustProxy?: 'auto' | boolean,
+ *           publicApiLimits?: object, ipBans?: ReturnType<typeof createIpBanStore>, apiMainlandOnly?: boolean,
+ *           apiCountryLookup?: ((ip: string) => string | null) | null, csp?: string | null,
+ *           accounts?: ReturnType<typeof import('../accounts.js').createAccountStore> | null,
+ *           allowAccount?: ((req: import('node:http').IncomingMessage) => boolean) | null,
+ *           accountAdminWeb?: { handles: (rawPath: string) => boolean, handle: (req: any, res: any, rawPath: string,
+ *             query: string) => Promise<void> } | null,
  *           studio?: { handles: (rawPath: string) => boolean, handle: (req: any, res: any, rawPath: string, query: string) => Promise<void> } | null }} deps
- *   trustProxy: whose forwarding headers name the client (net.js clientAddress; the server's TRUST_PROXY); studio: the
- *   plugin studio (server/studio/index.js), or none
+ *   trustProxy: whose forwarding headers name the client (net.js clientAddress; the server's TRUST_PROXY) — the gate
+ *   on the `?traffic=1` figures
+ *   portalRoom: the share mode and its local credentials (http/config.js portalRoomOptionsFrom); absent → off
+ *   accounts: the QQ account store (server/accounts.js), or null (a server started without accounts); allowAccount: its
+ *   per-client rate limiter (roomStatus.js createStatusLimiter)
+ *   csp: the Content-Security-Policy header every response gets (http/config.js), or none; studio: the plugin studio
+ *   (server/studio/index.js), or none
  * @returns {(req: import('node:http').IncomingMessage, res: import('node:http').ServerResponse) => void}
  */
-export function createRequestHandler({ serveStatic, health, log, trustProxy = 'auto', studio = null, csp = null, trustedRuntime = null }) {
+export function createRequestHandler({ serveStatic, health, log, allowNickname = null, allowStatus = null, readAnnouncement = null, announcementSource = null, portalRoom = null, trustProxy = 'auto', studio = null, csp = null, trustedRuntime = null, publicApiLimits = {}, ipBans = createIpBanStore({ log }), apiMainlandOnly = false, apiCountryLookup = null, accounts = null, accountData = null, resourcePackages = null, friends = null, allowAccount = null, accountAdminWeb = null }) {
+  const healthBody = createHealthBody(health);
+  const allowPublicApi = createPublicApiLimiter({ ...publicApiLimits, trustProxy, banStore: ipBans });
+  const accountHandler = accounts ? createAccountHandler({ accounts, accountData, allow: allowAccount, trustProxy, log }) : null;
+  const avatarHandler = accounts ? createAvatarHandler({ accounts, log }) : null;
+  const friendsHandler = accounts && friends
+    ? createFriendsHandler({ accounts, friends, registry: health.registry, allow: allowAccount, log }) : null;
+  const portalRoomHandler = createPortalRoomHandler({ ...(portalRoom ?? {}),
+    registry: health.registry, lobby: health.lobby, log,
+    trustProxy: health.network?.opts?.trustProxy ?? 'auto' });
+  const methodAllowed = (req, res) => {
+    if (req.method === 'GET' || req.method === 'HEAD') return true;
+    res.setHeader('Allow', 'GET, HEAD');
+    sendError(req, res, 405, '不支持的请求方法 · Method not allowed');
+    return false;
+  };
+  const serveHealth = (req, res) => {
+    if (!methodAllowed(req, res)) return;
+    const query = splitUrl(req.url)?.query;
+    // The host's own bandwidth figures: a loopback/private client only (net.js clientAddress, honouring TRUST_PROXY
+    // like the WebSocket limits), straight from the counters — never from the one-second snapshot below.
+    if (wantsTraffic(query) && isLocalIp(clientAddress(req, trustProxy).ip)) {
+      sendJson(req, res, 200, healthReport(health, true));
+      return;
+    }
+    // Players only need the release tag; the process diagnostics live on /metrics, for this host alone.
+    if (new URLSearchParams(query).get('build') === '1') {
+      sendJson(req, res, 200, { build: health.serveStatic ? health.serveStatic.version : null,
+        // The page's one-time package notice reads this before any hello (ui/resourceNotice.js).
+        ...(health.serveStatic?.resources ? { resources: health.serveStatic.resources } : {}) });
+    } else sendJsonBody(req, res, 200, healthBody());
+  };
+  // Whose client address the diagnostics may be served to: this host and the private networks it sits in, or an
+  // in-process caller with no socket at all ('?', net.js clientAddress). Everything else is the public internet.
+  const hostCaller = (req) => { const { ip } = clientAddress(req, trustProxy); return ip === '?' || isLocalIp(ip); };
+  const failed = (req, res, e) => {
+    log.error('[http] request failed', e);
+    sendError(req, res, 500, '服务器内部错误 · Internal error');
+  };
+  const statusPath = new RegExp(`^/api/rooms/([${CODE_ALPHABET}]{${ROOM_CODE_LEN}})/status$`, 'i');
   async function handleRequest(req, res) {
     const url = req.url || '/';
     if (url.length > MAX_URL_LENGTH) { sendError(req, res, 414, '请求地址过长 · URI too long'); return; }
     const parts = splitUrl(url);
     if (!parts) { sendError(req, res, 400, '请求地址无效 · Bad request'); return; }
+    // nginx auth_request: a ban-only check, so subrequests never consume API request counts.
+    // nginx exposes this location as internal; direct internet callers get the normal 404.
+    if (parts.rawPath === '/_sp/ip-check' && isLocalIp(clientAddress(req, false).ip)) {
+      res.writeHead(204, { 'Cache-Control': 'no-store' }); res.end(); return;
+    }
+    if (parts.rawPath === '/api/portal-room' || parts.rawPath === PORTAL_ROOM_STATUS_PATH) { await portalRoomHandler(req, res); return; }
+    // The operator console: page, login cookie and the account routes behind it (server/accountAdminWeb.js). Ahead of
+    // the account API because its paths never overlap, and before the GET/HEAD-only gate because it takes POST/DELETE.
+    if (accountAdminWeb && accountAdminWeb.handles(parts.rawPath)) {
+      await accountAdminWeb.handle(req, res, parts.rawPath, parts.query);
+      return;
+    }
+    // 好友 / 申请 / 黑名单 (server/http/friends.js): cookie-authenticated, so it sits behind the same gate as accounts
+    if (friendsHandler && (parts.rawPath === '/api/friends' || parts.rawPath.startsWith('/api/friends/'))) {
+      await friendsHandler(req, res, parts.rawPath, parts.query);
+      return;
+    }
+    if (accountHandler && (parts.rawPath === '/api/account' || parts.rawPath.startsWith('/api/account/'))) {
+      await accountHandler(req, res, parts.rawPath, parts.query);
+      return;
+    }
+    // GET /api/avatar/<accountId>: the account's QQ picture, proxied so the QQ number stays on the server.
+    if (avatarHandler && parts.rawPath.startsWith('/api/avatar/')) {
+      await avatarHandler(req, res, parts.rawPath);
+      return;
+    }
+    if (parts.rawPath === '/api/nickname/validate') {
+      await validateNickname(req, res, allowNickname);
+      return;
+    }
+    // Deployment-only resource packages: a server whose owner set SP_RESOURCE_PACKAGES=on has its client fetch the
+    // whole ZIP packages from the CDN instead of asking the player to download and import them by hand. Off (the
+    // default) answers { enabled: false } and the client keeps the per-file preload / manual ZIP import.
+    if (parts.rawPath === '/api/resource-packages') {
+      if (req.method !== 'GET' && req.method !== 'HEAD') { res.setHeader('Allow', 'GET, HEAD'); sendError(req, res, 405, '不支持的请求方法 · Method not allowed'); return; }
+      sendJson(req, res, 200, resourcePackages
+        ? { ok: true, enabled: true, base: resourcePackages.base, urls: resourcePackages.urls }
+        : { ok: true, enabled: false });
+      return;
+    }
+    // Same-origin fallback for a CDN that does not send Access-Control-Allow-Origin: the browser cannot read a
+    // cross-origin ZIP body without CORS, so it asks the game server, which streams the package through. Costs the
+    // server's bandwidth — only used when the direct CDN fetch fails (a CDN with CORS stays direct).
+    if (parts.rawPath.startsWith('/api/resource-package/')) {
+      if (req.method !== 'GET' && req.method !== 'HEAD') { res.setHeader('Allow', 'GET, HEAD'); sendError(req, res, 405, '不支持的请求方法 · Method not allowed'); return; }
+      const kind = parts.rawPath.slice('/api/resource-package/'.length);
+      const url = resourcePackages?.urls?.[kind];
+      if (!url) { sendError(req, res, 404, '资源包不存在 · Not found'); return; }
+      try {
+        const head = req.method === 'HEAD';
+        const abort = head ? new AbortController() : null;
+        // Some CDNs answer HEAD with an error; for a HEAD probe read GET headers and cancel the body immediately.
+        const upstream = await fetch(url, { redirect: 'follow', ...(abort ? { signal: abort.signal } : {}) });
+        if (!upstream.ok || !upstream.body) { sendError(req, res, 502, '资源包下载源不可用 · Bad gateway'); return; }
+        const headers = { 'Content-Type': upstream.headers.get('content-type') || 'application/zip', 'Cache-Control': 'no-store' };
+        const len = upstream.headers.get('content-length');
+        if (len) headers['Content-Length'] = len;
+        res.writeHead(200, headers);
+        if (head) { abort.abort(); res.end(); return; }
+        await new Promise((resolve, reject) => {
+          const stream = Readable.fromWeb(upstream.body);
+          stream.on('error', reject);
+          res.on('close', () => { stream.destroy(); resolve(); });
+          res.on('finish', resolve);
+          stream.pipe(res);
+        });
+      } catch (err) {
+        log.error?.('[resources] package proxy failed', err);
+        if (!res.headersSent) sendError(req, res, 502, '资源包代理失败 · Bad gateway');
+        else res.destroy();
+      }
+      return;
+    }
+    if (parts.rawPath === '/healthz') {
+      serveHealth(req, res);
+      return;
+    }
+    // The process diagnostics: this host's own numbers, so a loopback or private-network client only. Everyone
+    // else falls through to the static handler and gets the same 404 an unknown path gets — the route never
+    // confirms it exists (net.js clientAddress, honouring TRUST_PROXY like the WebSocket limits, so a tunnel or
+    // proxy on this machine still counts as the remote client it forwards).
+    if (parts.rawPath === '/metrics' && hostCaller(req)) {
+      if (methodAllowed(req, res)) sendJson(req, res, 200, { ...healthReport(health),
+        websocket: { diagnostics: health.network.diagnostics.stats() } });
+      return;
+    }
+    // Public latency probe, deliberately tiny and session-free. No credentials or room information.
+    if (parts.rawPath === '/api/ping') {
+      res.setHeader('Access-Control-Allow-Origin', '*');
+      res.setHeader('Access-Control-Allow-Methods', 'GET, HEAD, OPTIONS');
+      res.setHeader('Cache-Control', 'no-store');
+      if (req.method === 'OPTIONS') { res.writeHead(204); res.end(); return; }
+      if (req.method !== 'GET' && req.method !== 'HEAD') { sendJson(req, res, 405, { error: 'METHOD_NOT_ALLOWED' }); return; }
+      sendJson(req, res, 200, { ok: true });
+      return;
+    }
+    // The online-player count the title, lobby and room screens put beside their latency pill. Public and
+    // session-free like /api/ping; connected sessions only (a session kept for a reconnect is not online).
+    if (parts.rawPath === '/api/online') {
+      res.setHeader('Access-Control-Allow-Origin', '*');
+      res.setHeader('Access-Control-Allow-Methods', 'GET, HEAD, OPTIONS');
+      res.setHeader('Cache-Control', 'no-store');
+      if (req.method === 'OPTIONS') { res.writeHead(204); res.end(); return; }
+      if (req.method !== 'GET' && req.method !== 'HEAD') { sendJson(req, res, 405, { error: 'METHOD_NOT_ALLOWED' }); return; }
+      sendJson(req, res, 200, { online: onlinePlayers(health.registry), updatedAt: Date.now() });
+      return;
+    }
+    // Even malformed public /api/rooms requests consume the lookup budget.
+    if (parts.rawPath === '/api/rooms' || parts.rawPath.startsWith('/api/rooms/')) {
+      res.setHeader('X-Robots-Tag', 'noindex, nofollow, noarchive');
+      if (allowStatus && !allowStatus(req)) {
+        markHttpRejection(req, res, 'RATE_LIMITED');
+        res.setHeader('Retry-After', '1');
+        sendJson(req, res, 429, { error: 'RATE_LIMITED' });
+        return;
+      }
+      if (req.method !== 'GET' && req.method !== 'HEAD') {
+        res.setHeader('Allow', 'GET, HEAD');
+        sendJson(req, res, 405, { error: 'METHOD_NOT_ALLOWED' });
+        return;
+      }
+      // GET /api/rooms — the lobby's public room directory (the 房间列表 dialog): the co-op rooms a doctor can join,
+      // with the four counters its header shows. Room codes are the invite keys and this lists exactly them, so a
+      // private room is simply one nobody was ever told the code of. GET /api/rooms/<code>/status keeps answering
+      // the single-code projection below.
+      if (parts.rawPath === '/api/rooms') {
+        let rooms = [];
+        let stats = { online: 0, seats: 0, rooms: 0, matches: 0 };
+        try { rooms = health.lobby?.listRooms?.() || []; } catch { rooms = []; }
+        try { stats = health.lobby?.serverStats?.() || stats; } catch { /* the list still works without the figures */ }
+        res.setHeader('Cache-Control', 'no-store');
+        sendJson(req, res, 200, { rooms, stats, updatedAt: Date.now() });
+        return;
+      }
+      const code = statusPath.exec(parts.rawPath)?.[1];
+      const status = code ? health.lobby.getRoomStatus(code) : null;
+      sendJson(req, res, status ? 200 : 404, status || { error: 'ROOM_NOT_FOUND' });
+      return;
+    }
+    if (parts.rawPath === '/api/announcement' && readAnnouncement) {
+      if (req.method !== 'GET' && req.method !== 'HEAD') {
+        res.setHeader('Allow', 'GET, HEAD');
+        sendJson(req, res, 405, { error: 'METHOD_NOT_ALLOWED' });
+        return;
+      }
+      // 公告的三层状态里，「游戏读到了哪一版」只有这里能回答（§46.3）：Agent 把它随 sync.report 报给中央，
+      // 中央据此区分「文件写好了但游戏还没读到」与「根本没写进去」。它只是版本号与时间，玩家看到的公告
+      // 内容与展示策略（announcement.id）一个字都没变。顺序重要：先真的读一次，再取「读到的是哪一版」。
+      const announcement = await readAnnouncement();
+      // A schedule document may also carry a popup (shared/announcements.js): the same read serves both, so the two
+      // never disagree about which notices are live at this instant.
+      const popupAnnouncement = readAnnouncement.popup?.() ?? null;
+      const delivery = readAnnouncement.delivery?.() ?? { revision: null, observedAt: null };
+      // 历史公告 (2026-10-29): the last ten published entries, newest first — the in-game 公告 list reads this
+      const history = readAnnouncement.history?.(10) ?? [];
+      sendJson(req, res, 200, { announcement, popupAnnouncement, history, serverTime: Date.now(), source: announcementSource,
+        observedRevision: delivery.revision, observedAt: delivery.observedAt });
+      return;
+    }
+    if (req.method === 'OPTIONS' && /^\/(?:assets|fonts|media)\/|^\/_v\/[a-f0-9]{16}\/(?:assets|fonts|media)\//.test(parts.rawPath)) {
+      await serveStatic(req, res, parts.rawPath, parts.query);
+      return;
+    }
     if (trustedRuntime && parts.rawPath.startsWith('/x/') && await trustedRuntime.route(req,res,parts.rawPath)) return;
     if (studio && studio.handles(parts.rawPath)) { await studio.handle(req, res, parts.rawPath, parts.query); return; }
     if (req.method !== 'GET' && req.method !== 'HEAD') {
@@ -94,21 +454,67 @@ export function createRequestHandler({ serveStatic, health, log, trustProxy = 'a
       sendError(req, res, 405, '不支持的请求方法 · Method not allowed');
       return;
     }
-    if (parts.rawPath === '/healthz') {
-      const withTraffic = wantsTraffic(parts.query) && isLocalIp(clientAddress(req, trustProxy).ip);
-      sendJson(req, res, 200, healthReport(health, withTraffic));
-      return;
+    // Refuse the game document itself: overseas visitors see only the message, not the game UI.
+    let entryPath = parts.rawPath;
+    try { entryPath = decodeURIComponent(entryPath); } catch { /* static handler validates malformed paths */ }
+    if (entryPath.endsWith('/') || /\.html$/i.test(entryPath)) {
+      const address = clientAddress(req, trustProxy);
+      // 明确名单先于国家门禁：名单命中时不去查库，也不因 SP_ALLOW_FOREIGN_CONNECTIONS=on 而放行。
+      const netBlocked = health.network?.networkBlocked?.(address);
+      if (netBlocked?.blocked) {
+        // 响应体与既有的海外门禁完全一致（客户端不需要认识第四种拒绝）；原因只进审计日志。
+        sendJson(req, res, 403, { code: ERR.FOREIGN_CONNECTIONS_DISABLED, msg: ERR_TEXT.FOREIGN_CONNECTIONS_DISABLED });
+        return;
+      }
+      if (health.network?.foreignConnectionDenied?.(address)) {
+        sendJson(req, res, 403, { code: ERR.FOREIGN_CONNECTIONS_DISABLED, msg: ERR_TEXT.FOREIGN_CONNECTIONS_DISABLED });
+        return;
+      }
     }
     await serveStatic(req, res, parts.rawPath, parts.query);
   }
 
   return (req, res) => {
     setSecurityHeaders(res);
-    if (csp) res.setHeader('Content-Security-Policy', csp);
+    // Every response's body bytes count in the traffic counters, the synchronous /healthz fast path included.
     if (health.traffic) health.traffic.meter(res, splitUrl(req.url || '/')?.rawPath || '/');
-    handleRequest(req, res).catch((e) => {
-      log.error('[http] request failed', e);
-      sendError(req, res, 500, '服务器内部错误 · Internal error');
-    });
+    const url = req.url || '/';
+    const rawPath = splitUrl(url)?.rawPath;
+    let apiPath = rawPath;
+    try { apiPath = decodeURIComponent(apiPath).replace(/\/{2,}/g, '/'); } catch { /* routing rejects malformed URLs */ }
+    // Before both the synchronous health fast path and async dispatch: no query/method bypass,
+    // no status collection, announcement read, request-body parsing or portal I/O after rejection.
+    try {
+      const api = apiPath && isPublicApiPath(apiPath);
+      // The account console keeps its own gates (token, cookie, sign-in throttle): a public-API ban must not lock the
+      // operator out of their own server, and neither must the mainland-only API gate above. The page itself is
+      // exempt too, so an operator who banned their own network can still open /admin and lift it.
+      const operator = apiPath
+        ? apiPath.startsWith('/api/account-admin/') || apiPath === '/admin' || apiPath.startsWith('/admin/')
+        : false;
+      const alreadyBanned = ipBans.isBanned(req, trustProxy);
+      const countryStatus = api && !alreadyBanned ? publicApiCountryStatus(req, {
+        enabled: apiMainlandOnly, countryLookup: apiCountryLookup, trustProxy,
+      }) : 0;
+      if ((alreadyBanned && !operator) || (api && !allowPublicApi(req, apiPath, !countryStatus))) {
+        const banned = ipBans.isBanned(req, trustProxy);
+        const status = banned ? 403 : countryStatus || 429;
+        if (status !== 403) res.setHeader('Retry-After', '1');
+        res.setHeader('Connection', 'close');
+        if (rawPath === '/api/ping') res.setHeader('Access-Control-Allow-Origin', '*');
+        if (banned || countryStatus !== 503) markHttpRejection(req, res,
+          banned ? 'IP_BANNED' : countryStatus === 403 ? 'FOREIGN_IP_BLOCKED' : 'RATE_LIMITED');
+        sendJson(req, res, status, { error: banned ? 'IP_BANNED' : countryStatus === 403 ? 'FOREIGN_IP_BLOCKED' :
+          countryStatus === 503 ? 'GEOIP_UNAVAILABLE' : 'RATE_LIMITED' });
+        return;
+      }
+    } catch (error) { failed(req, res, error); return; }
+    // Rejections are tiny JSON, not documents: do not amplify them with the full page CSP.
+    if (csp) res.setHeader('Content-Security-Policy', csp);
+    if (url.length <= MAX_URL_LENGTH && (url === '/healthz' || url.startsWith('/healthz?') || url.startsWith('/healthz#'))) {
+      try { serveHealth(req, res); } catch (e) { failed(req, res, e); }
+      return;
+    }
+    handleRequest(req, res).catch((e) => failed(req, res, e));
   };
 }

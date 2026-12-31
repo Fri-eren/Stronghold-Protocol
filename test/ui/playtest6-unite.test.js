@@ -22,6 +22,7 @@ const read = (p) => readFileSync(path.join(ROOT, p), 'utf8');
 
 const { liveLp, uniteRemaining, pendingTip, PhaseCapsule, MissTag, missTip } = await import('../../public/js/ui/hud.js');
 const { rowLp, rowLpTip } = await import('../../public/js/ui/teamPanel.js');
+const { closureLp } = await import('../../public/js/ui/themes/closure/hud.js');
 
 function* walk(v) {
   if (Array.isArray(v)) { for (const x of v) yield* walk(x); return; }
@@ -104,25 +105,32 @@ describe('#7 the 联防 leak counter (HUD)', () => {
     // wiring: the game screen hands the runner's per-leaker counts to the team panel, which passes them to rowLp
     assert.match(read('public/js/screens/game.js'), /const uniteLocal = phase === PHASE\.UNITE && battleState && battleState\.uniteLeft \? battleState\.uniteLeft : null;/);
     assert.match(read('public/js/screens/game.js'), /<\$\{TeamPanel\}[^\n]*uniteLocal=\$\{uniteLocal\}/);
-    assert.match(read('public/js/ui/teamPanel.js'), /rowLp\(p, pub, self \? selfLive : null, \{ uniteLocal, cap \}\)/);
+    // 本分支队伍面板 UI 在 ui/teamOverview.js（teamPanel.js 只留纯 helper），uniteLocal 在那里交给 rowLp。
+    assert.match(read('public/js/ui/teamOverview.js'), /rowLp\(p, pub, self \? selfLive : null, \{ uniteLocal, cap \}\)/);
   });
 
-  test('the tag\'s tooltip speaks to the leaker on the own tag, names the teammate on a teammate\'s row', () => {
+  test('the tag\'s tooltip speaks to the leaker on the own tag; team rows carry the count in the LP tower tooltip', () => {
     assert.equal(missTip(5), '你漏过的敌人还剩 5 个（队友正在迎战）');
     assert.equal(missTip(0), '你漏过的敌人已全部被击倒');
     assert.equal(missTip(5, 'Doctor·B'), 'Doctor·B 漏过的敌人还剩 5 个（联防中）');
     assert.equal(missTip(0, 'Doctor·B'), 'Doctor·B 漏过的敌人已全部被击倒');
     assert.equal(MissTag({ n: 5, name: 'Doctor·B' }).props.title, 'Doctor·B 漏过的敌人还剩 5 个（联防中）');
     assert.equal(MissTag({ n: 5 }).props.title, '你漏过的敌人还剩 5 个（队友正在迎战）');
-    assert.match(read('public/js/ui/teamPanel.js'), /<\$\{MissTag\} n=\$\{lp\.left\} name=\$\{self \? null : p\.name \|\| t\('博士'\)\} \/>/);
+    // 本分支队伍行不再挂 MissTag：行里的 ×N 由 LP 塔 title 的 rowLpTip 承担（teamOverview.js 第 39/48 行），
+    // 没有带 name 参数的 MissTag；hud.js 第 26 行与 MissTag 注释仍说队伍行有它，与实现不符（见报告）。
+    assert.doesNotMatch(read('public/js/ui/teamOverview.js'), /<\$\{MissTag\}/);
+    assert.match(read('public/js/ui/teamOverview.js'), /title=\$\{rowLpTip\(lp, cap\)\}/);
   });
 
-  test('the phase capsule carries the official runner tag ×N in 联防 only; the tag reads the uncapped number', () => {
+  test('the phase capsule gives counted leaks and 联防 survivors their uncapped numbers and distinct labels', () => {
     const tagOf = (v) => [...walk(v)].find((n) => n.type === MissTag);
     const unite = PhaseCapsule({ pub: { phase: PHASE.UNITE }, hud: { killed: 3, total: 17 }, miss: 14 });
     assert.equal(tagOf(unite)?.props.n, 14);
     assert.equal(tagOf(PhaseCapsule({ pub: { phase: PHASE.UNITE }, hud: { killed: 3, total: 17 }, miss: null })), undefined, 'a helper / observer');
     assert.equal(tagOf(PhaseCapsule({ pub: { phase: PHASE.COMBAT }, hud: { killed: 3, total: 17 }, miss: 5 })), undefined);
+    const leaked = tagOf(PhaseCapsule({ pub: { phase: PHASE.COMBAT }, hud: { killed: 3, total: 17 }, leaks: 14 }));
+    assert.equal(leaked?.props.n, 14);
+    assert.equal(MissTag(leaked.props).props.title, '本回合已有 14 个敌人进入蓝门');
     const tag = MissTag({ n: 14 });
     assert.ok(hasClass(tag, 'misstag'));
     assert.match(textOf(tag), /14$/);
@@ -131,7 +139,20 @@ describe('#7 the 联防 leak counter (HUD)', () => {
     // wiring: the top bar hands the live value to the capsule; the game screen feeds liveLp with the leaker's count
     assert.match(read('public/js/ui/hud.js'), /PhaseCapsule} pub=\$\{pub\} hud=\$\{hud\} miss=/);
     assert.match(read('public/js/screens/game.js'), /uniteLeft: leaker \? uniteRemaining\(localLeft, meP\?\.uniteLeft\) : null/);
-    assert.match(read('public/js/ui/teamPanel.js'), /<\$\{MissTag\} n=\$\{lp\.left\} name=/);
+    // 本分支队伍行没有 MissTag：×N 在 LP 塔 title（rowLpTip）里，数字来自 rowLp 的 left（不封顶）；
+    // 顶栏 PhaseCapsule 的 MissTag 由 hud.js 第 114 行挂载。
+    assert.match(read('public/js/ui/hud.js'), /<\$\{MissTag\} n=\$\{miss\} \/>/);
+    assert.match(read('public/js/ui/teamOverview.js'), /title=\$\{rowLpTip\(lp, cap\)\}/);
+  });
+
+  test('可露希尔 settlement displays the actual LP loss after 联防', () => {
+    const ref = { current: null }, common = { on: true, round: 7 };
+    assert.equal(closureLp(ref, { ...common, phase: PHASE.COMBAT, lp: 30, pending: 10, count: 14 }).miss, 14);
+    closureLp(ref, { ...common, phase: PHASE.UNITE, lp: 30, pending: 3, count: 14 });
+    assert.deepEqual(closureLp(ref, { ...common, phase: PHASE.SETTLE, lp: 27, pending: 0, count: 0 }),
+      { value: 30, pending: 3, miss: null });
+    assert.deepEqual(closureLp(ref, { ...common, phase: PHASE.SETTLE, lp: 30, pending: 0, count: 0 }),
+      { value: 30, pending: 0, miss: null });
   });
 });
 

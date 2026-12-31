@@ -2,23 +2,13 @@
 
 Owner: `tools/fetch-assets.mjs` and `tools/assets/*`. Research background: `docs/research/07-assets.md`.
 
-All official game art, Spine models and audio are **downloaded at install time**. They are never committed; `public/assets/` is git-ignored.
-
-Setup and explicit Forge imports also fetch official JSON tables on demand for plugin operators outside the shipped
-roster (maintainer decision 2026-10-17, DESIGN §34.33): `character_table`, `skill_table`, `range_table`, `uniequip_table`,
-`battle_equip_table`, `activity_table` (`.json`, about 50 MB uncompressed together). They share `cachedJson`,
-`RAW.gamedata`, jsDelivr fallback, `MirrorPolicy` and source/proxy options with `audio_data` / `charword_table`.
-Existing tables are reused unless `--refresh-index` is set. JSON, per-table shape and decoded-size checks precede
-an atomic cache write under `.cache/gamedata/excel/`. Offline/no-network or setup's `--check` / `--no-assets` refuse
-fetches; failures preserve the current local fallback. These tables are never requested by gameplay or served as
-plugin assets. Setup's bounded plugin reference discovery runs before the W5/P10 gap checks; art extraction still
-requires its existing consent. See [DEPLOY](DEPLOY.md#11-安装与首次启动) and [Forge import](PLUGINS.md#16-forge-import).
+All official game art, Spine models and audio are **downloaded at install time**. This fork tracks `public/assets/local/` and `data/local-assets.json` so Git deployments include the official 3D board, HUD sprites and local-only enemy models. Game assets remain outside the GPL; see `NOTICE.md`.
 
 The UI sound `audio.sfx.ui.bondUp` is the official `ON_ACT1AUTOCHESS_ADD_BOND` bank's
 `act1autochess_b_ui_buffup`. Live prep/battle layer gains use it as well as bond activation. Its bank settings are
 `maxSoundAllowed: 1` and `popOldest: true`: one dedicated SFX channel, replacing the previous sound without an extra
 cooldown. It respects the SFX/mute settings; a stale asynchronous decode cannot restart a replaced cue (#482).
-All downloaded game assets the client needs are listed in **`data/assets.json`**. Game-art requests must use that manifest.
+Everything the client needs is listed in **`data/assets.json`**. The client should only request URLs that appear in that manifest.
 The original project icons below are shipped static files, not downloaded game assets.
 
 ## Original project application icons (#413)
@@ -68,6 +58,30 @@ and included by the full and lite package allowlist; no changes to `data/assets.
 packaging inclusion. The local handoff `claude-review-023/icon-v2/` holds the original and A/B/C SVGs, light/dark
 256 px and 16/32/48/96 px comparisons, and phone-layout / mask previews with their render script.
 These are offline review renders, not evidence of browser or native OS installation.
+
+## Server manifest caching
+
+`/data/resource-manifest.json` checks source file size/mtime before reading JSON, rewriting URLs or traversing
+resources. Unchanged requests, including conditional 304 checks, reuse the generated body, gzip and ETag.
+The cache also tracks custom emotes and derived map `tiles.json` dependencies, including missing files so their
+creation invalidates the cache. Concurrent requests share one check/build. The first request after startup or a
+source change still builds the manifest; this optimization removes repeated work on unchanged requests.
+
+`/assets-manifest.json?v=<tag>` serializes its immutable public fields once per server instance, caches gzip and
+supports encoding-specific ETags. Server-only preload metadata is excluded as before.
+
+The page requests the preload manifest with `?v=<page release>`; the server rejects foreign versions and emits
+`X-Accel-Expires: 43200` for a 12-hour nginx shared cache, while plain URLs retain a 15-second proxy TTL. Browser
+responses remain `no-cache`. Preload-only publication metadata also participates in the release hash. Restart after
+deploying changed code/data/art/metadata so new pages select a new cache key; see the deployment guide's cache snippet.
+
+## Local client art
+
+The tracked local-client art was copied unchanged from the upstream [v0.1.3 complete release](https://github.com/sganggs/Stronghold-Protocol/releases/tag/v0.1.3), `Stronghold-Protocol-v0.1.3.zip` (SHA256: `165e55063971dc413fc184ad9185104357dfe4b8d51036f38da2848aaf61299e`). Only `public/assets/local/` and `data/local-assets.json` were extracted: 1,482 resource files plus the manifest, approximately 65 MiB. Keep both together when updating or deploying to the CDN host.
+
+本分支已跟踪本地素材，Git 部署通常无需玩家自行提取。如果缺少文件，从**同一版本**的整合包复制 `public/assets/local/` 和 `data/local-assets.json`，或在有明日方舟客户端的机器上运行 `node tools/setup.mjs --local`。新版召唤物可单独运行提取器的 `--only spine/token` 任务，再将目录和清单一起复制到服务器。
+
+没有本地美术时，3D 棋盘退回平面棋盘、界面图标使用后备图案、灼热/炽焰源石虫使用近似模型，部分召唤物显示头像；表情和玩法说明的图片会随公开镜像资源下载，缺失时使用通用图案和文字说明。
 
 ## Running
 
@@ -195,7 +209,7 @@ The first run downloads about **548 MiB in 10,643 files** (`stats` of `data/asse
 
 Outputs:
 - `data/assets.json`: the manifest (committed).
-- `public/assets/**`: art and audio (git-ignored).
+- `public/assets/**`: downloaded art and audio (git-ignored except the tracked `local/` directory).
 - `public/fonts/*`: fonts and `fonts.css`.
 - `.cache/assets-report.json`: misses, fallbacks, `droppedLeaves` (the leaves left out of the manifest for having no file
   on disk) and notes from the last run.
@@ -234,10 +248,10 @@ The research JSONs in `docs/research/` (03, 05, 07) define **which** ids are nee
 | Original token Spine overlays (40 summons: most 自选 summons, 凯瑟琳's 爬行号·防护单元, 凛御银灰's 风雪之眼, 香槟炸弹) | local-client extraction (`tools/local-extract/extract.py TOKEN_SPINES`, optional); the original overlay is preferred, with any listed web model retained as fallback | `local/spine/token/{tokenId}/{stem}.*` (listed in `data/local-assets.json`) |
 | Official trap models: 射击台 and 阻隔工事 (`trap_1105_accrate` = renderer `crate`, #663) | `arts/maps/common/trap/trap_110.ab`, `tools/local-extract/extract.py --only mesh/trap_110`; only `trap_1106_achplat` and `trap_1105_accrate`, their materials and textures. Crate: 636 vertices / 344 triangles, own UVs, 1024² DXT1 texture; battle prefab scale 0.01, X rotation −90°. Texture copies use lossy WebP quality 95. Without the crate mesh or texture the 3D board keeps `s_common_box_01` + atlas (procedural box if that mesh is absent); 2D keeps its atlas crops | `local/mesh/trap_110/{trap_1106_achplat,trap_1105_accrate}.obj`, `TX_*.png` / `.webp`, `materials.json`, `prefab.json` (listed in `data/local-assets.json`) |
 | Official battlefield scenes (one per battlefield: meshes, lightmaps, albedo textures; DESIGN §15, DESIGN §30.21) | the scene bundles `scenes/activities/<season>/level_<stage>/…` (`tools/local-extract/extract.py --only scene`, optional). The client carries them only while the season runs; off season `tools/local-extract/fetch_scenes.py` downloads the bundles of the in-season version `26-04-13-12-31-42_e9b560` from the official CDN into `.cache/official-scenes/` (33 bundles, 22,801,308 bytes compressed on the Android list, md5-checked), and the materials / textures still come from the local client's theme bundles. The 0.2.5 full release zip includes the extracted files under `public/assets/local/scene/` when the maintainer extracted them before packaging; a lite zip and a source install may fetch and extract them (`node tools/setup.mjs --scenes`). The repository never stores the bundles or the extracted files. Normal, metallic-gloss and emission copies are lossless WebP (emission only when the material's `_EMISSION` keyword is on; lossy 4:2:0 was turning saturated lights grey); albedo and lightmaps stay lossy quality 95; `env` stays PNG. An extract whose manifest `scene` record is older than this version, including the previous lossless normal/gloss extract, is stale, and setup asks once. Answering yes on that version-only prompt runs `extract.py --only scene`, the same as a first extract; answering no is remembered. A partial set (some battlefields missing) still does not start that extract from a typed yes. Without a scene the 3D board draws its procedural metal tiles | `local/scene/{stageId}/scene.json`, `scene.bin`, `lm{i}.*`; `local/scene/tex/{texture}.*` (listed in `data/local-assets.json`) |
-| Official battle effects (特效: the particle systems, meshes and textures of hits, projectiles, casts, status loops and skills; DESIGN §33) | the local client only (`tools/local-extract/extract.py --only fx --fx-set used`, opt-in: a plain extraction leaves them out); never downloaded, and not in the release zips while `tools/package.mjs FULL_ZIP_FX` is off | `local/fx/index.json`, `local/fx/textures.json`, `local/fx/prefabs/{key}.json`, `local/fx/tex/{key}.webp` (and `tex/half/`), `local/fx/mesh/{key}.json` (listed in their own `data/local-fx.json`, not in `data/local-assets.json`) |
+| Official battle effects (特效: the particle systems, meshes and textures of hits, projectiles, casts, status loops and skills; DESIGN §33) | the local client only (`tools/local-extract/extract.py --only fx --fx-set used`, opt-in: a plain extraction leaves them out); WebP quality 90 by default, optional `--fx-texture-format png` for lossless textures (§35.96); never downloaded; inclusion in full release zips follows `tools/package.mjs FULL_ZIP_FX` (currently on) | `local/fx/index.json`, `local/fx/textures.json`, `local/fx/prefabs/{key}.json`, `local/fx/tex/{key}.webp` or `.png` (and `tex/half/`), `local/fx/mesh/{key}.json` (listed in their own `data/local-fx.json`, not in `data/local-assets.json`) |
 | BGM | AA2 `voice` branch `audio/sound_beta_2/music/**` (大厅/休整期 `act1autochess`, 开战 `act13side/m_bat_kazimierz2_{1,2}` — 骑士之日 / 无畏者; the 开战 track follows the round: `_2` 无畏者 rounds 1–7, `_1` 骑士之日 from round 8) | `audio/bgm/{file}.mp3` |
 | SFX (UI, battle, per unit) | AA2 `voice` `audio/sound_beta_2/**`, mapped from `audio_data.json` banks | `audio/sfx/{same sub-path}.mp3` |
-| 干员战斗语音 | AA2 `voice` `audio/sound_beta_2/voice_cn/{charId}/cn_nn.mp3` (Chinese, `audio.voice`), `voice/{charId}/cn_nn.mp3` (Japanese, `audio.voiceJp`), `voice_en/` (English, `audio.voiceEn`), `voice_kr/` (Korean, `audio.voiceKr`) and `voice_custom/<wordkey lowercase>/` (the operator's own-language dub, `audio.voiceNative`: charword `voiceLangDict` entries whose `voiceLangTypeDict` `groupType` is `CUSTOM` — Italian, Russian, Spanish, Chinese dialect, German, French; the first such dub when there are several). Same file names. `--voice-lang=jp|en|kr` fills `audio.voice` from `voice/`, `voice_en/`, `voice_kr/` instead. `--no-optional-voice` skips the three extra trees. | `audio/voice/cn/{charId}/{cn_nn}.mp3`, `audio/voice/jp/…`, `audio/voice/en/…`, `audio/voice/kr/…`, `audio/voice/native/<wordkey>/{cn_nn}.mp3` |
+| 干员战斗语音 | AA2 `voice` `audio/sound_beta_2/voice_cn/{charId}/cn_nn.mp3` (Chinese, `audio.voice`), `voice/{charId}/cn_nn.mp3` (Japanese, `audio.voiceJp`), `voice_en/` (English, `audio.voiceEn`), `voice_kr/` (Korean, `audio.voiceKr`) and `voice_custom/<wordkey lowercase>/` (the operator's own-language dub, `audio.voiceNative`: charword `voiceLangDict` entries whose `voiceLangTypeDict` `groupType` is `CUSTOM` — Italian, Russian, Spanish, Chinese dialect, German, French; the first such dub when there are several). Same file names. `--voice-lang=jp|en|kr` fills `audio.voice` from `voice/`, `voice_en/`, `voice_kr/` instead. `--no-optional-voice` skips the three extra trees. | `audio/voice/cn/{charId}/{cn_nn}.mp3` (the 2026 operators' lines keep `.wav` where that is the official file; their JP / EN / KR dubs have not shipped yet, so `audio.voiceJp` / `voiceEn` / `voiceKr` list them only once they do), `audio/voice/jp/…`, `audio/voice/en/…`, `audio/voice/kr/…`, `audio/voice/native/<wordkey>/{cn_nn}.mp3` |
 | Fonts: Bender Regular and Light, Novecento Wide | TimWangZi/The-font-of-Arknights | `public/fonts/*.{otf,ttf,woff2}`, `public/fonts/fonts.css` |
 
 The `stem` of a Spine model is the upstream file name. Two examples: `char_107_liskam` has the stem `char_107_liskarm`, and `enemy_9032_aclionk` uses `enemy_1559_vtlionk`. The skel and atlas of a model always share one stem. pixi-spine locates the atlas by swapping the extension, so this matters.
@@ -291,11 +305,11 @@ containing the plugin JSON and roster; `--only plugin-art/<charId>` narrows the 
   --manifest /tmp/operator-check/local-assets.json
 ```
 
-`--game <AB root>` selects a local game explicitly; otherwise the existing local-install detection applies.
+`--game <install dir or AB root>` selects a local game explicitly; otherwise the existing local-install detection applies.
 
 ### Re-extracting scenes after an update
 
-Scene extraction version **4** removes complete, exact redundant renderers (GitHub #684, DESIGN §34.24).
+Scene extraction version **4** removes complete, exact redundant renderers (GitHub #684, DESIGN §54.24).
 The official Android `26-04-13-12-31-42_e9b560` m03 scene contains both a base rock (renderer 2048) and its
 `HIDDEN@1` copy (2193); static batching gives the base a different mesh buffer and lightmap UVs. **[ASSUMED]**
 The maintainer's 2026-10-17 correction keeps the normal bake: all submeshes, oriented triangles, UV0, colours,
@@ -303,7 +317,7 @@ materials/textures, extra UV channels and other renderer state must agree; world
 and tangents use an absolute
 `1e-6` tolerance for float32 baking. Partial overlaps and different objects stay. A surviving renderer must also
 cover the removed copy's visibility (the same group or the always-visible base). Bake preference and stable-id
-ties are described in §34.24; deletion is a remake art correction, not an official activation rule.
+ties are described in §54.24; deletion is a remake art correction, not an official activation rule.
 
 After updating, run `node tools/setup.mjs --scenes`, or answer a typed **yes** to setup's existing version-only
 re-extraction prompt. Version-3 scenes still load but contain the redundant geometry; replacing code alone does
@@ -318,7 +332,7 @@ For inspection without replacing installed assets, the local extractor already s
   --manifest /tmp/grok-r48-p2/scene-extract/local-assets.json
 ```
 
-Use the project's existing extractor venv (on Windows, `.venv-extract/Scripts/python.exe`). `--game <AB root>`
+Use the project's existing extractor venv (on Windows, `.venv-extract/Scripts/python.exe`). `--game <install dir or AB root>`
 overrides the local-install discovery (including the configured CrossOver Arknights bottle); `--scenes <AB root>`
 overrides the archived scene-bundle search before `.cache/official-scenes/*`. **Both** `--out` and `--manifest`
 must point into scratch: `--out` alone still writes the default `data/local-assets.json`. Each scene logs its
@@ -327,19 +341,60 @@ remain local; no official scene bytes belong in git or fixtures.
 
 ### Id scope
 
-- **Operators:** all 138 pool charIds from `activity_table` (`charShopChessDatas[*].charId ∪ backupCharId`), including hidden chess and backup operators; plus every unit of `data/backups.json` research 07 does not list — the 72 自选 owned-6★ picks (`diy.ownedPool`, DATA.md §18; the collab operators are not in the data, and 焰狐龙梓兰's entries left the manifest when she left the pool in 0.2.0) — planned from 07's URL patterns (`tools/assets/plan.mjs patternOperator`, `tools/fetch-assets.mjs dataExtras`): avatar and portrait (E0–E1 and E2), the default-skin battle Spine Front / Back, the icon and skill sound of each skill, the sub-profession icon. 209 operators in all (206 with a Back model).
-- **Tokens:** the 20 pool tokens, and the 38 summons of the 自选 picks (`data/backups.json tokens`) as extra tokens (below): their avatars; no dump carries the battle Spine of the 自选 summons (upstream has at most skin variants, which the default locations miss), so the web manifest has no model for them — 35 of them, and 4 pool summons, have the official model as an optional local-client overlay ("Token models from the local client"); 3 have no model in the game at all.
-- **Enemies:** 253 ids planned, 252 in the manifest (心烛 has no assets). The set is the union of:
+Since 0.3.2, `tools/assets/versions.mjs` reads every installed official build in `shared/versions.js` and plans their
+union by charId / enemyKey / iconId. A chess id is not an art identity: the same id can name different operators in
+different seasons. Backups, DIY forms, summons, all skill icons, modules, items, bands and bonds participate too.
+The required avatar / portrait / Front check covers the whole union. `--add-only` preserves existing manifest values
+as well as files; only new entries, the content hash and statistics change. This keeps today's presentation stable
+when filling an earlier season's gaps (history §35.109).
+
+Renderer composites follow the same identity rule (§36.3): `ItemView` passes the resolved icon URL to
+`itemTexture`, whose cache also includes image readiness and frame colour. Never use an item chess id for that
+page-lifetime cache: `chess_item_2_07_e_a` names 迅捷作战粮 in 第一期下半 and 见钱眼开玩偶 in 第二期下半.
+Equipped-item pips already use icon URLs; operator/enemy/summon diamonds include their picture URLs. Renderer
+stand-in and DIY record caches validate their source chess/backups objects before reusing a composition.
+
+To fill gaps from an installed official client without downloading art:
+
+```bash
+python tools/local-extract/extract.py --only versions --game <client-or-bundle-root>
+python tools/local-extract/extract.py --only fx --fx-set used --fx-add-only --game <client-or-bundle-root>
+node tools/fetch-assets.mjs --offline --add-only --local-spines
+node tools/assets/coverage.mjs --files --fx
+```
+
+`--only versions` stages missing portraits/avatars, default Front/Back models, enemy models and icons, skill/module
+icons and strategy/item/bond icons; it copies only absent files into the shared asset tree. A full local extraction
+also runs this job. The six earlier-only enemy models are part of the regular local enemy extraction and freshness
+contract. FX discovery reads every version's roster. `--fx-add-only` crawls units absent from the existing index,
+adds their missing effect prefabs and keeps the existing units/skills/projectiles/prefabs; it never prunes the set.
+It can retain legacy projectile records beside current records (`rolesVersion: 1` marks newly extracted projectile
+role metadata); the runtime continues to read legacy behaviours. When working in a shared asset tree, stage the FX
+output with copies of the existing `fx/index.json`, `fx/textures.json` and `data/local-fx.json`, then publish absent
+files and the merged indexes. The full package and asset pack read the resulting three manifests normally.
+The official `character_table.skills[].overridePrefabKey` is recorded as a unit-local skill alias, so 万顷's shared
+S1 skill id selects `skchr_wanqin_1` without replacing that shared skill for another operator.
+
+`node tools/assets/coverage.mjs` checks declarations without requiring official files, suitable for CI.
+`--files --fx` additionally checks local files and the extracted effect index. `--json=<file>` and
+`--markdown=<file>` write the full per-record inventory. Documented current-version fallbacks (effect-only summons,
+one-facing models, the `enemy_9016_acstmr` icon and escaped-stage shared boards) are explicitly labelled, not counted
+as newly missing assets. Full illustrations and alternate outfits remain optional cosmetic-plugin art for every
+version; base/E2 avatars and half-body portraits are mandatory where the data selects them.
+
+- **Operators:** the pool, hidden chess, backups and DIY picks of all installed official versions, keyed by charId (`tools/assets/versions.mjs`). The current union has 229 operators (210 in today’s data and 19 earlier-only), all with Front models and 225 with Back models. Three bards and 安洁莉娜 use one facing. The plan supplies base/E2 avatars and half-body portraits, default battle Spine, every skill icon and skill sound, and sub-profession icons. Extra identities use the established `patternOperator` URL patterns.
+- **Tokens:** the union of each version’s `tokens.json` and backup/DIY summons. The manifest has 58 `token_*` entries; char/enemy-backed summons resolve through those identity tables. Pictures and available default models come from the normal plan, supplemented by the official local-client overlay ("Token models from the local client"). Five effect/marker tokens have no separate Spine and keep that documented presentation.
+- **Enemies:** 258 manifest identities: the existing 252 plus six earlier-only enemies. 心烛 remains without an entry. The set is the union of:
   - the 07 enemy list;
   - every enemy in the `act1autochess_*` wave, boss and 联防 levels that act2 modes use (from `05-maps.json`; the tutorial is excluded);
   - the bosses (`boss_1..10`);
   - the closure of their summons (`randomEnemyAttribute` spawns and blackboard `enemy_key` references);
-  - every key of `data/enemies.json` (built by `tools/build-data.mjs`, when present), which adds for example the enemies swapped in by 机变 effects;
+  - every key of the installed versions’ `enemies.json` (built by `tools/build-data.mjs`, when present), which adds for example the enemies swapped in by 机变 effects;
   - the bosses' handbook/model ids, such as `enemy_1559_vtlionk`;
   - enemy units spawned by operator kits (research 03 skills/talents). For example, 隐德来希's default S3 summons 心烛 `enemy_5601_entlec` through the talent key `take_extra_enemy_key`. 心烛 has no icon and no Spine in any dump, so it has no manifest entry: it is reported as a miss, and the client must draw a glyph.
-- **Extra tokens:** any `token_*` key of `data/tokens.json` that research does not list gets the default avatar and Spine locations.
+- **Extra tokens:** any `token_*` key of an installed version’s `tokens.json` that research does not list gets the default avatar and Spine locations.
   - The non-token summons in that file (`enemy_9012_acloon` 炎佑, `char_605_cmedic`, `char_613_acmedc`) are found under `enemies` and `chars`.
-- **Skill icons:** every skill index of every planned operator (the default one first; DESIGN §16 loadouts, the 自选 picks' three skills): 522 icons.
+- **Skill icons:** every skill index of every planned operator (the default one first; DESIGN §16 loadouts, the 自选 picks' three skills): 557 icons across the four versions.
 - **UI:**
   - every group from `07-assets.json → autochessUi`: rarity, elite and chess-level sprites, the shop panel and cards, HUD, bond board, equip slot, round dialog, band choose, settlement, prepare backdrop;
   - `arts` (rarity stars, elite icons, the camp logos of pool nations, the loading illustrations used by the act2 modes, battle common sprites, act2 entry backdrops and season logo, item rarity frames);
@@ -356,21 +411,60 @@ remain local; no official scene bytes belong in git or fixtures.
   - The parse extracts animation names and durations, event names, `OnAttack` times per animation, and bounds.
   - Attachment paths are checked against the atlas regions.
   - Then the animation-role resolver runs. See `tools/assets/anim-roles.mjs` and research 07 §5.4.
-  - Runtime skill attacks (§34.31) distinguish a cast from a strike. Blemishine S2 uses the verified official
+  - Runtime skill attacks (§54.31) distinguish a cast from a strike. Blemishine S2 uses the verified official
     mode's Attack / Attack_Down, S3 Skill_3; this does not request the optional effects index. Her Skill_2 has
-    OnAttack and therefore needs that verified mapping even without the index. Every other skill keeps its
-    existing role logic (held loops, own strikes, skill idles), with or without the index.
+    OnAttack and therefore needs that verified mapping even without the index. §35.20 also verifies normal attacks
+    for Texas S1/S2, Vigil S1/S2, Specter the Unchained S1, Reed the Flame Shadow S2 and Nearl the Radiant Knight S2.
+    They select the installed model's attack role (including Begin/End and downward variant), with or without the
+    index. Held loops, own strikes and skill idles retain their existing logic. The alleged Tulip S2 is not an
+    official skill in the local tables (§35.21); no mapping is added for it.
     Raw effects-index animKey values are not generally skeleton clip names: mode `_replaceAnimPairs` and skin
     `_animations` are not exported by the current index. Other indexed skills retain their existing roles until
     those mappings are available [ASSUMED]. No manifest or skeleton metadata is rewritten.
   - A web enemy model whose clip names mislead the resolver gets the roles of its official battle prefab
     (`tools/assets/spine.mjs PREFAB_SPINE_ROLES`, read from the local client's `battle/enm_pfb_*.ab`: the prefab's anim
     key → clip table and the clip its Spine starts on): 普通囚犯 / 老练囚犯 start on their grey `*3` set (【禁锢】), not
-    the unnumbered red one (【解放】) the names point to.
+    the unnumbered red one (【解放】) the names point to. 盐风主教昆图斯, 假想敌：胄 (both records) and 阿利斯泰尔 get
+    `skills` per data slot from their EnemySkill abilities' `_animKey` (fx/index.json `units.<key>.skills.*.abilities`):
+    the resolver's "Skill_n = slot n−1" swapped 大潮 / 崩坍 and gave 死亡集群 `Skill_2` for `Skill_3` (0.3.2, history
+    §35.19). The same table covers 泥岩 (its two slots swapped), “自在” (CrossAttack `Skill_01_02`), “斩胄之剑” / “破胄之锤”
+    (`Launch_Begin` / `Back_End`), 锏 (`A_Skill2` / `B_Skill2`) and, as `strike` slots (an attack-class skill whose
+    attack plays the clip, design/client.md §9), 杰斯顿·威廉姆斯 (`C1_Skill` / `C2_Skill`) and “碎铳之簧” (`Skill_b` /
+    `Skill_c`) (history §35.48). A slot whose ability names no clip keeps the resolved one, marked in the table
+    ([ASSUMED] for 自在's 破桎而出). `test/enemy-skill-clips.test.js` compares every enemy slot the sim casts with the
+    official animKey when the effects index is extracted. `applyRoleFix` checks every clip of a `skills` map; a fix naming
+    a missing clip keeps the resolved roles.
 - **Fonts:** OTF/TTF files are converted to WOFF2 by a built-in encoder (`tools/assets/woff2.mjs`: Brotli with null transforms).
   - Its output was verified lossless against Google's reference `woff2` decoder.
   - `fonts.css` lists WOFF2 first and falls back to the original file.
-- Images stay PNG. WebP conversion is not done: it would need a native dependency. The local-client board textures are the exception: `tools/local-extract/extract.py` (Python, where Pillow is already a dependency) writes WebP copies of the 14 textures the 3D board downloads (`WEBP`: colour maps lossy at quality 95 with the alpha and the RGB under transparent texels kept, normal and data maps lossless) and `data/local-assets.json` lists the copies; the PNGs stay beside them for `tools/crop-board-atlas.mjs`. The 19 local 玩法说明 pages get a WebP copy too (`GUIDE_WEBP_MODE`, lossy quality 90 since the maintainer's side-by-side look of 2026-10-12: 25.6 MB → 4.2 MB on the CN client's pages; lossless would be 17.4 MB), listed in place of the PNG, which stays beside it; the mirror copies under `ui/guide/` stay PNG. `extract.py --webp` adds the copies to an existing extraction without the client. Scene maps (`tools/local-extract/scenes.py`) use the same split: normal, metallic-gloss and emission are lossless WebP, albedo and lightmaps stay lossy at quality 95, and the reflection atlas stays PNG.
+- Images stay PNG in the manifest. A server may send a WebP copy of a raster image instead of the PNG (the next bullet); the URL, `data/assets.json` and every client stay the PNG's. The local-client board textures take the other route: `tools/local-extract/extract.py` (Python, where Pillow is already a dependency) writes WebP copies of the 12 textures the 3D board downloads (`WEBP`: colour maps lossy at quality 95 with the alpha and the RGB under transparent texels kept, normal and data maps lossless) and `data/local-assets.json` lists the copies; the PNGs stay beside them for `tools/crop-board-atlas.mjs`. The 19 local 玩法说明 pages get a WebP copy too (`GUIDE_WEBP_MODE`, lossy quality 90 since the maintainer's side-by-side look of 2026-10-12: 25.6 MB → 4.2 MB on the CN client's pages; lossless would be 17.4 MB), listed in place of the PNG, which stays beside it; the mirror copies under `ui/guide/` stay PNG. `extract.py --webp` adds the copies to an existing extraction without the client.
+
+**Operator and interface art as WebP (optional, 2026-11-16).** Avatars are 180×180 at an average 58 KB and portraits
+180×360 at 122 KB (research 07 §2: 8.4 MB + 64 MB for the full sets); a screen draws hundreds of them, and the interface
+art is larger still (the lobby backdrops alone: 964 KB + 443 KB, the title's 299 KB). `tools/optimize-images.py` (Python +
+Pillow, the local-extract dependency — no native Node module) writes `<file>.png.webp` beside every PNG under its default
+directories — `char/avatar`, `char/portrait` and the interface art `ui`, `ui-share-20261112` (the imported UI theme),
+`enemy`, `skill`, `item`, `band`, `token`, `prof`, `module`, `bond` — (quality 82, alpha kept; `--all` covers every PNG,
+`--check` only reports, `--prune` removes orphaned copies), and `server/http/files.js` negotiates the copies under both
+`/assets/` and the built client's `/build/assets/` (the vite build copies the UI theme art, its WebP copies included,
+into `public/build/assets/ui-share-20261112/`). This repository's own extraction measures 68 % smaller over 89 pairs (69.7 MB → 22.4 MB); research 07 §2 measures
+58 KB → ~15 KB for an avatar and 117 KB → ~31 KB for a portrait at WebP q88, so the two sets go from ~94 MB to ~24 MB.
+`npm run optimize:images` (`tools/optimize-images.mjs`) picks the interpreter — the setup's `.venv-extract`, then
+`py -3` / `python` / `python3` — and forwards the flags to the Python script. With no Pillow it falls back to the local
+Chrome/Edge (`tools/optimize-images-browser.mjs`: a throw-away loopback server, `createImageBitmap` +
+`OffscreenCanvas.convertToBlob` in the page, the bytes handed back to Node), the same flags and the same output; no
+Python or native Node module is needed for that path. Measured on this repository's art (2026-11-16): 1607 operator
+files 139.7 MB → 25.7 MB (82 %), e.g. the 37 KB 阿米娅 avatar → 11 KB and her 124 KB portrait → 26 KB; the interface
+pass added 4403 copies, 305.8 MB → 62.0 MB (80 %) — the title backdrop 299 KB → 6 KB, the lobby's two backdrops
+964 KB → 79 KB and 443 KB → 62 KB, the mountains 109 KB → 12 KB — while 1448 small icons were left as PNG (no gain).
+
+`server/http/files.js webpSibling` serves the copy instead of the PNG when the request's `Accept` lists `image/webp` (every
+browser's `<img>` does; a bare wildcard does not count): the same URL, `Vary: Accept`, its own ETag, the same cache policy
+(`/_v/<tag>/` stays immutable). A copy that is missing, older than its PNG or not smaller is ignored, and a Range request
+is always answered from the PNG, so deleting the copies returns to PNG without touching the manifest or the client.
+The client's `Img` (`public/js/ui/gameComponents.js`) also asks for the published `/_v/<artTag>/` URL (immutable for a
+year, so a second visit never revalidates the pictures) with `decoding="async"`, and retries the plain URL if the
+versioned one fails (a file changed after the server started answers 503).
 
 ## Manifest schema (`data/assets.json`)
 
@@ -385,13 +479,7 @@ All paths are URL paths relative to the site root, for example `/assets/char/ava
            spineModels, bonds, items, bands, skills, modules, ui, sfxUnits, voiceChars, voiceJpChars,
            voiceEnChars, voiceKrChars, voiceNativeChars },
            // voiceEnChars / voiceKrChars / voiceNativeChars count the extra dubs; 0 until those trees are fetched
-  chars:   { [charId]: { avatar, avatarE2?, portrait, portraitE2?, illust?, spine: { front: Spine, back?: Spine },
-                         skins?: { [skinId]: { name, group?, avatar?, avatarE2?, portrait?, portraitE2?, illust?,
-                                               spine?: { front: Spine, back?: Spine } } } } },
-                         // illust: the full illustration (立绘) a detail view shows; skins: one record per appearance,
-                         // keyed by the installation's own skin id (char_4058_pepe@sightseer#2; a cosmetic plugin writes
-                         // the same map, docs/PLUGINS.md §9). Neither is emitted today: the committed manifest has no
-                         // such picture and no per-skin art, so a plugin's write and not a build fills them
+  chars:   { [charId]: { avatar, avatarE2?, portrait, portraitE2?, spine: { front: Spine, back?: Spine } } },
   enemies: { [enemyId]: { icon, spine?: Spine, spineAliasOf?: enemyId,
                           spineLocal?: { group, skel, atlas, textures, …Spine } } },
                           // spineLocal: an optional local-client model; file names in a data/local-assets.json group,
@@ -433,7 +521,8 @@ All paths are URL paths relative to the site root, for example `/assets/char/ava
                            // names as `voice`, under /assets/audio/voice/jp/ (AA2 `voice/`). The client plays it when the
                            // player picks 日本語 (settings 语音语言, not tied to the interface language) and falls back to
                            // `voice` for a slot it lacks or a file the host does not have (public/js/audio.js voiceLine);
-                           // the full zip ships it unless tools/package.mjs FULL_ZIP_JP_VOICE is off
+                           // Japanese-only collaborations have entries here and use them in every global setting.
+                           // The full zip ships this tree unless tools/package.mjs FULL_ZIP_JP_VOICE is off
     voiceEn?: { [charId]: { …the slots of `voice` } },
     voiceKr?: { [charId]: { …the slots of `voice` } },
     voiceNative?: { [charId]: { …the slots of `voice` } },
@@ -456,10 +545,7 @@ All paths are URL paths relative to the site root, for example `/assets/char/ava
       battle: { deploy, tokenDeploy, charDie, enemyDie, enemyDieHeavy, enemyHit, heal, leak, win, lose, killCoin },
       units:  { [charId|tokenId|enemyId]: { attack?, hit?, skill?, skills?: {[skillIndex]: url}, attacks?: {[skillIndex]: url}, hits?: {[skillIndex]: url}, die?, born?,
                 attackMix?: {[skillIndex]: {p?, vol?}}, hitMix?: {[skillIndex]: {p?, vol?}},
-                mix?: { [attack|hit|die|born]: { p?, vol? } },
-                pools?: { [attack|hit]: bankId }, attackPools?: {[skillIndex]: bankId}, hitPools?: {[skillIndex]: bankId} } },
-      pools: { [bankId]: { maxSoundAllowed, popOldest,
-                sounds: { [pathUnderSoundBeta2]: { minPitch, maxPitch, delay } } } }
+                mix?: { [attack|hit|die|born]: { p?, vol? } } } }
     }
   },
   // units' mix (tools/assets/audio.mjs bankMix; community report #30): the official bank of a role's sound — `p` = the weight
@@ -471,26 +557,20 @@ All paths are URL paths relative to the site root, for example `/assets/char/ava
   // in `_n`) — with their own projectile banks (ON_PROJECTILE_BORN / _HIT.projectile_chr_<name>) as fallbacks
   // (DESIGN §18.4: 纯烬艾雅法拉's S3 impact used to be her `hit`); an operator with such a plain bank (its default mode is
   // the unsuffixed ability) never takes a numbered variant `attack.N` — a skill mode's, whatever its file name (银灰's S3
-  // swing p_atk_silver_n, community report of 2026-10-06); one that numbers its default mode (`attack.0` …) keeps the
-  // numbered order; enemies and tokens take the first attack-like bank
+  // swing p_atk_silver_n, community report of 2026-10-06); one that numbers its default mode takes those banks (`attack.0`,
+  // `attack.0.1` …, START before ON) before any other number, so a shallower skill bank never wins (弑君者's S3 `attack.3`
+  // smoke impact was her normal one until 0.3.2, DESIGN §35.38); enemies and tokens take the first attack-like bank
   fonts: { css: '/fonts/fonts.css', faces: { [name]: { family, weight, woff2?, original } } }
 }
 ```
-
-Attack/hit pool metadata is generated by `tools/assets/audio.mjs indexAudio().poolOf` → `tools/assets/plan.mjs`
-from `excel/audio_data.json soundFXBanks` (GitHub #680, DESIGN §34.25). Bank aliases retain the canonical bank id;
-different banks sharing a file remain separate. `sounds` keys are lower-case paths under `sound_beta_2`, with `.mp3`,
-not download URLs; the actual selected alternative supplies its pitch range and delay (seconds). Only
-`data/assets.json` grows; no game media is added. The client uses the selected normal/mode reference, draws the
-pitch in that range and schedules the delay on Web Audio's clock. Limits/takeover and the retained [ASSUMED]
-remake anti-spam rules are specified in [design/client.md](design/client.md#skill-mode-sound-and-delayed-models-2817-2822).
 
 ### The `Spine` object
 
 ```js
 {
   skel, atlas, textures: [url],       // load with PIXI.Assets.load(skel); atlas/png sit next to it
-  pma: boolean,                       // true for enemies (atlas already carries `pma: true`)
+  pma: boolean,                       // true only for the fetched Ark-Models enemies; false for the extracted models,
+                                      // whose straight pages carry no `pma` field
   anims: Roles,                       // resolved roles, below
   animations: { [name]: seconds },    // every animation with its duration
   events: [name],                     // e.g. ['OnAttack', 'OnStart']
@@ -507,14 +587,17 @@ ranged enemy for that clip, GitHub #58, and strikes every enemy attack at that f
 
 ```js
 Clip      = { begin: string|null, loop: string, end: string|null, via?: 'combat'|'attackAny'|'skill'|'idle'|'attack' }
-SkillClip = Clip & { index: number /* 0-based skill index */, idle: string|null /* Skill_n_Idle */ }
+SkillClip = Clip & { index: number /* 0-based skill index */, idle: string|null /* Skill_n_Idle */,
+                     strike?: true /* an enemy's attack-class slot: the attack it is cast in plays this clip */ }
 Roles = {
   idle: string, deploy: string,
   attack: Clip,            // play begin once, loop per attack, end when stopping; `via:'idle'` ⇒ add a flash
   attackDown: Clip|null,   // _Down variants (target below the unit)
   skill: SkillClip|null,   // for the chess's default skill (primary index)
   skills?: { [index]: SkillClip },   // when the char is used with several default skills (backups); an enemy: every
-                           //   numbered skill clip (Skill_01..04 of 盐风主教昆图斯 — the slot a sim `cast` event names, PR #275)
+                           //   numbered skill clip as slot n−1 (the slot a sim `cast` event names, PR #275) — or, from
+                           //   PREFAB_SPINE_ROLES, the clip of each data slot's official ability (盐风主教昆图斯, 胄, 阿利斯泰尔,
+                           //   泥岩, 自在, the 胄's hands, 锏, 杰斯顿, 碎铳之簧 — history §35.48)
   die: string|null,        // null ⇒ a Back model gives way to the Front model's Die (DESIGN §22.1); any other
                            //   skeleton holds its idle's first frame while it fades out
   move: Clip|null,         // enemies: Move_Begin|Move_Start + Move_Loop|Move + Move_End → Run_*
@@ -573,7 +656,7 @@ Not mapped (clip names ambiguous): “自在”, “巨大的丑东西”, 主�
 is not known) keep their manifest clips.
 
 Other renderer rules from research 07 §5.4–5.5:
-- **Choosing the model:** Front when the unit faces right or down; Front mirrored when facing left; Back when facing up — while it stands: a dead or knocked-out operator falls and lies with the Front model unless its Back skeleton has a Die clip of its own (131 of the 135 have none; DESIGN §22.1, GitHub issue #25).
+- **Choosing the model:** Front when the unit faces right or down; Front mirrored when facing left; Back when facing up — while it stands: a dead or knocked-out operator falls and lies with the Front model unless its Back skeleton has a Die clip of its own (131 of the 135 have none; DESIGN §22.1, GitHub issue #25). A cast follows the same reasoning when the skill's animation exists only on the Front skeleton (the Back model's role for it is `via: 'attack'`, borrowed from the attack triple): the Front model is shown while the skill runs and until its clip ends (10 of the 209 operators, 德克萨斯 S2 剑雨 among them; DESIGN §35.90; [ASSUMED] the official client's choice).
 - **Attack speed:** set the attack `timeScale` to `duration / attackInterval`.
 - **Model size:** every skeleton is drawn at one `UNIT.modelScale` (render/style.js, 320 skeleton units per tile), which stands for the official standard. The official client also scales each enemy model in its battle prefab: the Graphic / FaceSwitcher / Spine transforms multiply to 0.27 for most enemies and for the operators' battle skins, but not for all of them. For example, 威龙 is 0.16, 妖怪 0.20 and 青铜镜 0.6. The skeletons themselves carry no such scale, because every enemy SkeletonDataAsset uses 0.01. So an enemy is drawn × data/enemies.json `modelScale` (its prefab's product ÷ 0.27, see docs/DATA.md; user playtest #6: 威龙 used to be drawn 1.35× a 妖怪 instead of 1.08×), and its HP bar sits on that model: at its setup-pose bounds' height × the same factors, or, for a skeleton without bounds, at the chibi headroom × `modelScale` (bosses 2.2 tiles). `tools/local-extract/enemy_scales.py` reads the products from a local client, and `tools/build-data.mjs MODEL_SCALES` keeps them. Two prefab quirks on top (PR #211 by @xcdoge; the owner's decision of 2026-10-06; docs/research/12 §3.1): the two 帝国炮火先兆者 are stretched vertically (`modelScaleY` 1.263: their Graphic scale is (0.19, 0.24, 0.24)) and 木制瑞印 is mirrored (`mirrorX`: a negative Graphic X scale) — `tools/local-extract/enemy_model_offsets.py` reads them, `tools/build-data.mjs MODEL_STRETCH_Y` / `MIRRORED_PREFABS` keep them.
 - **Flying units** hover `FLY_HOVER` = 1.3 tiles up (render/units.js; the client's single fly offset 0.35 in its character space, whose unit is the standard prefab scale 0.27 — docs/research/12) — an enemy flyer above the road whatever tile it crosses (a high-ground or forbidden block under it is no step, GitHub #277), an operator or summon above its tile: the body, its HP bar, damage numbers and hits ride the lift, the shadow stays on the ground tile (the block top under an enemy flyer crossing one), on the 2D and the 3D board alike (one camera drives both).
@@ -592,8 +675,16 @@ Other renderer rules from research 07 §5.4–5.5:
     `enemies[id].spineLocal` = `{ group, skel, atlas, textures, pma, anims, animations, events, hits, bounds }` (file
     names in the `data/local-assets.json` group `spine/enemy/{enemyId}`; the rest as a `spine` entry):
     - `tools/local-extract/extract.py` writes the model to `public/assets/local/spine/enemy/{enemyId}/` (page textures
-      with their `[alpha]` texture merged in: premultiplied RGB + A like Ark-Models; the atlas gets `size:` and
-      `pma: true`) and lists its files in `data/local-assets.json`.
+      with their `[alpha]` texture merged in: straight RGBA, the main texture's RGB untouched; the atlas gets `size:` and
+      no `pma` field) and lists its files in `data/local-assets.json`.
+    - An extraction from before this change wrote premultiplied pages (`pma: true`, RGB clamped to A); the `min(RGB, A)`
+      clamp lost colour and cannot be converted back. Re-extraction is still required for that reason, not because of the
+      manifest: the loader reads the atlas's `pma`, not `spineLocal.pma` in `data/assets.json`, and an old page with its
+      old atlas stays a matched pair — changing the manifest alone does not premultiply it again. Re-run
+      `node tools/setup.mjs --local` once after upgrading (`--local` re-extracts even when the art is already there) and
+      update the page and atlas as a set: a straight page with an atlas that carries no `pma`; never mix an old page or
+      an old atlas. Refresh the metadata with `fetch-assets --local-spines` (and `data/assets.json`) and repackage the
+      affected skin plugins. Legacy `pma: true` assets remain readable; the new extraction writes straight pages.
     - The metadata comes from the committed `tools/assets/local-enemy-spines.json` (`fetch-assets --local-spines`
       parses the extracted models into it), never from the disk: `data/assets.json` is byte-identical with or without
       the extraction, it has no `/assets/local/` URL, and setup / doctor / the manifest tests never miss these files.
@@ -616,8 +707,9 @@ Other renderer rules from research 07 §5.4–5.5:
   - `tools/local-extract/extract.py TOKEN_SPINES` (40 ids; `--only spine/token`) reads each token's battle prefab
     (`dyn/battle/prefabs/[uc]tokens/<id>.prefab`), takes the skeleton of its Front renderer — a directional token has
     Front / Back (/ Down) renderers, each with its own skeleton of the same name; the web tokens use Front too — and
-    writes it to `public/assets/local/spine/token/{tokenId}/` like an enemy model (skeleton, sized `pma: true` atlas,
-    premultiplied pages: the older tokens' `[alpha]` texture merged in, the newer RGBA pages kept with their own alpha).
+    writes it to `public/assets/local/spine/token/{tokenId}/` like an enemy model (skeleton, straight pages with the
+    older tokens' `[alpha]` texture merged in, the newer RGBA pages kept with their own alpha, and an atlas with `size:`
+    and no `pma` field).
   - `tokens[id].spineLocal` = `{ group: 'spine/token/{tokenId}', skel, atlas, textures, pma, anims, … }` from the
     committed `tools/assets/local-token-spines.json` (`fetch-assets --local-spines`), never from the disk;
     `assets.js spineEntry` draws the model when `data/local-assets.json` lists every file of it, else (or when it fails
@@ -636,7 +728,7 @@ Other renderer rules from research 07 §5.4–5.5:
 
 ### Other fallbacks
 
-- **Emotes and 玩法说明 pages** (`public/js/data.js artUrls / nextArtUrl`, `ui/guide.js guideStage`): the local-client picture (`data/local-assets.json`) first, then the mirror copy (`ui['emoticon/…']`, `ui['guide/…']`), each tried in turn when one fails to load; when none is left — none listed, or every copy failed (for example data/assets.json lists the downloaded pages but the files are not on disk yet: a `git pull` and restart without setup) — the neutral emote glyph, and for a page the official tips text (`config.tips`). The rest of the local-client art (the 3D board, the official HUD sprites, module type icons, the two enemy models and the 40 token models above) is not downloaded: the client looks it up in `data/local-assets.json` only (most of the HUD sprites are on the mirror too, DESIGN §22.5); docs/DEPLOY.md §6 lists what falls back without it.
+- **Emotes and 玩法说明 pages** (`public/js/data.js artUrls / nextArtUrl`, `ui/guide.js guideStage`): the local-client picture (`data/local-assets.json`) first, then the mirror copy (`ui['emoticon/…']`, `ui['guide/…']`), each tried in turn when one fails to load; when none is left — none listed, or every copy failed (for example data/assets.json lists the downloaded pages but the files are not on disk yet: a `git pull` and restart without setup) — the neutral emote glyph, and for a page the official tips text (`config.tips`). The rest of the local-client art (the 3D board, the official HUD sprites, module type icons, the two enemy models and the 40 token models above) is not downloaded: the client looks it up in `data/local-assets.json` only (most of the HUD sprites are on the mirror too, DESIGN §22.5); the local-client art section above lists the available content and fallbacks.
 - **Tokens:**
   - Without an avatar, use `chars[owner].avatar` with a 召唤物 badge, or `prof.battlecard.token` — except 圣聆初雪's 保护目标（冻结状态） (PRTS 无头像; the frozen gate), drawn as a procedural ice diamond (`render/units.js ICE_TOKENS`).
   - Without a Spine (and without its local-client model, "Token models from the local client"), draw the avatar sprite with a bob tween.
@@ -659,85 +751,254 @@ Other renderer rules from research 07 §5.4–5.5:
 - **Missing unit SFX:** use `audio.sfx.battle.enemyHit` or a WebAudio blip (research 07 §6.4).
 - **Bond icons:** if the real glyph ever fails, the stored file is the nation camp logo.
 
-## The committed manifest and the served manifests
+## Preload
+
+The board crop table `assets/local/map/autochess/tiles.json` is discovered beside the listed
+`TX_autochessi_D.png` or `.webp` atlas when installed locally or present in the hash table. Its size/mtime
+invalidate the manifest cache and its contents determine its fingerprint. Board JSON sidecars
+(`map/fx/materials.json`, `map/fx/prefab.json`, `map/autochess/materials.json`, `map/autochess/tiles.json`
+under `/assets/local/`) retain their original bytes on versioned routes, allowing content verification
+and ZIP reuse across local/CDN hosts. Other JSON resources keep the existing response rewriting and
+synthetic fingerprints. Brackets in resource paths use `%5B`/`%5D` consistently in manifests, cache
+keys and ZIP identities; legacy raw-bracket packages and cached responses remain readable.
+Adapted from xinhai-ai/Stronghold-Protocol commit `a94c720`.
+
+The title screen and settings open one resource manager. Preloading is off by default; after app boot the page resumes
+background preloading only when the saved `preload` setting is enabled, and a saved pause survives page reloads.
+It downloads required
+visuals (maps, portraits, Spine models, UI, icons and fonts). Four cards place choices beside their cache progress:
+必备资源, 干员语音 (`preloadVoices`), 干员皮肤 (`preloadSkins`, docs/OPERATOR-SKINS.md), and 额外特效 (`preloadFx`
+docs/design/vfx-format.md). The required card's expandable details also expose 音效、音乐与玩法说明 (`preloadOptional`).
+Voices and other audio now have independent switches; older profiles inherit `preloadVoices` from their saved
+`preloadOptional` value. Skins and effects are only shown when the server provides them. Defaults are unchanged,
+including the master `preload` being off on first visit.
+Voice buttons reflect the server's available Chinese/Japanese/English/Korean files and synchronize the game's
+`voiceLang` setting. `preloadAllVoices` requests all languages offered by the server and is disabled when voice preload is off.
+The overview offers three atomic presets without changing the master switch or playback language:
+仅必备 (required visuals), 日常推荐 (visuals, selected-language voices, sound/music/guides and equipped skins),
+完整预载 (all optional groups, all installed skins and all available voice languages).
+
+The overview counts **selected cacheable files** and shows 本次预载 / 已缓存 / 还需下载 with a single progress bar.
+Download progress updates at most every 250 ms (completion is immediate). A completed file updates only its own
+category, card and skin counters; progress never rescans the full resource catalog. URL keys are reused across checks,
+and page-side cache scans yield after roughly 8 ms of work so input and animation can continue during large checks.
+Unknown sizes show a `+` and use file-count progress. Required, voice and effect cards keep catalog counters
+(`allTotal` / `allPresent` / `allBytes`) visible even when disabled, labelled 未预载; only language changes narrow the voice catalog.
+The skin card's main bar measures selected outfits only. Its separate server-installed / locally-cached totals
+describe the full catalog, preventing a few equipped skins from appearing to require the entire ~328 MiB collection.
+Switching language downloads only missing voices. Other cached languages remain available and exportable, and
+ZIP imports may still restore every language.
+ZIP import/export and cache cleanup live in expandable sections; archive activity automatically expands the ZIP section.
+Closing the manager keeps downloads running; pausing also disables the saved preload setting and keeps verified files,
+so later page visits stay paused until it is enabled again. When the setting is
+enabled, the next page visit resumes automatically and reuses verified files. Cache clearing waits
+for active downloads and archive transfers, and uses the same cross-tab Web Lock as downloads.
+
+干员皮肤 (`docs/OPERATOR-SKINS.md`) is the first of two optional groups that keep a switch of their own rather than a place in
+额外资源. A full
+install is ~328 MiB across ~2 000 files, so the resource manifest marks those entries `skin: '<charId>/<skinId>'`
+(`server/resources.js` `skinKeyForPath`, tier 2) and the client keeps only the equipped skins in its selection
+(`public/js/resources/store.js` `setScope` / `skinWanted` / `normalizeSkinScope`). `preloadSkins` is one boolean and so is
+`preloadSkinsAll` — the scope is `{ keys, all }`, and `all` wants every outfit the manifest lists instead of the equipped
+ones. The keys are not stored at all — they are the outfits this browser has equipped in 干员调配 — either row of the picker, since one pick sets both
+(`ui/skins.js` `equippedSkinKeys()`, chessId → charId through the chess table), so equipping one there is what starts its download:
+`main.js` re-applies the scope whenever `skinsStore` or the settings change. A player who wants a handful of outfits
+never takes every voice and soundtrack, and one who wants the soundtrack never gets 328 MiB of skins. A player who does
+want all of them ticks 全部皮肤 in the 干员皮肤 card (`preloadSkinsAll`, shown only when the deployment has skins). Unequipped skins
+are out of scope for download and for status counting, but stay importable and retained: a ZIP import or a cached copy
+still counts, and 「清理可选资源」 removes them like any other optional file. A deployment with no skins installed (a
+fresh clone — `data/skins-installed.json` ships empty) has no such entries and the manager shows no section at all.
+
+官方特效 (`docs/design/vfx-format.md`) has its own 额外特效 card and switch. The extraction itself
+lives in `data/local-fx.json` (one entry per file, no hashes of its own); `server/resources.js` walks it with
+`collectFxFiles` — paths under `/assets/local/fx/` only — and lists every file as a tier-2 entry marked `fx: true`, the
+field the client groups and scopes by (`resources/common.js` `RESOURCE_GROUPS` / `resourceGroup`, `store.js` `inScope` /
+`setScope`). ~12 500 files / ~185 MiB, the largest optional set after skins, so it is never implied by 额外资源 in either
+direction: `preloadFx` is a setting of its own (default true, 默认全预载). Effect files are sized and hashed like
+anything else — from disk when the tree is installed, from `.assets-manifest.json.preload` on a CDN install — and
+「清理可选资源」 removes them like any other optional file. A deployment without an effect tree (a fresh clone: the file
+comes from the local-client extraction) has no such entries and the manager shows no 特效 box.
+
+Each preload fetch has a 30-second deadline covering both headers and the complete response body, with at most two
+retries for network failures, timeouts, HTTP 408/429 and 5xx. Backoff starts at 500 ms and doubles; Retry-After is
+honored up to 30 seconds. Pausing interrupts downloads/backoff; 404, integrity and storage errors are not retried blindly.
+The queue prioritizes resources referenced by the current match (operators, enemies/aliases and board art) as match
+snapshots arrive. During COMBAT, queued required downloads use one lane and optional downloads wait for combat to end;
+already-running requests finish normally. Outside combat the existing bounded concurrency resumes.
+
+The worker also saves complete game-loaded resources listed in the current manifest with a verifiable content hash,
+after checking SHA-1/known size. Concurrent game/preload requests share one in-flight fetch and receive separate bodies;
+media routes map to canonical manifest files and retain Range support. Worker fetches use a 25-second deadline without
+their own retry loop, leaving preload retries to the page. Unlisted files, other revision queries and corrupt/partial
+responses never enter this read-through cache. A versioned private MessageChannel lets preload ask the worker to
+verify and save each manifest URL, then receive a metadata-only receipt after the cache write completes. The page
+remains the sole index writer; it avoids a second body transfer, SHA-1 check and resource write, and can adopt already
+marked local entries without rehashing. URL/hash/known size must match both manifests; HTTP response headers alone
+never authorize this shortcut. Old/unavailable workers and mismatching manifests use the independently verified page
+path. Worker storage errors propagate to preload while game loading remains usable. Pausing detaches the preload
+waiter without cancelling a shared game request. Worker writes are suspended/drained before archive
+operations or cache deletion, and in-flight downloads from an earlier generation cannot write after cleanup.
+Disabling bulk preloading keeps cached resources usable; resources actually requested by the game may still be saved.
+
+The manager displays per-category counts and sizes and supports ZIP export/import. ZIP export offers 导出范围 with three
+ranges over cached files: 必备资源 (the essential card), 日常推荐 (essential, voice and skin cards) and 完整预览 (all four
+cards, official effects included). The range's cached file count and size are the sum of its cards, and the first range
+with cached bytes is selected by default. Packages still include only cached files; compared with a single card this can
+approach the 2 GiB package cap and a blob a phone may not hold, so the panel keeps them as explicit ranges. A package
+above 256 MiB is streamed into a file the player picks (File System Access) instead of being built as a second blob, so
+a full install needs neither the extra storage nor the renderer memory; smaller packages keep the download link. Import
+is unchanged and takes a package of any range, any subset of the manifest and packages from older versions.
+`SP_RESOURCE_TIERS=essential` (docs/DEPLOY.md「2.6」) narrows the served manifest to the essential tier and marks it
+`restricted`: the ZIP picker still offers the three ranges (仅必备 / 日常推荐 / 完整预览), but only 仅必备 comes from the
+server, the deployment publishes no resource packs, and the static layer answers every optional resource path (including
+`/media/…` audio) with 404 — those bytes never leave the server. A player who wants skins, voices or effects imports a
+package; its optional rows are kept for that device in a separate `stronghold-extras-v1` cache and served to the game
+from there, never counted as preloaded and never authorized by the manifest (the card caches always win, a path the
+manifest lists is skipped, and 「清理可选资源」 deletes the extras). The ranges that cover an optional card (日常推荐 /
+完整预览) include those imported extras again, so a full package imported on an essential-only server can be exported
+and shared from it; 仅必备 stays the server's own set.
+Export includes only cached files,
+including verified game-loaded files not yet adopted into the preload index. Unindexed stale bytes are excluded;
+indexed current files with damaged contents fail export. Equivalent CDN aliases are exported once per canonical path,
+and conflicting contents for that path fail export instead of producing an unimportable package.
+Packages use ZIP v2 with a full SHA-1 digest and its 12-hex fingerprint; legacy ZIP v1 with SHA-256 remains importable.
+Import validates each entry's header, CRC, size and digest before writing that entry, then installs
+only files matching the current server manifest by canonical asset path, content hash and known size. This allows
+unchanged files from older packages or different CDN origins to be reused; missing files download incrementally.
+When the manifest publishes no content digest for a file (the synthetic `syn-…` server fingerprint of a deployment
+whose assets were never hashed), the canonical path and exact known size authorize the write instead: the package's
+own full SHA-1 still verifies the bytes, and the page-owned index records the manifest's synthetic hash, so the import
+counts as current and needs no re-download. Such a package is trusted as a whole — exactly like the bytes this
+deployment itself serves — so only import packages from a source you trust; a manifest with a published content
+digest still refuses any package whose digest differs, even at the same size.
+For CDN-only installs, the publisher records SHA-1 fingerprints and sizes in `.assets-manifest.json.preload`;
+the server uses them only for matching per-file CDN URL versions. The public immutable hash manifest keeps its
+original `{ tag, hashes }` response. Old ZIPs exported under synthetic server hashes still contain actual content
+digests and become reusable after this metadata is deployed. Existing cache bodies are verified and adopted
+without downloading them again.
+Extracted map, mesh, scene and official-effect JSON is served byte-for-byte on both local and CDN hosts and retains
+its content fingerprint, so complete ZIPs include the effect descriptions as well as their textures. CSS/JSON rewritten
+on the game host carries the hash and size of its actual response (including versioned/CDN references), making a ZIP
+exported there fully reusable on the same deployment. Remote rewritten files without verifiable metadata retain
+synthetic fingerprints and are supplemented from their serving host.
+Both archive and decompressed totals are capped at 2 GiB; one resource is capped at 24 MiB.
+Cancelled or failed imports keep completed verified files; failed entries are never
+written. Small entries run in up to four concurrent lanes within a 1 MiB raw-byte budget, while larger entries run
+exclusively. ZIP reads reuse two 16 MiB blocks (32 MiB total), and verified digests are reused for cache writes.
+Successful imports enable the saved preload setting and incrementally fetch missing selected resources.
+The archive result remains visible independently of download status and lists imported/already-cached counts
+and skip reasons. Export resumes a download it interrupted unless the user pauses, disables preload or clears
+caches during export. A failed content digest never marks a downloaded file as current.
+Storage estimates show expected additional bytes and available origin quota before import writes; they are
+advisory, and actual quota errors still preserve completed files. Download failures retain a bounded file/error
+list for the manager. Cleanup can remove optional resources (all voice languages included) or every app-owned
+resource cache, while leaving personal settings and unrelated caches intact. Optional cleanup also disables
+optional preloading through the settings callback; full cleanup pauses downloads for the current visit.
+Concurrent startup cache checks share an in-flight scan of cache keys and index records without reading resource bodies.
+ZIP and CRC code are loaded on demand from the locally vendored zip.js library, without ZIP Web Workers.
+
+The resource manager exposes the saved master preload switch separately from scope choices and presets.
+Choosing a scope while the master is off only plans the download; the panel explains how to start it.
+The effects card stays mounted while the manifest loads or fails and when the server has no effect files;
+it displays a distinct explanation for each case and enables its switch only when files are available.
+Incomplete downloads report a partial failure instead of a completed state, even when the required tier is cached.
+Transient network/HTTP failures get at most two additional run attempts (5 and 15 seconds, respecting a bounded
+Retry-After), after the per-file retries. An offline browser waits for the online event without polling. Hidden tabs
+wait until visible before recovery; a visible tab waiting for another tab's download lock rechecks after 5 seconds
+and takes over automatically. Pause, disabling preload, import and cleanup cancel pending recovery. Export resumes
+an interrupted download or pending recovery. Already verified files are retained and skipped on subsequent runs.
+Permanent-only failures (404, integrity mismatch, quota) require manual retry or deployment repair.
+Service Worker registration has a 10-second deadline: a failed/stalled registration keeps the verified page download
+path available and displays a cache-service warning, which a later successful registration clears.
+Same-origin downloads retain browser verification cookies; CDN requests remain anonymous (`credentials: same-origin`).
+
+Official effects resolve all file-list paths through `resourceUrl()` after the CDN hash manifest is ready:
+index/texture metadata, prefab descriptors, meshes, full textures and half-resolution textures. This includes the
+legacy local-art fallback. Effects therefore load on a CDN-only deployment with preload disabled and without any
+Service Worker; preload is a cache optimization, never a requirement for showing battle effects. Rebuild the client
+after changing this frontend resolver (`npm run build`) before deploying the built client.
+
+Chromium refuses a single `Cache.keys()` whose result exceeds a fixed query budget (10 MiB,
+`kMaxQueryCacheResultBytes` in `content/browser/cache_storage/cache_storage_cache.cc`), rejecting it with
+`AbortError: Operation too large.` Measured on Chrome 155 the budget is spent as ≈474 bytes per entry (462–498) plus the
+request URL, which puts the ceiling near 18 200 entries at 89-byte keys and near 19 400 at the 72-byte mean of this
+manifest, while a full selection (all voices + every installed outfit + 官方特效) reaches ~22 500 entries: a complete
+install is the one case the browser will not enumerate in a single query. Preload therefore keeps one cache **per card**
+(`resourceScope` / `cacheNameForScope`, `resources/common.js`): `stronghold-resources-v1-all` holds the essential card —
+maps, portraits, Spine, UI, sound, music, guides — and `stronghold-resources-v1-voice` / `-skin` / `-fx` hold the three
+optional cards. The name of the essential card is the pre-split one on purpose, so every byte cached before the split
+stays where it is; the largest card (特效, ~12 500 entries ≈ 6.8 MiB of keys) sits under the budget, so cards enumerate
+normally. `status()` lists the four cards, never the caches of earlier builds — those are still migrated file by file
+through `#adopt` — and merges them into the single count the manager shows. Before the network phase of a run, `#tidy`
+moves any file that sits in the wrong card (an install older than the split keeps its voice and effect bytes inside
+`-all`) with a per-file `put` + `delete`, so nothing is downloaded again and peak usage grows by one file.
+
+`ResourceStore#keyUrls` stays as the safety net for a card that ever exceeds the budget anyway (a longer URL lowers the
+ceiling): it tries `cache.keys()` once, and on `AbortError` records that card in `#keysRefused` and answers from the index
+record the page itself writes (`/__sp-resource-index__`, one per card), which costs one entry regardless of catalog size.
+Status counting, 清理可选资源 (`clear({ optionalOnly })`), stale pruning and ZIP export (`ResourceStore#cachedKeys` /
+`cachedResponse`, used by `archive.js`) keep working, and `status().scan` reports `index` while any card is refused. Only
+`isCacheQueryLimit` (`common.js`) falls back — `AbortError`, or a message mentioning the limit — so a genuine cache
+failure still surfaces as `无法访问资源缓存`. An optional-only cleanup drops the flag once the cache is small enough to
+enumerate again. `pruneOld` deliberately keeps indexing out of it: a legacy cache has no index, and an empty listing must
+never be read as "this language is disposable". Because the browser raises `AbortError` for this limit too, a download
+pause is judged by `signal.aborted` (`index.js`), never by the DOMException name — otherwise a query-budget failure looked
+like the player cancelling, which is how 「资源包处理已取消，已保存的资源保留。」 could appear for a cache the browser simply
+refused to list.
+
+The read paths discover cards dynamically: `public/js/resources/service.js` answers from any `stronghold-resources-v1-*`
+cache (cards of the current build first, then earlier ones), and `readThrough.js` opens the card of the file and then
+looks for the key in the remaining preload caches, so an unmoved copy still serves and cannot shadow the write that
+follows. Each card keeps an index record of its own, written when a download or an import verified a file and flushed in
+batches of 64 (the page remains the sole index writer).
+
+Preload also asks for persistent storage once per visit (`ensurePersistence`, `resources/storage.js`: `persisted()` →
+`persist()`, memoized per storage object, failures ignored) before a download or an import starts: without it a
+0.75–1.8 GiB cache is evictable at the discretion of the browser. When the API reports the request was not granted, the
+manager says so (浏览器未授予持久化存储：空间紧张时可能自动清理已预载的资源。); the existing `storageEstimate` pre-check
+keeps only advising.
+
+The implementation is adapted from xinhai-ai/Stronghold-Protocol (GPL-3.0-or-later, resource manager commit
+`234dc52b`, v2 ZIP optimization `5d8e91e`, and subsequent resource updates). This fork retains streaming download limits, strict content verification,
+versioned CDN cache reuse and pause/resume hardening. Resources alone do not provide offline gameplay.
+See [CDN.md](../custom_docs/operations/CDN.md) for deployment and cache behavior.
+## Manifest URLs and cache busting (this fork)
 
 `data/assets.json` in git (and as `tools/fetch-assets.mjs` writes it), `data/local-assets.json` (as
 `tools/local-extract` writes it) and `data/local-fx.json` (0.3.0: the official battle effects' files, written by
-`extract.py --only fx` next to `data/local-assets.json` — about 8,800 entries for the full set, kept in a file of their
-own so that the local-art manifest every page loads stays small; DESIGN §33.1) hold plain URLs. Since 0.2.6 (host
-bandwidth, layer 1) the server hands out a view of each (`server/http/assetIndex.js`, `server/http/assetViews.js`):
+`extract.py --only fx --fx-set used` beside the local-art manifest — about 8,800 entries, in a file of their own so the
+manifest every page loads stays small; DESIGN §33.1) hold plain URLs. How they reach the browser depends on the install:
 
-- Shortly after the start (1 s) the server hashes every file under `public/assets/` and `public/fonts/` in the
-  background: SHA-256, the first 16 hex digits. The hashes are kept in `.cache/asset-hashes.json` by path + size +
-  mtime, so a restart only stats the files and reads none of the unchanged ones (12,691 files / 724 MB on the
-  maintainer's machine: 1.3 s for the first build, 0.25 s after that). A file whose size or mtime changed is hashed
-  again; a re-extraction, `setup --force` or a Docker rebuild then costs the players only the files whose bytes changed.
-- `GET /data/assets.json`, `GET /data/local-assets.json` and `GET /data/local-fx.json` answer with every art URL carrying
-  its file's hash as the first segment: `/assets/char/avatar/char_003_kalts.png` → `/assets/~398f32e2ff78d9e6/char/avatar/char_003_kalts.png`,
-  `/fonts/~<hash>/…`. Audio keeps its `/assets/~<hash>/audio/….mp3` form; `public/js/media.js` asks for it as
-  `/media/~<hash>/…` (the download-manager route, `shared/media.js`).
-- A Spine model's skeleton, atlas and pages carry one hash, the model's (SHA-256 of the files' hashes): pixi-spine finds
-  the atlas by the skeleton's name and the pages next to the atlas, so the URLs share a folder. In `data/assets.json`
-  every `{ skel, atlas, textures }` object is a model; in `data/local-assets.json` every `spine/…` group (the files a
-  `spineLocal` record names).
-- The server strips the segment and serves the file at the plain path. When the segment names the file's current bytes
-  (its own hash, or its model's) the answer is `Cache-Control: public, max-age=31536000, immutable`; any other segment —
-  a page loaded before an update, a URL derived from another file's — gets the current file with `no-cache`, so an old
-  page keeps working. The ETag of every indexed file is its content hash (`"398f32e2ff78d9e6"`, plus `-br` / `-gz` when
-  compressed), on the plain URL too.
-- A path segment, never `?v=`: `assets.js validSpine` matches `/\.skel$/`, `audio.js SKILL_MODE_FILE` the `.mp3` ending,
-  pixi-spine takes the atlas name from the skeleton's basename and resolves the pages against the atlas's folder — a
-  query string survives none of that.
-- A URL the index has no hash for (the file is missing, or not hashed yet) stays plain; plain URLs work as before
-  (`public, max-age=86400`, revalidated after a day).
-- An install without `data/local-assets.json` or `data/local-fx.json` gets an empty manifest (`groups: {}`) for it, not a
-  404. The server itself never loads `data/local-fx.json` (`server/data.js UNLOADED_DATA`) and no presentation file
-  enters the content hash (`server/plugins/identity.js PRESENTATION_DATA`).
-- Until the index is ready or with `SP_ASSET_INDEX=0`, URLs remain plain; the optional operator records above still
-  merge into the served asset manifest. Without those records, or on a static host, manifests go out as committed.
-  The views are rebuilt in memory when either manifest or the hashes change; neither file is ever written by the
-  server, and the `hash` field is the committed one. The index lives in `.cache/` only and is never packaged.
-- **Cosmetic plugins** (0.3.0, docs/PLUGINS.md §9, DESIGN §32): a room whose host switched cosmetic plugins on draws with
-  the served `data/assets.json` above and the room's visual set over it, composed by the page itself
-  (`public/js/assets.js` cosmetic layers, `public/js/content.js`): `GET /vs/<vs16>/overlay.json`
-  (`server/plugins/visualSet.js`) carries only the set's composition — each plugin's id, version and file table, what
-  `vs` hashes — and each plugin's writes (paths of its folder and references, no URL, no copy of this manifest). Every
-  entry no plugin changes keeps its `/assets/~<hash>/…` URL; a whole-record or field reference (`{ "ref": "<key>" }`)
-  copies the page's own entry; a plugin's own files are `/p/<id>/<hash8>/<path>`, built by the page from the file table:
-  the first 8 hex digits of the file's SHA-256 — for a Spine model's skeleton, atlas and pages one hash, of the model's
-  files' SHA-256s, for the same reason as above —, `immutable` at that hash, the current file with `no-cache` at another;
-  nothing of a plugin folder but the files its overlay names is served. A player's personal plugins come the same way
-  and are laid over whatever the page draws. Neither committed manifest, nor the views above, ever change with a plugin:
-  without one a page loads exactly what it loaded before.
-
-## Player-initiated predownload
-
-The title screen's **下载完整素材** button (`public/js/ui/assetDownload.js`, queue in
-`public/js/assetDownload.js`) downloads every unique art/font URL in the server's current `assets.json` and optional
-`local-assets.json`, including Spine skeletons, atlases, pages, scene files, and audio. Audio uses the same `/media/`
-URLs as playback. Four concurrent requests consume complete response bodies without decoding them or retaining
-all files in memory. This warms the existing browser HTTP cache and works over HTTP as well as HTTPS; it does not
-require a service worker. Freshness and eviction remain under the browser's control, so completion is not persisted
-as a permanent/offline guarantee. A later check reads current manifests and uses ordinary HTTP cache validation.
-
-The dialog shows successful file count, progress, and bytes read (including cache hits). Closing it or leaving the
-title screen pauses and aborts pending requests. Resume keeps completed files for this page; retry requests only
-unfinished files. Network errors/timeouts/5xx/408/429 receive at most two retries; a 404, HTML fallback, empty body,
-or partial response is never counted as successful. A missing optional local manifest is disclosed, while a failed
-base manifest or any listed missing file prevents successful completion. Server owners still install missing art
-with setup; this button only transfers files already supplied by the server.
-
-## Importing a local asset pack
-
-The title screen's **导入素材包** button (`public/js/ui/assetImport.js`), beside 下载完整素材, opens its own dialog. Opening it requests nothing from the server and never starts the download queue; the manifests are read once an import starts. It imports art the player already has: the example asset pack `node tools/package.mjs --assets` writes (one folder holding `public/assets/…`, `public/fonts/…` and a `README.txt`; the maintainer offers it for download outside the GitHub release), a setup `public/assets` folder, or a published full zip whose paths contain `public/assets/`. The page reads a zip's central directory in the browser, and a picked or dropped zip File slice by slice, so a whole pack (some 700 MB) is never held in memory at once. Method 0 (stored) is copied. Method 8 is inflated with `DecompressionStream('deflate-raw')`. Any other method, and an encrypted entry, is counted and skipped. Nothing is uploaded.
-
-Verification uses the served manifests (`GET /data/assets.json`, and `GET /data/local-assets.json` and `GET /data/local-fx.json` when the server has them). A hashed URL maps back to a plain `assets/…` or `fonts/…` path. A file is stored only when the first 16 hex digits of its SHA-256 equal the hash in that URL. A Spine model is accepted only as a whole group, with the same model hash the server uses: SHA-256 of the members' file hashes joined by newlines (skeleton, atlas, then pages — the default `<skel>.png` when the manifest lists no textures). A mismatch, or a file the manifest does not list, is not stored. A path with no hash segment cannot be checked, so it is not imported; the download queue can still fetch it.
-
-Accepted bytes go into Cache Storage under the name `sp-imported-assets-v1`, at the hashed `/assets/` or `/fonts/` URL and, for audio, also at the `/media/~<hash>/…` URL playback requests. As an import ends, the pathnames it stored are added to one JSON entry of that cache, `/sp-imported-index.json`, which the dialog's count and the download queue read: Chrome refuses `Cache.keys()` for a cache of more than about 15,000 entries ("Operation too large"), and a whole pack stores some 43,000. `public/sw.js` is a classic service worker (not a module, so the browsers this project already supports can register it). `public/js/main.js` registers it on a secure context only (`updateViaCache: 'none'`, scope `/`). It intercepts same-origin GET whose path matches `/assets/~<16 hex>/`, `/fonts/~<16 hex>/` or `/media/~<16 hex>/`. A cache hit is returned. A miss is fetched from the network and is not written into this cache. A request with a `Range` header is not intercepted. HTML, scripts, `/data/`, `/sim/` and `/ws` are never handled.
-
-`worker-src 'self' blob:` was already the site policy (`server/http/csp.js`). `'self'` is what `/sw.js` needs. `blob:` stays for the simulation worker the page already starts. No remote worker origin is added, and `SIM_WORKER_CSP` does not gain this worker.
-
-On `http://` to a LAN IP, `isSecureContext` is false. The import controls explain why and do not throw. Download still works over plain HTTP. The download queue does not request a URL already present in the import cache. Closing the import dialog cancels an in-progress import; closing the download dialog pauses the download. Clear deletes only this cache. `navigator.storage.estimate()` is the whole origin, and `navigator.storage.persist()` is a request the browser may refuse. The dialog asks once, as an import ends; 设置 → 素材存储 (`public/js/ui/settings.js` StorageSection, 0.3.1) shows the current answer (`navigator.storage.persisted()`) and asks again on demand. A changed file gets a new hash, so its imported copy is never served again, but it stays in the cache until 设置 → 素材存储 → 清理旧版本素材 (0.3.1; `public/js/assetPack.js` pruneImportedAssets) deletes every entry a fresh import from the current manifests would not store — the same three manifests an import reads, a plan file's alternative hashes and the /media alias included; a manifest it cannot read deletes nothing — or 清除已导入的素材 deletes them all. The index is rewritten to what remains.
+- **Local install (no CDN).** The server rewrites the served manifests' art URLs with its release prefix
+  (`server/assetVersion.js`): every `/assets/…`, `/fonts/…`, `/media/…` and `/js|css|vendor|shared|sim/…` URL comes out
+  as `/_v/<tag>/…`, where the art tag is a SHA-256 over every art file's path and bytes (16 hex, computed once at the
+  start over the same trees the asset tools rewrite in place). A restart, a re-extraction or a Docker rebuild with
+  unchanged bytes keeps the tag, so the browser reuses its year-long cache; changing any art file moves the tag and the
+  art is fetched again. The two manifests themselves are served `no-cache`.
+- **CDN install** (`SP_ASSETS_CDN`, [CDN.md](../custom_docs/operations/CDN.md)). The client takes each file's own hash from
+  `/assets-manifest.json?v=<tag>` (the committed `.assets-manifest.json`, written by `tools/r2-sync.mjs`) and asks the
+  CDN for `<base>/assets/…?v=<file hash>` (`shared/assetCdn.js`), so a release re-busts only the files it changed.
+- A Spine model keeps its `{ skel, atlas, textures }` folder together (hash of the model's files, `tools/r2-sync.mjs`
+  and `tools/published-assets.mjs`): pixi-spine finds the atlas by the skeleton's name and the pages beside it, so a
+  page's URL must stay in its atlas's folder.
+- Upstream's **content-hash path segment** (`/assets/~<hash>/…`: a background index in `server/http/assetIndex.js` and
+  `assetViews.js`, added in 0.2.6 and kept in 0.3.0) is deliberately **not** served here: `?v=<file hash>` (CDN) and
+  `/_v/<tag>/` (local) are this fork's two forms. See [MERGE_0.2.6.md](../custom_docs/development/MERGE_0.2.6.md) and [MERGE_0.3.0.md](../custom_docs/development/MERGE_0.3.0.md)
+  for the reason, and for what a future per-file improvement for local installs would have to do (strip `/_v/` first, then the segment; gate the manifest views on `!cdn.base`).
+- **Cosmetic plugins** (0.3.0, [PLUGINS.md](PLUGINS.md) §9, DESIGN §32) use neither form: a room whose host switched them
+  on draws with the served `data/assets.json` above and the room's visual set over it, composed by the page itself
+  (`public/js/assets.js` cosmetic layers, `public/js/content.js`). `GET /vs/<vs16>/overlay.json`
+  (`server/plugins/visualSet.js`) carries only the set's composition — each plugin's id, version and file table, what `vs`
+  hashes — and each plugin's own files are served at `GET /p/<id>/<hash8>/<path>`: the first 8 hex digits of the file's
+  SHA-256 (one hash for a Spine model's skeleton, atlas and pages, for the same reason as above), `immutable` at that
+  hash, the current file with `no-cache` at another. Nothing of a plugin folder but the files its overlay names is served.
+  A player's personal plugins come the same way and are laid over whatever the page draws.
+- The server itself never loads `data/local-fx.json` (`server/data.js` UNLOADED_DATA: the file list of the official
+  effects, which only a browser fetches) and no presentation file enters a content hash
+  (`server/plugins/identity.js` PRESENTATION_DATA).
+- The 19 extracted guide pages get a WebP copy beside each PNG (`tools/local-extract/extract.py --webp`,
+  `GUIDE_WEBP_MODE`; lossy quality 90 by default, 25.6 MB → 4.2 MB), the manifest lists the copy, and the viewer
+  preloads only the next page (`ui/guide.js guidePreloadUrl`).
 
 ## Verification
 
@@ -745,8 +1006,18 @@ On `http://` to a LAN IP, `isSecureContext` is false. The import controls explai
 When `public/assets` exists, the same file also checks the generated output:
 - Every manifest path exists on disk.
 - Every pool operator has an avatar, a portrait and a Front model.
-- Every atlas has `size:` lines, plus `pma: true` for enemies.
+- Every atlas has `size:` lines, plus `pma: true` for the fetched Ark-Models enemies (their pages are premultiplied). An
+  extracted page is straight and carries no `pma` field.
 - Every Spine model loads the way the client loads it — the local-client enemy and token models too, when `data/local-assets.json` lists them. That means pixi-spine's atlas reader with real page sizes, where a region outside its page throws, then `SkeletonBinary` with `AtlasAttachmentLoader`, where a missing region throws. Every resolved role is then posed.
+
+`node --test test/resources/cdn-import.test.js` checks CDN-only ZIP reuse, stale local files, cache adoption,
+manifest validation and offline metadata publishing without changing CDN keys.
+`node --test test/resources/network-scheduling.test.js` covers deadlines, retry cancellation, combat scheduling,
+read-through integrity, in-flight sharing and cleanup races. `test/resources/worker-cache.test.js` also compares digest
+and resource write counts, exercises private receipts, forged headers, old-worker fallback, retries and quota failures.
+`RESOURCE_E2E=1 node --test test/resources/browser.e2e.test.js`
+also checks voice switching, retained language caches (each card in a cache of its own), per-card ZIP export,
+game-loaded offline resources and the mobile manager layout.
 
 `test/feedback1d-models.test.js` (enemies) and `test/local-token-models.test.js` (tokens) check the local-client overlays: the plan, the committed metadata, the manifest without `/assets/local/` URLs, the client's choice of model; `test/local-extract.test.js` the extractor's job table and helpers.
 
@@ -762,7 +1033,7 @@ The project's code is GPL-3.0-or-later (`LICENSE`); none of the items below is c
 
 - **Game assets.** All images, Spine models, audio and game data are © **Hypergryph (上海鹰角网络)**. The overseas publisher is **Yostar**.
   - This is an **unofficial, non-commercial fan project**: no ads, donations or paywall.
-  - Assets are fetched from public community dumps at install time and are not redistributed in this repository. The plug-and-play bundle attached to a GitHub release does carry them (with the local-client art) under the same non-commercial terms, with `NOTICE.md` inside.
+  - Most assets are fetched from public community dumps at install time; this fork also tracks the local-client art described above. The plug-and-play bundle attached to a GitHub release does carry them (with the local-client art) under the same non-commercial terms, with `NOTICE.md` inside.
   - Assets will be removed on request from the rights holders.
   - The client must show a credits screen: "Arknights © Hypergryph / Yostar. This is an unofficial fan project; all game assets belong to their owners."
 - **Asset dumps and tools.** Credit to:
@@ -784,11 +1055,37 @@ The project's code is GPL-3.0-or-later (`LICENSE`); none of the items below is c
 that bank on a skill from the operator's own mode list when `public/assets/local/fx/index.json` is present (a local
 extract, not committed): the first number of the attack/combat key is the mode index, and `skills[id].mode` is the mode
 that skill switches to. A mode named exactly `S<n>` that no skill switches to is skill n's bank instead of a differently
-named link [ASSUMED]; a mode another skill already links is not taken (§34.3). It is not skill N−1 (银灰's `attack.2` is his S3 mode; 司霆惊蛰's keys are dotted). Without the
+named link [ASSUMED]; a mode another skill already links is not taken (§54.3). It is not skill N−1 (银灰's `attack.2` is his S3 mode; 司霆惊蛰's keys are dotted). Without the
 index, a skill's activation sound supplies the letter, and otherwise d/h/s = slots 1/2/3 is [ASSUMED]. Competing banks
 prefer START over ON, then plain/numeric order; this is a deterministic approximation, not proof of every operator's
-runtime ability graph. Mixed-letter banks, and files that are not `_d` / `_h` / `_s`, are skipped. Preserve `mixOf` for
+runtime ability graph. Mixed-letter banks are skipped, and so is a bank of plain `_n` files — except a numbered mode bank that plays a file the unit's
+normal attack (the bare ability bank, or a numbered default `attack.0`) never does: 宴's S2 impact `p_imp_darksword_n` beside her
+normal `p_imp_sword_n` is that mode's sound, while 银灰's S3 swing `p_atk_silver_n` (no plain swing bank to compare with) stays
+out. Judged per kind (swing / impact), so a mode may keep the normal swing and only replace the impact. The normal files
+are the bare bank and every mode 0 bank (`attack.0`, `combat.0.1`, …). Such a plain bank only fills a skill that no
+lettered bank fills (假日威龙陈's START `p_atk_watergun_d_cast` never displaces her ON `p_atk_watergun_d`), and only for
+the mode the skill itself links, never as a phase fill (乌尔比安's `S3_Respawn_A`). The rule reaches beyond 宴: on the
+official banks it adds 26 swing / impact slots on 19 operators (DESIGN §35.38 lists them). Preserve `mixOf` for
 each selected bank separately; `attacks`/`hits` and `attackMix`/`hitMix` use matching skill keys. Regenerate the current
-manifest instead of importing an older PR's full JSON, preserving JP voices and current operators. See DESIGN §34.3.
+manifest instead of importing an older PR's full JSON, preserving JP voices and current operators. See DESIGN §54.3.
 
 The 40th local token model is the original champagne bomb (`token_10031_swire2_gdtrap`, §29.5), extracted from the official `btl_pfb_tokens_0.ab` through `TOKEN_SPINES`. Its web fallback is retained. Failed board-pack/image requests can retry after connectivity/visibility recovers; a failed three.js module gets at most two fresh-URL retries per page because browser module failures are cached. Successful resources remain cached.
+### Strategy feedback and map ambient effects (2026-11-13)
+
+The local client search added `map_act1autochess_place_01`, `map_act1autochess_reinforce_01`, `map_act1autochess_reinforce_02`, and `mapeff_act1autochess_m01/m03/m04` through the existing `extract.py --only fx --fx-keys ... --fx-add-only` path. Descriptors, textures and meshes are listed in `data/local-fx.json`; existing effects are preserved. Use the same keys to reproduce extraction against a local install. Game art stays under ignored `public/assets/local/fx/`.
+
+The screenshot's purple fear field is recreated by `public/js/render/strategyTiles.js`, not an asserted original-client prefab binding. The similarly named old `map_act1autochess_chaosbuff_01` shows red/blue arrows and is not used for this field. Confirmed source bindings and remaining limits are recorded in [commands](design/commands.md).
+
+### Imported UI theme assets
+
+The verified 2026-11-12 user-supplied terminal/Closure UI share is served from public/assets/ui-share-20261112 with a versioned public/ui-themes/20261113 manifest. Vite includes its assets/packs/CSS in the build; these UI files do not replace operator art, map models or the 3D light/shadow renderer. The two original communication-button sprites are retained independently of theme. See [UI-THEMES](UI-THEMES.md) for cache, SHA-256, LAN fallback, source notices and scope.
+
+## Local-client UI sprites
+
+The official autochess UI sprites the local extractor pulls (public/assets/local/ui/{battle,common,outer}) stay out of
+data/assets.json: that manifest lists only the files tools/fetch-assets.mjs downloads. They live in
+data/local-assets.json group `ui/local` (key = the UI key, e.g. `autochess/1_1`), and `ui/assetUrls.js` uiUrl falls
+back to that group, so screens that ask for `autochess/…` still draw them on a machine that ran the local extract.
+Tools: `node tools/migrate-local-ui-assets.mjs` (moves a contaminated manifest once) and `node tools/repair-third-assets.mjs`
+(registers the third season's client-only models/icons).
+

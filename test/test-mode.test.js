@@ -1,4 +1,4 @@
-// Gate, protocol shape, lobby marking and stats exclusion for match test mode (DESIGN §34.8).
+// Gate, protocol shape, lobby marking and stats exclusion for match test mode (DESIGN §54.8).
 // No listeners: Lobby and MatchProxy are in-process.
 
 import { test } from 'node:test';
@@ -292,7 +292,7 @@ import { FakeBattle } from './match/fakeBattle.js';
 import { TEST_COMMANDS, TEST_RATE_COUNT, guardTestMessage } from '../shared/testMode.js';
 import { readFileSync } from 'node:fs';
 import { matchClock, newestFirst, explainTestDetail, formatAuditLine, testRefusalText } from '../public/js/ui/testAudit.js';
-import { DOCK_REM, clampDock, dockHome, dockMetricsFromStyle, dockObstacles, readDockPos, rectAreaOverlap, writeDockPos } from '../public/js/ui/testDock.js';
+import { DOCK_REM, clampDock, dockHome, dockMetricsFromStyle, dockObstacles, readDockPos, rectAreaOverlap, remOf, writeDockPos } from '../public/js/ui/testDock.js';
 
 function fixture(t, opts = {}) {
   const h = makeMatch({ mode: 'solo', test: true, ...opts });
@@ -306,7 +306,7 @@ const ok = (r) => assert.deepEqual(r, { ok: true });
 const error = (r, code) => assert.equal(r.error, code);
 
 test('all commands reject a normal match; forged flags and unknown identities cannot enter the test path', (t) => {
-  const h = fixture(t, { test: false });
+  const h = fixture(t, { test: false, devCommands: false });
   for (const cmd of TEST_COMMANDS) error(h.m.handle('p_0', { t: 'g.test', cmd, test: true, args: {} }), 'TEST_FORBIDDEN');
   error(h.cmd('funds', { amount: 99 }, 'other'), 'NOT_IN_ROOM');
   assert.equal(h.m.publicView().test, undefined);
@@ -515,6 +515,12 @@ test('the open test dock defaults to the field and stays inside the viewport', (
   }
   assert.equal(dockHome({ width: 720, height: 1280 }).sheet, true);
   assert.equal(dockHome({ width: 360, height: 640 }).sheet, true);
+  // 界面大小 75 % (DESIGN §35.43): the measured root (50 px at 1280×720) places the dock, not the unscaled clamp (66.7)
+  assert.ok(Math.abs(remOf(1280, 720) * 0.75 - 50) < 1e-9, 'remOf is the unscaled clamp');
+  const full = dockHome({ width: 1280, height: 720 }, metrics), small = dockHome({ width: 1280, height: 720, rem: 50 }, metrics);
+  assert.equal(small.rem, 50);
+  assert.ok(Math.abs(small.x - full.x * 0.75) < 1e-9, `${small.x} vs ${full.x}`);
+  assert.equal(dockObstacles({ width: 1280, height: 720, rem: 50 }, metrics).topBar.h, metrics.topBar * 50);
   const clamped = clampDock({ x: -40, y: 9000 }, { width: 1280, height: 720 }, { width: 240, height: 248 });
   assert.equal(clamped.x, 0);
   assert.equal(clamped.y, 720 - 248);
@@ -875,17 +881,22 @@ test('co-op jump eliminates only doctors already at LP 0; boss prep waits, hidde
 test('real-scheduler test matches keep 8 ms slices; virtual time stays unbounded', (t) => {
   const seats = [{ playerId: 'p', seat: 0, name: 'P', connected: true }];
   const quiet = { send() {}, broadcast() {}, onEnd() {}, log: { info() {}, warn() {}, error() {} } };
-  const real = new Match({ mode: 'solo', difficulty: 'NORMAL', test: true, hostId: 'p', seats, data: DATA, scheduler: new RealScheduler(), ...quiet });
+  const pool = {};
+  const real = new Match({ mode: 'solo', difficulty: 'NORMAL', test: true, hostId: 'p', seats, data: DATA, scheduler: new RealScheduler(), workerPool: pool, simPool: pool, ...quiet });
   t.after(() => real.dispose());
   assert.equal(real.botSliceMs, 8);
   assert.equal(real.headlessSliceMs, 8);
+  assert.equal(real.workerPool, null);
+  assert.equal(real.simPool, null);
   const virt = new Match({ mode: 'solo', difficulty: 'NORMAL', test: true, hostId: 'p', seats, data: DATA, scheduler: new VirtualScheduler(), ...quiet });
   t.after(() => virt.dispose());
   assert.equal(virt.botSliceMs, Infinity);
   assert.equal(virt.headlessSliceMs, Infinity);
-  const plain = new Match({ mode: 'solo', difficulty: 'NORMAL', seats, data: DATA, scheduler: new RealScheduler(), ...quiet });
+  const plain = new Match({ mode: 'solo', difficulty: 'NORMAL', seats, data: DATA, scheduler: new RealScheduler(), workerPool: pool, simPool: pool, ...quiet });
   t.after(() => plain.dispose());
   assert.equal(plain.botSliceMs, 8);
+  assert.equal(plain.workerPool, pool);
+  assert.equal(plain.simPool, pool);
   assert.equal(plain.headlessSliceMs, 8);
 });
 
@@ -958,7 +969,7 @@ test('a full input journal is marked not replayable instead of truncated', (t) =
   assert.throws(() => replayTestMatch(DATA, entries), /not replayable/);
 });
 
-test('sliced bot prep and a server-run battle replay a host command between slices', (t) => {
+for (const botRehearsal of [0, 1]) test(`sliced bot prep and a server-run battle replay a host command between slices (rehearsal ${botRehearsal})`, (t) => {
   const origNow = performance.now.bind(performance);
   let clock = 0;
   performance.now = () => (clock += 100);
@@ -972,7 +983,7 @@ test('sliced bot prep and a server-run battle replay a host command between slic
       { playerId: 'p_0', seat: 0, name: 'P', connected: true },
       { playerId: 'ai_0', seat: 1, name: 'AI', isBot: true, connected: true },
     ],
-    data: DATA, scheduler, clientCombat: true, botRehearsal: 0, botSliceMs: 8, headlessSliceMs: 8,
+    data: DATA, scheduler, clientCombat: true, botRehearsal, botSliceMs: 8, headlessSliceMs: 8,
     BattleClass: FakeBattle, send() {}, broadcast() {}, onEnd() {},
     log: { info(line) {
       if (typeof line === 'string' && line.startsWith('[test-input ')) entries.push(JSON.parse(line.slice(line.indexOf(']') + 2)));
@@ -1005,21 +1016,32 @@ test('sliced bot prep and a server-run battle replay a host command between slic
   assert.deepEqual(collectViolations(m), []);
   const prepCut = entries.findIndex((e) => e.kind === 'call' && e.args?.[1]?.cmd === 'funds');
   assert.ok(prepCut > 0 && entries.slice(0, prepCut).some((e) => e.kind === 'timer' && e.steps > 0));
-  // Journal the drop (onDisconnect). A raw connected write is invisible to replay, so the human
-  // field would stay on the client and the sliced server battle would not re-sim.
-  m.onDisconnect('p_0');
   const host = m.players.get('p_0');
   if (host.personalChoice) m.handle('p_0', { t: 'g.choice', idx: 0, choiceId: host.personalChoice.id });
   if (!host.tempEmpty) host.resolveTemp();
   ok(m.handle('p_0', { t: 'g.ready', ready: true }));
-  assert.ok(pump(() => m.phase === 'COMBAT' && m.fields.some((f) => f.job && !f.job.done) && entries.slice(prepCut + 1).some((e) => e.kind === 'timer' && e.steps > 0)), `combat ${m.phase}`);
+  // Let the client report deadline trigger server takeover while the host is still online.
+  const hostJob = () => m.fields.find((f) => f.players.includes('p_0'))?.job;
+  assert.ok(pump(() => m.phase === 'COMBAT' && hostJob()?.n > 0 && !hostJob().done), `combat ${m.phase}`);
   const marked = entries.length;
   error(m.handle('p_0', { t: 'g.test', cmd: 'lp', args: { value: 17 } }), 'WRONG_PHASE');
   assert.ok(m.fields.some((f) => f.job && !f.job.done));
   const battleCut = entries.findIndex((e, i) => i >= marked && e.kind === 'call' && e.args?.[1]?.cmd === 'lp');
   assert.ok(battleCut > prepCut);
   assert.ok(entries.slice(prepCut + 1, battleCut).some((e) => e.kind === 'timer' && e.steps > 0));
-  assert.ok(pump(() => m.phase === 'SETTLE' || m.ended), `settle ${m.phase}`);
+  m.onDisconnect('p_0');
+  assert.equal(m.offlinePaused, true);
+  const pausedAt = entries.length;
+  scheduler.advance(1000);
+  assert.equal(entries.length, pausedAt);
+  m.onReconnect('p_0');
+  assert.equal(m.offlinePaused, false);
+  const settled = pump(() => m.phase === 'SETTLE' || m.ended);
+  assert.ok(settled, `settle ${m.phase}: ${JSON.stringify({
+    now: scheduler.now(), paused: m.paused, errors: m.errorCount,
+    fields: m.fields.map(f => ({ id: f.fieldId, done: f.done, jobSteps: f.job?.n,
+      end: f.endGt, mode: f.mode, result: !!f.result, release: f.doneTimer?.at, rearm: f.rearmRelease })),
+  })}`);
   assert.ok(entries.slice(battleCut + 1).some((e) => e.kind === 'timer' && e.steps > 0));
   assert.deepEqual(collectViolations(m), []);
   performance.now = origNow;

@@ -10,6 +10,17 @@ const near = (a, b, eps = 1e-6) => Math.abs(a - b) <= eps;
 const snap = (t, units) => ({ fieldId: 'n:1', t, units, dp: 10, killed: 0, total: 5 });
 const U = (id, x, y, hp = 100, anim = 0, flags = 0) => [id, x, y, hp, 100, 5, 10, flags, anim];
 
+test('strategy tile consumption follows displayed time, including late joins and empty snapshots', () => {
+  const b = new SnapshotBuffer();
+  const marker = { id:'fear:1',kind:'fear',row:9,col:5 };
+  b.push({ ...snap(10,[]),commandTiles:[marker] }, 0);
+  b.push({ ...snap(11,[]),commandTiles:[] }, 1);
+  assert.deepEqual(b.commandTilesAt(10.5),[marker]);
+  assert.deepEqual(b.commandTilesAt(11),[]);
+  b.reset(); b.push({ ...snap(20,[]),commandTiles:[] }, 2);
+  assert.deepEqual(b.commandTilesAt(20),[], 'late entry never resurrects a consumed tile');
+});
+
 /** Feed snapshots every 0.1 game s at 2× (every 50 ms real) starting at real time 0. */
 function feed(buf, frames, t0 = 0, realStep = 0.05, gameStep = 0.1) {
   frames.forEach((units, i) => buf.push(snap(t0 + i * gameStep, units), i * realStep));
@@ -46,6 +57,17 @@ describe('normalizeSnapshot', () => {
     const due = b.takeEvents(0.55);
     assert.equal(due.length, 6, 'events stamped 0.0 … 0.5 are due at 0.55');
   });
+});
+
+test('face keeps ±1 for listed units and sample uses the older snapshot', () => {
+  const s = normalizeSnapshot({ t: 1, units: [U(1, 2, 3), U(2, 4, 5)], face: [[1, 1], [2, -1], [9, 1], [1, 0], [2, 2]] });
+  assert.deepEqual([...s.face], [[1, 1], [2, -1]]);
+  assert.equal(normalizeSnapshot({ t: 1, units: [U(1, 0, 0)] }).face, null);
+  const b = new SnapshotBuffer();
+  b.push({ t: 0, units: [U(1, 0, 0)], face: [[1, 1]] });
+  b.push({ t: 1, units: [U(1, 1, 0)] });
+  assert.equal(b.sample(0).get(1).face, 1);
+  assert.equal(b.sample(1).get(1).face, null);
 });
 
 describe('SnapshotBuffer', () => {
@@ -101,6 +123,33 @@ describe('SnapshotBuffer', () => {
     b.push(snap(0.1, [U(1, 8, 10)]), 0.05);
     assert.equal(b.sample(0.05).get(1).x, 0);
     assert.equal(b.sample(0.1).get(1).x, 8);
+  });
+
+  test('a short parasite attachment blink snaps at its event time and does not create extrapolated walking', () => {
+    const b = new SnapshotBuffer();
+    b.push(snap(0, [U(1, 5.7, 9), U(2, 2, 9)]), 0);
+    b.pushEvents([['fx', 'teleport', 5, 9, { id: 1, kind: 'parasite', fromX: 5.7, fromY: 9 }]], 0.05, 0.1);
+    b.push(snap(0.1, [U(1, 5, 9), U(2, 2.2, 9)]), 0.05);
+    assert.equal(b.sample(0.05).get(1).x, 5.7, 'hold at the contact point before the blink');
+    assert.ok(near(b.sample(0.05).get(2).x, 2.1), 'ordinary movement still interpolates');
+    b.takeEvents(0.1);
+    assert.equal(b.sample(0.1).get(1).x, 5, 'the model jumps to the destination');
+    assert.equal(b.sample(0.15).get(1).x, 5, 'a short blink does not extrapolate as a walk');
+  });
+
+  test('unrelated short teleport effects keep the usual interpolation and extrapolation', () => {
+    const b = new SnapshotBuffer();
+    b.push(snap(0, [U(1, 5.7, 9), U(2, 3.7, 9)]), 0);
+    b.pushEvents([
+      ['fx', 'teleport', 5, 9, { id: 1, kind: 'other' }],
+      ['fx', 'teleport', 3, 9, { id: 2 }],
+    ], 0.05, 0.1);
+    b.push(snap(0.1, [U(1, 5, 9), U(2, 3, 9)]), 0.05);
+    assert.ok(near(b.sample(0.05).get(1).x, 5.35));
+    assert.ok(near(b.sample(0.05).get(2).x, 3.35));
+    b.takeEvents(0.1);
+    assert.ok(near(b.sample(0.15).get(1).x, 4.65));
+    assert.ok(near(b.sample(0.15).get(2).x, 2.65));
   });
 
   test('extrapolation guard: never more than maxExtrapolate past the newest; then freezes', () => {

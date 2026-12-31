@@ -21,6 +21,25 @@ const HEAD = '#version 300 es\nprecision highp float;\nprecision highp int;\n';
 const VARY_OUT = `out vec2 v_uv; out vec4 v_col; out vec2 v_t0; out vec4 v_t1; out vec4 v_t2; out vec3 v_wpos; out vec3 v_nrm;\n`;
 const VARY_IN = `in vec2 v_uv; in vec4 v_col; in vec2 v_t0; in vec4 v_t1; in vec4 v_t2; in vec3 v_wpos; in vec3 v_nrm;\n`;
 
+// Sample a sheet frame between its outermost texel centers so linear filtering cannot pick up the next frame.
+// Use the bound texture dimensions, since the full and half tiers can have different fractional frame boundaries.
+const PARTICLE_UV = `
+uniform sampler2D u_MainTex;
+vec2 particleUv(vec2 uv, vec4 rect) {
+  vec2 mapped = rect.xy + uv * rect.zw;
+  bvec2 tiled = lessThan(abs(rect.zw), vec2(1.0));
+  if (!any(tiled)) return mapped;
+  vec2 size = vec2(textureSize(u_MainTex, 0));
+  vec2 end = rect.xy + rect.zw;
+  vec2 low = min(rect.xy, end) * size;
+  vec2 high = max(rect.xy, end) * size;
+  vec2 first = ceil(low - 0.5) + 0.5;
+  vec2 last = ceil(high - 0.5) - 0.5;
+  vec2 fraction = mix(uv, 1.0 - uv, lessThan(rect.zw, vec2(0.0)));
+  vec2 safe = mix(first, last, fraction) / size;
+  return mix(mapped, safe, bvec2(tiled.x && first.x <= last.x, tiled.y && first.y <= last.y));
+}`;
+
 /** Attribute locations (shared by every program so one VAO layout fits all). */
 export const LOC = Object.freeze({
   corner: 0, pos: 0, center: 1, ax: 2, ay: 3, m0: 2, m1: 3, color: 4, uvr: 5, t0: 6, t1: 7, t2: 8, nrm: 9, uv: 10, vcol: 11, m2: 12,
@@ -41,13 +60,14 @@ layout(location=7) in vec4 a_t1;
 layout(location=8) in vec4 a_t2;
 uniform mat4 u_vp;
 ${VARY_OUT}
+${PARTICLE_UV}
 void main() {
   vec3 p = a_center + a_ax * a_corner.x + a_ay * a_corner.y;
   vec3 n = cross(a_ax, a_ay);
   float l = length(n);
   v_nrm = l > 1e-8 ? n / l : vec3(0.0, 0.0, -1.0);
   v_wpos = p;
-  v_uv = a_uvr.xy + (a_corner + 0.5) * a_uvr.zw;
+  v_uv = particleUv(a_corner + 0.5, a_uvr);
   v_col = a_color; v_t0 = a_t0; v_t1 = a_t1; v_t2 = a_t2;
   gl_Position = u_vp * vec4(p, 1.0);
 }`;
@@ -69,13 +89,14 @@ layout(location=7) in vec4 a_t1;
 layout(location=8) in vec4 a_t2;
 uniform mat4 u_vp;
 ${VARY_OUT}
+${PARTICLE_UV}
 void main() {
   vec3 p = a_center + a_m0 * a_pos.x + a_m1 * a_pos.y + a_m2 * a_pos.z;
   vec3 n = mat3(a_m0, a_m1, a_m2) * a_nrm;
   float l = length(n);
   v_nrm = l > 1e-8 ? n / l : vec3(0.0, 0.0, -1.0);
   v_wpos = p;
-  v_uv = a_uvr.xy + a_uv * a_uvr.zw;
+  v_uv = particleUv(a_uv, a_uvr);
   v_col = a_color * a_vcol; v_t0 = a_t0; v_t1 = a_t1; v_t2 = a_t2;
   gl_Position = u_vp * vec4(p, 1.0);
 }`;

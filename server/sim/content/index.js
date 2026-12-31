@@ -7,6 +7,10 @@
 //   a faulty content module is logged and skipped, never crashing the battle.
 // setupUnitKit(battle, unit, mode) — resolves a unit's Kit: kits[baseChessId]?.(bb, chess, def) ?? generic.
 //   Battle opts.kits ({ [baseChessId]: kitFn }) take precedence (tests / sandboxes).
+//   On another official version's build (support isVersionData: config.version) an official kit is checked against the
+//   operator it was written for (officialKitKey, kits/index.js KIT_CHAR_IDS): that version gives some chess ids to
+//   other operators, whose kit is then found by charId (the tier kit of the record's tier, else a 自选 op-* kit), or
+//   none (generic). The default data and the plugin content sets built on it keep the by-id lookup (DESIGN §35.22.3).
 //   补位 stand-ins (isStandInDef: the def of simdata getStandIn — the chess's ids, another character's body): the kit is
 //   kits[def.charId] (the stand-in's own, kits/ops/standin-<codename>.js), never the chess id's — that is the replaced
 //   operator's kit; without one, the generic kit plus the talents it can apply exactly (generic.js genericTalents).
@@ -32,21 +36,33 @@ import { compileDsl } from './dsl/compile.js';
 import { validateSkillSpec, matchesSchema, MODS_SCHEMA } from '../../../shared/plugins/skillSpec.js';
 import { withUnitLoadouts } from '../simdata.js';
 import { isPotential } from '../../../shared/potential.js';
+import { RECORD_MAPS } from '../../../shared/plugins/dataUtils.js';
+import { isVersionData } from './support/index.js';
 
 // Content files are loaded with guarded dynamic imports: a module that fails to load (syntax error, throwing
 // top-level code, missing file) is logged and replaced by an empty module instead of breaking the server.
-async function safeImport(path) {
+async function safeImport(path, load) {
   try {
-    return await import(path);
+    return await load();
   } catch (e) {
     console.error(`[content] failed to load ${path}: ${e && e.stack ? e.stack.split('\n').slice(0, 3).join(' | ') : e}`);
     return {};
   }
 }
 
-const KIT_REGISTRY = await safeImport('./kits/index.js');
+const KIT_REGISTRY = await safeImport('./kits/index.js', () => import('./kits/index.js'));
 const DOMAIN_NAMES = ['tokens', 'devices', 'enemies', 'bosses', 'bonds', 'garrisons', 'items', 'bands', 'choices'];
-const DOMAINS = await Promise.all(DOMAIN_NAMES.map((n) => safeImport(`./${n}.js`)));
+const DOMAINS = await Promise.all([
+  safeImport('./tokens.js', () => import('./tokens.js')),
+  safeImport('./devices.js', () => import('./devices.js')),
+  safeImport('./enemies.js', () => import('./enemies.js')),
+  safeImport('./bosses.js', () => import('./bosses.js')),
+  safeImport('./bonds.js', () => import('./bonds.js')),
+  safeImport('./garrisons.js', () => import('./garrisons.js')),
+  safeImport('./items.js', () => import('./items.js')),
+  safeImport('./bands.js', () => import('./bands.js')),
+  safeImport('./choices.js', () => import('./choices.js')),
+]);
 const tokens = DOMAINS[0];
 
 /**
@@ -77,14 +93,76 @@ export function isDiyDef(def) {
 /** A def whose body is another character than its chess id names (补位 stand-in, 自选 piece): its kit is keyed by charId. */
 const isOtherBody = (def) => isStandInDef(def) || isDiyDef(def);
 
+/** Tier kit key → the charId it was written for (kits/index.js). */
+const KIT_CHAR_IDS = KIT_REGISTRY.KIT_CHAR_IDS ?? Object.freeze({});
+/** charId → its tier kit keys, in KIT_FILES order (kits/index.js). */
+const TIER_KIT_KEYS_BY_CHAR = KIT_REGISTRY.TIER_KIT_KEYS_BY_CHAR ?? Object.freeze({});
+/** Tier kit key → the 第二期 default skill id the kit's `skill` spec was written for (kits/index.js). */
+const DEFAULT_SKILL_ALIASES = KIT_REGISTRY.DEFAULT_SKILL_ALIASES ?? Object.freeze({});
+const tierOfKitKey = (key) => Number(/^chess_char_(\d+)_/.exec(key)?.[1]);
+/** A plugin's chess record (shared/plugins/dataUtils.js RECORD_MAPS: chess_x_ ids). */
+const isPluginChess = (id) => String(id ?? '').startsWith(`${RECORD_MAPS.chess[0]}_`);
+
+/**
+ * The official kit of operator `charId`: its tier kit of `tier`, else its first tier kit, else a kit registered under
+ * the charId itself (a 自选 op-* or stand-in kit), else null.
+ */
+function kitKeyForChar(charId, tier, kits = KITS, tierKeys = TIER_KIT_KEYS_BY_CHAR) {
+  const keys = tierKeys[charId];
+  if (keys?.length) return keys.find((k) => tierOfKitKey(k) === tier) ?? keys[0];
+  return Object.hasOwn(kits, charId) ? charId : null;
+}
+
+/**
+ * Whether the def's selected skill is the one its tier kit authored in `skill` (kits/index.js DEFAULT_SKILL_ALIASES):
+ * on the default data that skill is the chess's default; the third season renumbers the default (e.g. 莎草 S1 → S2),
+ * and the kit's default spec must still answer for it instead of falling to the generic kit.
+ */
+function defaultSkillAliasMatches(def) {
+  const id = selectedSkillId(def);
+  if (!id) return false;
+  const key = officialKitKey(def);
+  return key != null && DEFAULT_SKILL_ALIASES[key] === id;
+}
+
+/**
+ * The key of `def`'s kit in KITS, or null (generic). A stand-in's and a 自选 piece's: its charId (isOtherBody), on every
+ * data (a version's 自选 pick borrows its tier kit under the charId: kits/index.js DIY_BORROW_CHARS). Any
+ * other def: the kit of its id (baseId, the exact id, or the suffix-less id). On another version's build (`data`
+ * carries config.version; default: the loaded data) that kit counts only when it was written for the def's charId
+ * (KIT_CHAR_IDS), else the kit is found by its charId (kitKeyForChar); a chess whose own kit was written for its
+ * operator but failed to load stays generic, as on the default data. Only an official record with a real charId takes
+ * that path: test fixtures (charId defaults to the chess id) and plugin chess (chess_x_ ids; forgeImport leaves `kitRef`
+ * out on purpose to keep the generic kit) keep the by-id lookup. The default data and the plugin content sets built on
+ * it keep the by-id lookup of before versions M0 (test/versions-keying.test.js). `registries` replaces the official
+ * registries (KITS, KIT_CHAR_IDS, TIER_KIT_KEYS_BY_CHAR) for tests only, e.g. to model a kit file that failed to load.
+ */
+export function officialKitKey(def, data, { kits = KITS, kitCharIds = KIT_CHAR_IDS, tierKeys = TIER_KIT_KEYS_BY_CHAR } = {}) {
+  if (!def) return null;
+  if (isOtherBody(def)) return Object.hasOwn(kits, def.charId) ? def.charId : null;
+  const bare = String(def.baseId ?? def.id ?? '').replace(/_[ab]$/, '');
+  const byId = [def.baseId, def.id, bare].find((k) => k != null && Object.hasOwn(kits, k) && kits[k]) ?? null;
+  if (!isVersionData(data)) return byId;
+  const real = typeof def.charId === 'string' && def.charId.startsWith('char_') && !def.charId.startsWith('char_x_') ? def.charId : null;
+  if (!real || isPluginChess(def.baseId ?? def.id)) return byId;
+  if (byId && (kitCharIds[byId] ?? real) === real) return byId;
+  if (!byId && kitCharIds[`${bare}_a`] === real) return null;
+  return kitKeyForChar(real, def.tier, kits, tierKeys);
+}
+
 /**
  * The kit builder of an operator def in `reg` ({ [key]: (bb, chess, def) => Kit }), or undefined. A stand-in's and a
  * 自选 piece's kit is keyed by its charId (`char_609_acguad`, `char_112_siege`) and by nothing else: the chess id it keeps
  * names the replaced operator's kit (a DIY slot has none). Any other def: baseId (`…_a`, data/SIM.md), the exact id, or
- * the suffix-less id of DESIGN §5.6's example.
+ * the suffix-less id of DESIGN §5.6's example. The official registry (KITS) goes through officialKitKey, which also
+ * checks the operator; EXTENSIONS and injected Battle opts.kits keep the plain lookup.
  */
-function registeredKit(def, reg) {
+function registeredKit(def, reg, data) {
   if (!def || !reg) return undefined;
+  if (reg === KITS) {
+    const key = officialKitKey(def, data);
+    return key == null ? undefined : KITS[key];
+  }
   if (isOtherBody(def)) return Object.prototype.hasOwnProperty.call(reg, def.charId) ? reg[def.charId] : undefined;
   const bare = String(def.baseId ?? def.id ?? '').replace(/_[ab]$/, '');
   return [def.baseId, def.id, bare].map(k => Object.hasOwn(reg, k) ? reg[k] : undefined).find(Boolean);
@@ -93,12 +171,14 @@ function registeredKit(def, reg) {
 /** Official kit key or file stem; no path supplied by a plugin is ever imported. */
 export function officialKit(ref) {
   if (Object.hasOwn(KITS, ref)) return KITS[ref];
-  const file = Object.values(KIT_REGISTRY.KIT_FILES || {}).flat().concat(KIT_REGISTRY.STANDIN_KIT_FILES || [], KIT_REGISTRY.OPERATOR_KIT_FILES || [])
-    .find(f => f.replace(/\.js$/, '') === ref);
+  const file = Object.values(KIT_REGISTRY.KIT_FILES || {}).flat().concat(
+    KIT_REGISTRY.STANDIN_KIT_FILES || [], KIT_REGISTRY.OPERATOR_KIT_FILES || [],
+    KIT_REGISTRY.VERSION_KIT_FILES || [], KIT_REGISTRY.DIY_BORROW_KIT_FILES || [],
+  ).find(f => f.replace(/\.js$/, '') === ref);
   if (!file) return undefined;
   const stem = file.replace(/\.js$/, '');
   if (stem.startsWith('chess_')) return KITS[stem.split('-')[0] + '_a'];
-  const code = stem.replace(/^(op|standin)-/, '');
+  const code = stem.replace(/^(op|standin|ver)-/, '');
   return Object.entries(KITS).find(([k]) => k.startsWith('char_') && k.endsWith('_' + code))?.[1];
 }
 
@@ -114,11 +194,11 @@ function bindDefaultSkill(k, chess, d) {
 }
 
 /** C2 order: extension → DSL → JSON SkillSpec → kitRef → official → generic. */
-export function kitOf(def, reg = KITS) {
+export function kitOf(def, reg = KITS, data) {
   if (!def) return undefined;
   // Explicit Battle opts.kits retain their existing precedence and lookup-only semantics.
-  if (reg !== KITS) return registeredKit(def, reg);
-  const ext = registeredKit(def, EXTENSIONS) ?? (def.charId?.startsWith('char_x_') ? EXTENSIONS[def.charId] : undefined);
+  if (reg !== KITS) return registeredKit(def, reg, data);
+  const ext = registeredKit(def, EXTENSIONS, data) ?? (def.charId?.startsWith('char_x_') ? EXTENSIONS[def.charId] : undefined);
   if (ext) return ext;
   const raw = def.raw || {};
   if (raw.dsl != null) return (bb, chess, d) => bindDefaultSkill(compileDsl(raw.dsl, { bb, chess, def: d }), chess, d);
@@ -138,7 +218,20 @@ export function kitOf(def, reg = KITS) {
       return bindDefaultSkill(f(bb, chess, d), chess, d);
     };
   }
-  return registeredKit(def, KITS);
+  return registeredKit(def, KITS, data);
+}
+
+/**
+ * The version metadata of a battle's own data (DataSource .raw.config, docs/SIM.md §7.2): what officialKitKey needs to
+ * tell another official version's build apart. Reading it from the battle — never from the process-wide gameData()
+ * singleton — keeps kit resolution correct for a battle whose data was injected (tools, tests, a bare Match) exactly as
+ * in a version match host, where entry.js installs that data process-wide before Match is imported.
+ * @returns {object|undefined} undefined: officialKitKey falls back to the process-wide data, as before
+ */
+function battleVersionData(battle) {
+  const ds = battle && battle.data;
+  const raw = ds && (ds.raw ?? ds);
+  return raw && raw.config && typeof raw.config === 'object' ? raw : undefined;
 }
 
 /** The generic kit of an operator def; a stand-in's / 自选 piece's also carries the talents generic.js can apply exactly. */
@@ -166,7 +259,8 @@ export function setupUnitKit(battle, unit, mode = 'full') {
   if (unit.kind !== 'op') return {};
   const injected = battle.opts && battle.opts.kits;
   if (mode === 'full' || injected) {
-    const f = kitOf(def, injected) ?? (mode === 'full' ? kitOf(def, KITS) : undefined);
+    const vdata = battleVersionData(battle);
+    const f = kitOf(def, injected, vdata) ?? (mode === 'full' ? kitOf(def, KITS, vdata) : undefined);
     if (typeof f === 'function') {
       try {
         const k = f(bb, raw, def);
@@ -285,7 +379,7 @@ export function selectSkillSpec(kit, bb, raw, def) {
   const id = selectedSkillId(def);
   const map = kit && kit.skills && typeof kit.skills === 'object' ? kit.skills : null;
   if (id && map && Object.prototype.hasOwnProperty.call(map, id)) return { ...kit, skill: map[id] ?? null, skillSource: 'skills' };
-  if (skillIsDefault(def)) return kit;
+  if (skillIsDefault(def) || defaultSkillAliasMatches(def)) return kit;
   const g = genericKit(bb, raw, def);
   const own = typeof kit.install === 'function' ? kit.install : null;
   const gen = typeof g.install === 'function' ? g.install : null;
@@ -308,6 +402,7 @@ export function skillSpecSource(def, kits = KITS) {
   if (!k || k.generic) return 'generic';
   const id = selectedSkillId(def);
   if (id && k.skills && Object.prototype.hasOwnProperty.call(k.skills, id)) return 'skills';
+  if (defaultSkillAliasMatches(def) && k.skill !== undefined) return 'skills';
   return skillIsDefault(def) && k.skill !== undefined ? 'kit' : 'generic';
 }
 

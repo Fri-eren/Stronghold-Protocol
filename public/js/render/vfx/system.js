@@ -307,6 +307,14 @@ export class OfficialFx {
     return fx.reset(seed);
   }
 
+  /** Stop persistent effects and late loads; existing one-shots finish on the presentation clock. */
+  finish() {
+    for (const h of this.pending) h.cancelled = true;
+    this.pending.length = 0;
+    for (const fx of this.effects) if (fx.handle?.opts.loop || fx.def.loops) fx.stop();
+    this.timers = [];
+  }
+
   /** Remove every effect (battle reset). */
   clear() {
     for (const fx of this.effects) fx.kill();
@@ -446,6 +454,8 @@ export class FxHandle {
       fx.ttl = def.isLoop ? LOOP_TTL : Number.isFinite(d) && d > 0 ? Math.min(ONE_SHOT_TTL * 2, d + def.delayToPlay + 0.5) : ONE_SHOT_TTL;
     }
     fx.data = this.opts.data ?? null;
+    // Explicit presentation lifetime for short command feedback, including authored looping placement cues.
+    if (Number.isFinite(this.opts.ttl) && this.opts.ttl > 0) fx.ttl = this.opts.ttl;
     if (this.opts.onFinish) fx.onFinish = this.opts.onFinish;
     // a chained effect of the prefab itself (OnPlayEmitter) starts with the same placement and owner; a looping one
     // stops with it (OnFinishEmitter's start where it finished)

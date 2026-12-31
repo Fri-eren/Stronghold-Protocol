@@ -5,10 +5,13 @@
 // Installed on PlayerState.prototype by server/match/PlayerState.js (a method container: never instantiated; `this` is
 // the player state).
 
-import { hasTraitFor } from '../operatorTraits.js';
 import { pieceDir, parseDir, mergeTile } from '../board.js';
 import { MAX_OFFER_SLOTS } from './common.js';
 import { onMerge } from '../botEmotes.js';
+import { equipmentRecipe } from '../../../shared/equipSlots.js';
+
+/** 特质 effect keys that manage a chess's own sell price (third season: 海沫's +1/+2 per prep end, 温蒂's fixed 3/6). */
+const SELL_PRICE_EFFECTS = new Set(['SERVER_SELF_SELL_PRICE_DELTA', 'SERVER_SELF_SELL_PRICE_FIXED']);
 
 export class PlayerAcquire {
   /** Normal copies of a base chess currently owned (board/hand/temp). */
@@ -40,7 +43,8 @@ export class PlayerAcquire {
   acquireChess(chessId, { source = 'grant', toTemp = false, fromPool = true, silent = false } = {}) {
     const rec = this.gd.chess(chessId);
     // a DIY slot is only ever this player's own 自选 piece: a slot it has not filled has no body (甄选干员) to gain
-    if (!rec || (rec.isDiy && !rec.diyFor)) return null;
+    // 规程：本局被禁的干员任何获得路径都不收（0.4.0 上游 chessExcluded，含特质/策略/机变的显式赠送与池子外棋子）。
+    if (!rec || (rec.isDiy && !rec.diyFor) || this.m.chessExcluded?.(rec) === true) return null;
     const base = this.gd.baseIdOf(chessId);
     const need = rec.isGolden ? this.gd.goldenCopies : 1;
     // the shared pool, or this player's stock of a slotted 自选 piece (player/diy.js poolOf)
@@ -54,13 +58,38 @@ export class PlayerAcquire {
     } else {
       this.stow(piece, { allowTemp: true, toTemp });
     }
+    // Only a deployment brings a summoner's placeable summons (_moveChessToBoard → grantTokensFor): a bench copy
+    // keeps none (user feedback 2026-11-18: they used to appear together with the operator in the 整备区).
     this.recompute();
-    // [ASSUMED] Custom gain fires for the acquired copy, not the elite produced by a merge.
-    // Silent setup acquisitions are still acquisitions; official gain behavior stays unchanged.
-    if (hasTraitFor(this.gd, rec.charId)) this.m.dispatch(this, 'onTraitGain', { piece, kind: 'chess', source });
     if (!silent) this.m.dispatch(this, 'onGain', { piece: owned, kind: 'chess', source });
     this.recompute();
     return owned;
+  }
+
+  /**
+   * 精英化 keeps the sale price (owner decision 2026-11-19: 「精锐之后是按最高售价的那个干员×2」). When the merged
+   * operator's own 特质 manages its sell price (海沫 SERVER_SELF_SELL_PRICE_DELTA, 温蒂 SERVER_SELF_SELL_PRICE_FIXED),
+   * the elite starts at twice the highest price among the consumed copies — never below its own catalogue price — and
+   * its own 特质 continues from there: 海沫's elite gains +2 per prep end up to 8, the cap on the PRICE it already has
+   * (garrisons/meta.js SERVER_SELF_SELL_PRICE_DELTA). An operator without such a 特质 keeps the catalogue price, and a
+   * copy's counters go away with the copy (pieces.js sellPriceOf).
+   * @param {any} elite the new elite piece
+   * @param {any[]} copies the consumed normal copies
+   * @param {string} baseId the normal form's chess id
+   */
+  _inheritSellPrice(elite, copies, baseId) {
+    const rec = this.gd.chess(baseId);
+    const priced = !!rec && Array.isArray(rec.garrisonIds)
+      && rec.garrisonIds.some((gid) => SELL_PRICE_EFFECTS.has(this.gd.garrison(gid)?.effectKey));
+    let best = 0;
+    if (priced) for (const p of copies) if (p) best = Math.max(best, this.sellPriceOf(p));
+    for (const p of copies) {
+      if (!p) continue;
+      delete this.counters[`gar:sell:fixed:${p.uid}`];
+      delete this.counters[`gar:sell:delta:${p.uid}`];
+    }
+    const table = this.gd.sellPrice(elite.id);
+    if (priced && best * 2 > table) this.counters[`gar:sell:fixed:${elite.uid}`] = best * 2;
   }
 
   /**
@@ -102,16 +131,20 @@ export class PlayerAcquire {
     // decision of 2026-10-06; pieceRoundCount)
     copies += this.poolOf(baseId).take(baseId, Math.max(0, this.gd.goldenCopies - copies), { overdraw: true });
     const elite = this.newPiece('chess', goldenId, { poolCopies: copies });
+    this._inheritSellPrice(elite, consumed.map((l) => l.piece), baseId);
     // the copies are gone; a refresh dispatch that saw them still runs their 刷新时 特质 (effectsMeta.js _garrisons, #627)
     for (const l of consumed) if (l.area !== 'new') l.piece.mergedInto = elite.uid;
     const deployed = consumed.filter((l) => l.key && !this.board.has(l.key)).map((l) => ({ key: l.key, dir: pieceDir(l.piece) }));
     const toTile = (t) => { elite.dir = parseDir(t.dir) || 'RIGHT'; this.board.set(t.key, elite); return 'board'; };
     const tile = mergeTile(deployed, (r, c) => this._legal(elite, r, c));
     const where = tile ? toTile(tile) : this.stow(elite, { allowTemp: true });
+    const consumedUids = consumed.map(l => l.piece.uid);
+    this._inheritSubstituteCommand(elite.uid, consumedUids);
     for (const it of items) this.stow(it, { allowTemp: true });
     // the returned equipment follows the auto-merge rule like any other gain ("已拥有2件同一初始装备时…自动合并")
     this.checkItemMerges();
-    // A deployed elite receives its summon stacks after the returned equipment.
+    // A deployed elite receives its summon stacks after the returned equipment (a benched elite brings none: its
+    // deployment does, placement.js _moveChessToBoard).
     if (where === 'board') this.grantTokensFor(elite);
     this.stats.merges++;
     this.pushRewardOffer('merge');
@@ -120,7 +153,7 @@ export class PlayerAcquire {
     const rec = this.gd.chess(goldenId);
     const shown = rec ? this.fieldRecord(rec) || rec : null;
     this.m.tickerFor('GOLDEN_CHAR', [this.name, shown ? shown.name : goldenId], { playerId: this.playerId });
-    this.m.dispatch(this, 'onMerge', { kind: 'chess', piece: elite, baseId, consumed: consumed.map((l) => l.piece.uid), area: where });
+    this.m.dispatch(this, 'onMerge', { kind: 'chess', piece: elite, baseId, consumed: consumedUids, area: where });
     onMerge(this.m, this, { kind: 'chess' }); // AI bot says "害怕" on its 3rd chess merge of a round (enabled by default; SP_BOT_EMOTES=0 silences it)
     return elite;
   }
@@ -136,8 +169,9 @@ export class PlayerAcquire {
     piece.id = goldenId;
     this.recompute();
     // an elite on the board tops its summon stacks up to the elite's deploy limit, like an elite merged onto a tile
-    // (_mergeChess → grantTokensFor): 麦哲伦 / 令 3 → 4, 望 6 → 7 with their modules (0.2.0 review round 17)
-    if ([...this.board.values()].includes(piece)) this.grantTokensFor(piece);
+    // (_mergeChess → grantTokensFor): 麦哲伦 / 令 3 → 4, 望 6 → 7 with their modules (0.2.0 review round 17). A bench
+    // piece has no summons to reconcile: the promotion waits for the deployment (user feedback 2026-11-18).
+    if ([...this.board.values()].includes(piece)) this._reconcileTokensFor(piece);
     return true;
   }
 
@@ -158,15 +192,14 @@ export class PlayerAcquire {
    */
   transformChess(piece, newId) {
     const loc = this.find(piece.uid);
-    if (!loc || loc.piece.kind !== 'chess' || !this.gd.chess(newId)) return null;
+    if (!loc || loc.piece.kind !== 'chess' || !this.gd.chess(newId) || this.m.chessExcluded?.(this.gd.chess(newId)) === true) return null;
     // Remove the original carrier, its summons, and its pool occupation.
     this._detach(loc);
     this.removeTokensOf(piece.uid);
     const items = piece.items || [];
     piece.items = [];
     this.returnCopies(piece);
-    // Returned equipment is stowed. morphSlotPolicy is not applied: this path does not check equip slots
-    // (the workshop names a recycle read point this codebase does not have).
+    // its equipment comes off first (the returned pair auto-merges, which may free a slot for the gain)
     for (const it of items) this.stow(it, { allowTemp: true });
     this.checkItemMerges();
     // The replacement follows the ordinary acquisition path.
@@ -182,7 +215,13 @@ export class PlayerAcquire {
     if (!rec || rec.isGolden) return false;
     const gid = rec.upgradeChessId || rec.goldenId;
     if (!gid || !this.gd.item(gid)) return false;
-    if (this.m.itemPool.left(piece.id) < 1) return false;
+    // A direct upgrade spends one more copy of the shared stock — unless the piece holds none (a gift or a console
+    // grant): a pure gift stays free, and a mixed one grew by exactly what it really occupied.
+    const itemPool = this.m.itemPoolFor(this);
+    const reserved = itemPool.occupied(piece);
+    if (reserved > 0 && itemPool.left(piece.id) < 1) return false;
+    if (reserved === 0) piece.itemPoolCopies = 0;
+    else if (Object.hasOwn(piece, 'itemPoolCopies')) piece.itemPoolCopies = reserved + 1;
     piece.id = gid;
     this.recompute();
     return true;
@@ -203,13 +242,14 @@ export class PlayerAcquire {
     const ro = this.gd.rewardOffer();
     const t = Number.isInteger(tier) ? tier : Math.min(this.shop.level + ro.tierOffset, ro.maxTier);
     // an offer never shows one operator twice, whoever built the list (user playtest #6 item 19)
-    let list = Array.isArray(ids) ? [...new Set(ids)].filter((id) => this.gd.chess(id)) : null;
+    const allowed = (id) => this.gd.chess(id) && this.m.chessExcluded?.(this.gd.chess(id)) !== true;
+    let list = Array.isArray(ids) ? [...new Set(ids)].filter(allowed) : null;
     if (!list) {
       list = [];
-      const fresh = (id) => !list.includes(id);
+      const fresh = (id) => !list.includes(id) && allowed(id);
       for (let i = 0; i < ro.count; i++) { // loop-cap: rewardOffer().count ≤ MAX_OFFER_SLOTS
         let id = null;
-        for (let tt = t; tt >= 1 && !id; tt--) id = this.m.pool.roll(this.m.rngShop, { tier: tt, filter: fresh, extra: this.diyStockEntries() });
+        for (let tt = t; tt >= 1 && !id; tt--) id = this.pool.roll(this.m.rngShop, { tier: tt, filter: fresh, extra: this.diyStockEntries() });
         if (id) list.push(id);
       }
     }
@@ -225,7 +265,7 @@ export class PlayerAcquire {
    * 'item' under its `label` (the effect's name; player report #6 after 0.1.0).
    */
   pushItemOffer(ids, { source = 'effect', tier = null, label = null } = {}) {
-    const list = [...new Set(Array.isArray(ids) ? ids : [])].filter((id) => this.gd.item(id) && this.m.itemPool.canGain(id)).slice(0, MAX_OFFER_SLOTS);
+    const list = [...new Set(Array.isArray(ids) ? ids : [])].filter((id) => this.gd.item(id) && this.m.itemPoolFor(this).canGain(id)).slice(0, MAX_OFFER_SLOTS);
     if (!list.length) return null;
     const offer = { tier: Number.isInteger(tier) ? tier : null, source, label: typeof label === 'string' && label ? label : null, slots: list.map((id) => ({ kind: 'item', id, price: 0, sold: false })) };
     this.offers.push(offer);
@@ -243,11 +283,12 @@ export class PlayerAcquire {
     return !!(gid && this.gd.item(gid));
   }
 
-  _itemLocations(id) {
+  _itemLocations(id = null) {
     const out = [];
-    for (let i = 0; i < this.temp.length; i++) if (this.temp[i] && this.temp[i].kind === 'item' && this.temp[i].id === id) out.push({ piece: this.temp[i], area: 'temp', idx: i });
-    for (let i = 0; i < this.hand.length; i++) if (this.hand[i] && this.hand[i].kind === 'item' && this.hand[i].id === id) out.push({ piece: this.hand[i], area: 'hand', idx: i });
-    for (const holder of this.allChess()) for (const it of holder.items || []) if (it.id === id) out.push({ piece: it, area: 'equipped', holder });
+    const matches = (piece) => piece?.kind === 'item' && (id === null || piece.id === id);
+    for (let i = 0; i < this.temp.length; i++) if (matches(this.temp[i])) out.push({ piece: this.temp[i], area: 'temp', idx: i });
+    for (let i = 0; i < this.hand.length; i++) if (matches(this.hand[i])) out.push({ piece: this.hand[i], area: 'hand', idx: i });
+    for (const holder of this.allChess()) for (const it of holder.items || []) if (id === null || it.id === id) out.push({ piece: it, area: 'equipped', holder });
     return out;
   }
 
@@ -260,44 +301,79 @@ export class PlayerAcquire {
 
   /**
    * Acquire an item (buy, supply card, grant). Merges with an identical normal copy (hand/temp/equipped) into the
-   * golden item (to the hand). Returns the owned piece or null.
+   * golden item. Third-season recipe partners also combine on gain, and the product enters the bench.
+   * Returns the owned piece or null.
    * `deferMerge` (effectsMeta, while onPrepEnd is on the stack): stow it — hand, else temp — and do not merge in this
    * call, even when an identical normal copy is already owned. The next prep's start runs checkItemMerges. Nothing
    * already equipped is taken off for the fight about to start. Overflow waits in the expandable temp queue.
    * [ASSUMED] every prep-end item grant, not only Victoria's hammer (owner's decision 2026-10-04).
-   * `displayed` (a shop slot or a reward offer already on screen, #624): skip the stock refusal and, once the piece
-   * is actually kept, record the copies that did not fit (`need` minus `left` before the gain). A failed stow or
-   * merge records nothing. Fixed gift families stay unlimited without a debt entry. Every other grant still refuses.
+   * Earlier seasons let an already displayed offer overdraw and record the shortfall (#624).
+   * In 规程, check stock again when the player takes an offer. The fixed gift uses `fromPool:false`.
    */
-  acquireItem(itemId, { source = 'grant', toTemp = false, silent = false, deferMerge = false, requirePool = true, displayed = false } = {}) {
+  acquireItem(itemId, { source = 'grant', toTemp = false, silent = false, deferMerge = false, requirePool = true, fromPool = true, displayed = false } = {}) {
     const rec = this.gd.item(itemId);
     if (!rec) return null;
     // Only the fixed operator-gift families can overdraw. Several unrelated strategy grants also pass
     // requirePool:false; they must retain their stock limit (for example commercial packaging).
+    const regulation = this.gd.economy.regulationEquipmentStock === true;
     const unlimitedGift = !requirePool && this.gd.isUnlimitedGiftItem(itemId);
-    const pool = this.m.itemPool;
+    const allowOverdraw = !regulation && displayed;
+    const pool = this.m.itemPoolFor(this);
     const leftBefore = pool.left(itemId);
-    const need = pool.need(itemId);
-    if (!unlimitedGift && !displayed && !pool.canGain(itemId)) {
+    const need = fromPool ? pool.need(itemId) : 0;
+    if (fromPool && !unlimitedGift && !allowOverdraw && !pool.canGain(itemId)) {
       this.m.toast(this, 'warn', '装备库存不足，未获得该装备');
       return null;
     }
-    let piece = this.newPiece('item', itemId);
+    // Provenance travels with the piece: a console grant / operator passive holds zero copies of the shared stock.
+    let piece = this.newPiece('item', itemId, fromPool ? {} : { itemPoolCopies: 0 });
     // A prep-end grant may sit beside an identical copy until the next prep. The invariant counts only copies
     // without this mark, so the fight that is about to start is not reported as a missed merge.
     if (deferMerge) piece.deferMerge = true;
-    if (!deferMerge && this.completesItemMerge(itemId)) {
+    const fusion = !deferMerge && rec.season3 ? this._itemFusion(piece, this._itemLocations()) : null;
+    if (!fusion && !deferMerge && this.completesItemMerge(itemId)) {
       piece = this._mergeItem(itemId, piece);
       if (!piece) return null;
-    } else {
+    } else if (!fusion) {
       this.stow(piece, { allowTemp: true, toTemp });
     }
-    if (displayed && !unlimitedGift) {
+    if (allowOverdraw && fromPool && !unlimitedGift) {
       const shortfall = leftBefore === Infinity ? 0 : Math.max(0, need - leftBefore);
       if (shortfall > 0) pool.owe(itemId, shortfall);
     }
+    if (fusion) piece = this._fuseItems({ piece, area: 'new' }, fusion);
     this.recompute();
     if (!silent) this.m.dispatch(this, 'onGain', { piece, kind: 'item', source });
+    return piece;
+  }
+
+  _itemFusion(item, owned) {
+    const partners = owned.filter(loc => loc.piece !== item && !loc.piece.deferMerge);
+    const recipe = equipmentRecipe(partners.map(loc => loc.piece), item, id => this.gd.item(id));
+    if (!recipe) return null;
+    const product = Object.values(this.gd.raw.items).find(it => !it.isGolden && it.itemType === 'EQUIP' && it.effectId === recipe.resultEffect);
+    if (!product) return null;
+    const partner = partners[recipe.partnerIndex];
+    const pool = this.m.itemPoolFor(this);
+    const fromPool = pool.occupied(item) > 0 || pool.occupied(partner.piece) > 0;
+    return !fromPool || pool.canGain(product.id) ? { partner, product, fromPool } : null;
+  }
+
+  _fuseItems(incoming, { partner, product, fromPool }) {
+    const consumed = [incoming, partner];
+    const pool = this.m.itemPoolFor(this);
+    for (const loc of consumed) {
+      if (loc.area !== 'new') this._detach(loc);
+      pool.repay(loc.piece.id, pool.occupied(loc.piece));
+    }
+    const piece = this.newPiece('item', product.id, fromPool ? {} : { itemPoolCopies: 0 });
+    this.stow(piece, { allowTemp: true });
+    for (const loc of consumed) {
+      const holder = loc.holder || null;
+      this.m.dispatchItem(this, loc.piece, holder, 'onDestroy', { item: loc.piece, holder, reason: 'fuse' });
+    }
+    this.stats.itemMerges++;
+    this.m.dispatch(this, 'onMerge', { kind: 'item', piece, itemId: incoming.piece.id, consumed: consumed.map(loc => loc.piece.uid) });
     return piece;
   }
 
@@ -309,19 +385,41 @@ export class PlayerAcquire {
     for (const l of locs) { if (consumed.length >= need) break; consumed.push(l); }
     if (consumed.length < need) return null;
     for (const l of consumed) if (l.area !== 'new') this._detach(l);
-    const golden = this.newPiece('item', rec.upgradeChessId || rec.goldenId);
+    // Earlier seasons carry reservations into the golden. 规程 frees the consumed originals.
+    const goldenId = rec.upgradeChessId || rec.goldenId;
+    const itemPool = this.m.itemPoolFor(this);
+    const occupied = consumed.reduce((n, l) => n + itemPool.occupied(l.piece), 0);
+    const releasesStock = this.gd.economy.regulationEquipmentStock === true;
+    if (releasesStock) itemPool.repay(itemId, occupied);
+    const reserved = releasesStock ? 0 : Math.min(itemPool.need(goldenId), occupied);
+    const golden = this.newPiece('item', goldenId,
+      reserved === itemPool.need(goldenId) ? {} : { itemPoolCopies: reserved });
     this.stow(golden, { allowTemp: true });
     this.stats.itemMerges++;
     this.m.dispatch(this, 'onMerge', { kind: 'item', piece: golden, itemId, consumed: consumed.map((l) => l.piece.uid) });
     return golden;
   }
 
-  /** Merge every identical normal item pair currently owned (after equips / returns). */
-  checkItemMerges() {
+  /** Merge identical equipment after equips or returns. At prep start also resolve owned recipe pairs. */
+  checkItemMerges({ releaseDeferred = false } = {}) {
+    if (releaseDeferred) for (const { piece } of this._itemLocations()) delete piece.deferMerge;
     // Bound the work by the actual inventory, including hidden overflow and equipped items.
     // A fixed twenty-merge limit left large batches of deferred prep-end rewards unmerged.
     const limit = this.hand.length + this.temp.length + this.allChess().reduce((n, p) => n + (p.items || []).length, 0);
     for (let guard = 0; guard < limit; guard++) {
+      if (releaseDeferred && this.gd.regulationBondDraw) {
+        const owned = this._itemLocations();
+        let fused = false;
+        for (const loc of owned) {
+          if (!this.gd.item(loc.piece.id)?.season3) continue;
+          const fusion = this._itemFusion(loc.piece, owned);
+          if (!fusion) continue;
+          this._fuseItems(loc, fusion);
+          fused = true;
+          break;
+        }
+        if (fused) continue;
+      }
       const counts = new Map();
       const scan = (p) => { if (p && p.kind === 'item' && this._itemMergeable(p.id)) counts.set(p.id, (counts.get(p.id) || 0) + 1); };
       for (const p of this.hand) scan(p);
