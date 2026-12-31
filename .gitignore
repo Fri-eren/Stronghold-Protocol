@@ -111,9 +111,10 @@ desktop.ini
 *.state.json.lock
 *.state.json.*.tmp
 
-# Never track a decoded nickname dictionary.
-/server/moderation/lexicon/words.txt
-# Retired reversible dictionary encoding and per-deployment encryption keys.
+# The plaintext lexicon is shipped as an empty template (an empty list allows all
+# text) and maintained per deployment. It must be tracked, otherwise a fresh clone
+# crashes at startup with ENOENT in server/moderation/lexicon.js.
+# words.b64 is the retired reversible dictionary encoding and stays untracked.
 /server/moderation/lexicon/words.b64
 *.moderation.key
 # tools/sim-check.mjs: the corpus and its Node traces for /dev/sim-check.html
