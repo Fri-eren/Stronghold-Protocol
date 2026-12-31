@@ -183,6 +183,9 @@ export const REFUSE = ['pv', '3，9，11回合情况', 'review', 'docs/research/
 /** Home-directory paths: macOS / Linux (case as the OS writes them) and Windows (any case; / or \, JSON-escaped too). */
 const HOME_POSIX = /\/Users\/[A-Za-z]|\/home\/[A-Za-z]/;
 const HOME_WIN = /[A-Za-z]:[\\/]{1,2}Users[\\/]{1,2}[A-Za-z]/i;
+/** Official game Spine skeletons may embed the publisher's generic build path (/Users/admin/...). It is not this
+ *  machine's user info, so the home-path scan ignores exactly that path inside shipped game art. */
+const GAME_BUILD_HOME = '/Users/admin/';
 /** OS account names too generic to refuse (CI runners, containers). */
 const GENERIC_USERS = new Set(['root', 'user', 'admin', 'node', 'runner', 'ubuntu', 'ci', 'guest', 'app', 'build']);
 
@@ -522,7 +525,8 @@ export function scanFiles(root, files, { home = true, names = [], strip = null }
     let text;
     try { text = fs.readFileSync(path.join(root, rel)).toString('latin1'); } catch { continue; }
     if (strip) text = text.replace(strip, '');
-    if (home && (HOME_POSIX.test(text) || HOME_WIN.test(text))) hits.push(`${rel} (home-directory path)`);
+    const homeText = rel.startsWith('public/assets/') ? text.split(GAME_BUILD_HOME).join('') : text;
+    if (home && (HOME_POSIX.test(homeText) || HOME_WIN.test(homeText))) hits.push(`${rel} (home-directory path)`);
     else if (nameRe && nameRe.test(text)) hits.push(`${rel} (account name)`);
   }
   return hits;
