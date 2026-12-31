@@ -23,8 +23,10 @@
 // files data/assets.json lists, public/fonts, and the local-client extraction (public/assets/local/,
 // data/local-assets.json) when present, including the 0.2.5 battlefield scenes under public/assets/local/scene/
 // when this machine extracted them. Missing scenes are not an error: the board keeps the metal tiles, and the
-// summary says so. Nothing else on disk ships, so art the data no longer lists (焰狐龙梓兰, left out of
-// 自选 in 0.2.0, or files of an old mapping) never ships even when this machine still has it. FULL_ZIP_JP_VOICE (below)
+// summary says so. This fork's full zip also ships every other file under public/assets: its UI themes
+// (public/assets/ui-share-20261112, ui/autochess) and high-res illustrations (char/illust) are referenced by the shipped
+// CSS / JS rather than data/assets.json. Art of the operators excluded from the draft (data/backups.json diy.excluded,
+// e.g. 焰狐龙梓兰) still never ships even when this machine still has it. FULL_ZIP_JP_VOICE (below)
 // decides whether the full zip carries the Japanese voice dub too (default: yes), FULL_ZIP_OPTIONAL_VOICE the English,
 // Korean and own-language dubs (default: yes, so the 0.3.0 full zip ships them; about +180 MB, measured after download).
 // Left out: test/ except test/helpers/battleHarness.js, the maintainer tools (build-data, golden, botbench, i18n, check-imports, this file …),
@@ -121,7 +123,7 @@ export const PLAYER_TOOLS = ['tools/crop-board-atlas.mjs', 'tools/doctor.mjs', '
 /** Whole tool directories: fetch-assets' modules, the local-client extraction setup runs. */
 export const PLAYER_TOOL_DIRS = ['tools/assets/', 'tools/local-extract/'];
 /** Whole runtime directories (their tracked files). */
-export const RUNTIME_DIRS = ['server/', 'shared/', 'data/', 'public/', 'packs/', 'schemas/'];
+export const RUNTIME_DIRS = ['server/', 'shared/', 'data/', 'public/', 'packs/', 'schemas/', 'geoip/'];
 /** Written into the stage, never taken from the checkout: the pack index of the shipped packs, and the release marker. */
 export const GENERATED_PACK_INDEX = 'packs/index.json';
 /** Whether shipped files include a content pack (then the stage gets GENERATED_PACK_INDEX). @param {string[]} files */
@@ -291,6 +293,10 @@ export function listTree(root, rel, { junk = false } = {}) {
 /** The '/assets/…' and '/fonts/…' URLs of a manifest, as public/… paths (the walk of tools/setup.mjs checkAssets). */
 export const manifestFiles = listedArtFiles;
 
+/** Art of the operators excluded from the draft (data/backups.json diy.excluded) never ships. Fallback for a checkout
+ *  without backups.json (the package tests' fixture). */
+const EXCLUDED_OPERATORS_FALLBACK = ['char_456_ash', 'char_1029_yato2', 'char_1048_orchd2', 'char_4123_ela', 'char_4141_marcil'];
+
 /**
  * The art of a full package: every file data/assets.json lists, public/fonts, public/assets/local/ and
  * data/local-assets.json (when present); the official effects (public/assets/local/fx/ with data/local-fx.json) only
@@ -326,6 +332,22 @@ export function artPlan(root, { lite = false, jpVoice = FULL_ZIP_JP_VOICE, optio
   }
   if (local) files.add('data/local-assets.json');
   if (fx && fxList) files.add('data/local-fx.json');
+  // This fork's full package ships every remaining file under public/assets (UI themes, high-res illustrations, extra
+  // voice dubs and icons that the shipped CSS / JS reference directly). Only art of the excluded operators, junk, and
+  // the gated local/fx and voice trees stay out.
+  const excludedOperators = new Set([...EXCLUDED_OPERATORS_FALLBACK, ...(readJson(path.join(root, 'data', 'backups.json'))?.diy?.excluded ?? [])]);
+  const gated = new Set([...held, ...fxHeld].map((f) => f.toLowerCase()));
+  for (const f of listTree(root, 'public/assets')) {
+    const l = f.toLowerCase();
+    if (files.has(f) || gated.has(l)) continue;
+    if ([...excludedOperators].some((id) => typeof id === 'string' && f.includes(id))) continue;
+    if (f.startsWith('public/assets/local/')) {
+      if (!local) continue;
+      if (f.startsWith(FX_ART_PREFIX) && !(fx && fxList)) continue;
+    }
+    if ((!jpVoice && f.startsWith(JP_VOICE_DIR)) || (!optionalVoice && OPTIONAL_VOICE_DIRS.some((d) => f.startsWith(d)))) continue;
+    files.add(f);
+  }
   // without case: on Windows / macOS a file whose name differs only in case is the listed one (fetch-assets orphanFiles)
   const lower = new Set([...files, ...held, ...fxHeld].map((f) => f.toLowerCase()));
   const orphans = listTree(root, 'public/assets').filter((f) => !lower.has(f.toLowerCase()));

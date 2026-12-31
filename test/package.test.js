@@ -174,6 +174,7 @@ function fakeCheckout() {
   put('public/fonts/x.woff2', PNG);
   put('data/local-assets.json', JSON.stringify({ version: 1, groups: { g: { x: { path: '/assets/local/g/x.webp' } },
     'spine/token/token_x': { 'token_x.skel': { path: '/assets/local/spine/token/token_x/token_x.skel' } } } }));
+  put('server/release-without-llm', 'external AI stays off this package\n');
   put('.cache/assets-report.json', '{}');
   put('pv/clip.txt', 'promo');
   const git = (...args) => spawnSync('git', ['-C', dir, ...args], { encoding: 'utf8' });
@@ -194,7 +195,8 @@ test('tracked local art is packaged and measured once, while distinct case colli
   const p = plan(dir, { ...options, paths: [...baseline.tracked, emote] });
   assert.equal(p.files.filter((f) => f === emote).length, 1);
   assert.deepEqual(p.problems, []);
-  const total = p.files.reduce((n, f) => n + fs.statSync(path.join(dir, f)).size, 0);
+  const generated = new Set(p.generated || []);
+  const total = p.files.filter((f) => !generated.has(f)).reduce((n, f) => n + fs.statSync(path.join(dir, f)).size, 0);
   assert.equal(p.bytes.total, total, 'tracked and art are overlapping categories, not additive byte totals');
   const otherCase = emote.replace('lena', 'LENA');
   const colliding = plan(dir, { ...options, paths: [...baseline.tracked, emote, otherCase] });
