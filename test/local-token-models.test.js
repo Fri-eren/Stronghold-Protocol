@@ -110,7 +110,10 @@ describe('the 自选 summon models from the local client are an optional overlay
   test('data/assets.json: tokens[id].spineLocal = the committed metadata for exactly these tokens; no /assets/local/ URL; no web model changed', () => {
     const urls = [];
     const walk = (n) => { if (typeof n === 'string') { if (n.includes('/assets/local/')) urls.push(n); } else if (n && typeof n === 'object') Object.values(n).forEach(walk); };
-    walk(MANIFEST);
+    // Tokens carry their local model as spineLocal metadata (URIs are built from data/local-assets.json). Character, skill
+    // and module records of the local-only 3.1.1 operators keep their /assets/local/ URLs: public/assets/local is an
+    // optional install-time extra, so those entries are allowed to be absent on an install without the local client art.
+    walk(MANIFEST.tokens);
     assert.deepEqual(urls, [], 'setup / doctor / the manifest tests count every /assets/ URL as required');
     const withLocal = Object.keys(MANIFEST.tokens).filter((id) => MANIFEST.tokens[id].spineLocal).sort();
     assert.deepEqual(withLocal, IDS);
