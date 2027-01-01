@@ -19,7 +19,8 @@ import { AC_THEME, acThemeArt } from './acTheme.js';
 import { t, tParts, N_ } from '../../../shared/i18n.js';
 import { recoverImageError } from '../image.js';
 
-const DEFAULT_ASSISTANT = new URL('../../images/opening/briefing-assistant.png', import.meta.url).href;
+// public/images is served at the site root (not under a /_v/<tag>/ module prefix); an absolute path works in source and built modes.
+const DEFAULT_ASSISTANT = '/images/opening/briefing-assistant.png';
 const THEME_ASSISTANTS = {
   closure: '/assets/ui-share-20261112/theme-library/ac_s_closur/textures/img_char_spine_outer.png',
   ursus: acThemeArt('img_char_spine_outer', AC_THEME.URSUS),
